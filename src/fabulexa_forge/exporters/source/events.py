@@ -831,7 +831,7 @@ def _build_records_arm_sql(
     render: "TemporalRender",
     log_name: str,
 ) -> str:
-    """One records source's UNION-ALL arm of the event-log render.
+    """One records source's arm of the event-log render (one staged statement).
 
     Composes `build_row_state_events_sql` with `source.state` as its
     selection (None when absent), narrowed per row to the selection spine
@@ -1138,8 +1138,8 @@ def _membership_sort_key_expr(
 
     One VARCHAR column standing in for "`join_index`, then the membership
     fields in element-schema declaration order, VARCHAR-compared, NULLS
-    FIRST" (the fold's own order after its record_id) across a UNION ALL
-    whose branches may carry differing field arities: `join_index` leads as
+    FIRST" (the fold's own order after its record_id) across the staged log's
+    arms, which may carry differing field arities: `join_index` leads as
     `_ordinal_sort_text` (fixed width, so it decides before any field); each
     field's value is
     NULLS-FIRST-encoded (a leading marker byte distinguishing NULL from any
@@ -1254,7 +1254,7 @@ def _build_membership_arm_sql(
     render: "TemporalRender",
     log_name: str,
 ) -> str:
-    """One membership source's UNION-ALL arm of the event-log render.
+    """One membership source's arm of the event-log render (one staged statement).
 
     Composes `build_membership_events_sql`, narrowed per row to the owner
     selection spine (`source.where`, the parent lookup — doc § Row

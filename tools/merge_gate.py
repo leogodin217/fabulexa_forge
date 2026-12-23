@@ -82,6 +82,7 @@ from typing import TYPE_CHECKING, Final
 
 import yaml
 
+from fabulexa_forge._thp import THP_ENABLED, selected_thp_mode
 from fabulexa_forge.exporters.companion.artifacts import companion_artifact_paths
 from fabulexa_forge.reader import open_emit
 
@@ -179,7 +180,6 @@ _TIMED_OUT_EXIT: Final[int] = 124
 #: The signals the self-invocation holds blocked while it starts its step and
 #: while it kills the step's group (the wrap's cancel and a repeated Ctrl-C).
 _HELD_SIGNALS: Final = frozenset({signal.SIGTERM, signal.SIGHUP, signal.SIGINT})
-_THP_FILE: Final[Path] = Path("/sys/kernel/mm/transparent_hugepage/enabled")
 _KIB_PER_GIB: Final[int] = 1024 * 1024
 #: The every-operation config's header line: targeted/operations.
 _COVERAGE_LINE: Final[re.Pattern[str]] = re.compile(
@@ -382,16 +382,6 @@ def plan_rows(examples_root: Path, world: str, work: Path) -> list[MatrixRow]:
     return [replace(r, extra_args=anchor_args(r.row, anchored)) for r in rows]
 
 
-def read_thp() -> str:
-    """The bracketed transparent-hugepage setting, `unavailable` off Linux."""
-    try:
-        text = _THP_FILE.read_text(encoding="utf-8")
-    except OSError:
-        return "unavailable"
-    match = re.search(r"\[(\w+)\]", text)
-    return match.group(1) if match else "unavailable"
-
-
 def measure_child(command: Sequence[str], step_timeout_s: float) -> int:
     """The `--measure` self-invocation: run `command` as this process's child in
     a process group of its own, wait up to `step_timeout_s`, and print the report
@@ -432,9 +422,10 @@ def measure_child(command: Sequence[str], step_timeout_s: float) -> int:
     seconds = time.monotonic() - start
     peak_kib = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
     sys.stdout.flush()
+    thp = selected_thp_mode(THP_ENABLED) or "unavailable"
     print(
         f"merge-gate-measure: exit={exit_text} peak_kib={peak_kib}"
-        f" seconds={seconds:.3f} thp={read_thp()}",
+        f" seconds={seconds:.3f} thp={thp}",
         file=sys.stderr,
     )
     return _TIMED_OUT_EXIT if exit_text == TIMED_OUT else int(exit_text)

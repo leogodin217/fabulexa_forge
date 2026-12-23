@@ -53,10 +53,10 @@ class StagedRelation:
         (`CREATE TEMP TABLE "<name>" AS <select>`), any later one inserts into it
         (`INSERT INTO "<name>" <select>`) — the event log's arms, one at a time.
     horizon: The truncation position T the relation presents, for a truncated-tape
-        relation; None for a relation with no horizon (an event log, a guarded result).
+        relation; None for a relation with no horizon (the event log).
     single_read: True when the relation is dropped after the first statement that reads
-        it completes (a guarded result, an event log: read once, then its memory
-        returned); False for a horizon relation, kept until evicted.
+        it completes (the event log: read once, then its memory returned); False
+        for a horizon relation, kept until evicted.
     """
 
     name: str
@@ -114,11 +114,12 @@ def _drop(conn: "_duckdb.DuckDBPyConnection", name: str) -> None:
 
 
 def _build(conn: "_duckdb.DuckDBPyConnection", relation: StagedRelation) -> None:
-    """Run a relation's build statements in order; on failure leave no table."""
+    """Run a relation's build statements in order; on failure or interrupt
+    (KeyboardInterrupt included) leave no table, so the next read rebuilds it."""
     try:
         for statement in relation.statements:
             conn.execute(statement)
-    except Exception:
+    except BaseException:
         _drop(conn, relation.name)
         raise
 

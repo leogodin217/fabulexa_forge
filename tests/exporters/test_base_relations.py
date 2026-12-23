@@ -13,18 +13,24 @@ parameter) and a source change-log read (history + records spine, each
 compiled spec wrapped by `shadow_base_relations` — the source engine itself
 carries no `base_relations` parameter, per § 2 of the source-declared-tables
 design doc), with an unmapped name falling back physical; and a dimensional
-FK's `record_id` terminal, which reads no target row.
+FK's `record_id` terminal, which reads no target row; and the wrap's
+detection precondition: every compile over the spanning fixture (dimensional
+and source, unwrapped and under a truncated tape) names each base table it
+reads by its quoted identifier only, never bare.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import duckdb
 import pytest
 from _support.notices import discard_notice_sink
+from _support.spanning import write_spanning
 
 from exporters._emit_fixtures import build_test_emit
+from exporters.dimensional._spanning import spanning_dimensional_config
 from exporters.dimensional.test_fk import (
     _dim,
     _fact,
@@ -33,10 +39,16 @@ from exporters.dimensional.test_fk import (
     build_reference_chain_emit,
 )
 from exporters.source._source_emits import build_source_test_emit
+from exporters.source._spanning_helpers import (
+    final_window,
+    resolved_anchor,
+    source_config,
+)
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import (
     DimensionalConfig,
     ExportConfig,
+    MembershipRef,
     SourceConfig,
     SourceDecl,
     SourceEventsDecl,
@@ -44,7 +56,7 @@ from fabulexa_forge.config.models import (
     SourceTableDecl,
     TableDecl,
 )
-from fabulexa_forge.derivations import require_single_branch
+from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
 from fabulexa_forge.exporters.base_relations import (
     apply_base_relations,
     shadow_base_relations,
@@ -53,7 +65,10 @@ from fabulexa_forge.exporters.dimensional.engine import build_query_specs
 from fabulexa_forge.exporters.dimensional.grains import build_grain_sql
 from fabulexa_forge.exporters.dimensional.validation import resolve_table
 from fabulexa_forge.exporters.election import resolve_election
-from fabulexa_forge.exporters.source.engine import build_source_query_specs
+from fabulexa_forge.exporters.source.engine import (
+    build_source_query_specs,
+    build_windowed_source_query_specs,
+)
 from fabulexa_forge.exporters.source.events import build_event_log_window_sql
 from fabulexa_forge.exporters.source.plan import build_source_plan
 from fabulexa_forge.exporters.source.renders import build_state_render_sql
@@ -441,6 +456,105 @@ def test_source_changelog_read_shadowed_total(tmp_path: Path) -> None:
     # The (unmapped) records spine is unaffected: every record's identity
     # still surfaces, physical.
     assert set(rows_shadowed["item_id"]) == {"v001", "v002", "v003"}
+
+
+# ---------------------------------------------------------------------------
+# Detection precondition: every base-table read is quoted
+# ---------------------------------------------------------------------------
+
+_QUOTED_OR_LITERAL = re.compile(r'"(?:[^"]|"")*"|\'(?:[^\']|\'\')*\'')
+"""A double-quoted identifier or a single-quoted string literal."""
+
+_HOLDERS = MembershipRef(kind="courier", property="capacity__holders")
+_SPANNING_SOURCE = source_config(
+    *(
+        SourceTableDecl(name=kind, kind=kind)
+        for kind in (
+            "customer",
+            "courier",
+            "order",
+            "engine__decision",
+            "engine__queue",
+        )
+    ),
+    SourceTableDecl(name="holders", membership=_HOLDERS),
+    events=SourceEventsDecl(
+        name="log",
+        sources=(
+            SourceEventSourceDecl(kind="customer"),
+            SourceEventSourceDecl(kind="order"),
+            SourceEventSourceDecl(kind="engine__queue"),
+            SourceEventSourceDecl(membership=_HOLDERS),
+        ),
+    ),
+)
+"""A source config over the spanning fixture: records state tables, a
+membership junction, and an event log with records and membership arms."""
+
+
+def test_every_compile_reads_base_tables_quoted(tmp_path: Path) -> None:
+    """`shadow_base_relations` binds a mapped name only by its quoted identifier,
+    so a bare (unquoted) base-table read would silently read the physical,
+    untruncated table. Pins that no compiled statement carries one: with every
+    quoted identifier and string literal masked, no sidecar base-table name is
+    left as a bare word in any dimensional or source part, staged event-log
+    statement or truncated-tape build statement, unwrapped or compiled under
+    a truncated tape."""
+    write_spanning(tmp_path, None)
+    with open_emit(tmp_path) as emit:
+        sidecar = emit.sidecar
+        dimensional = spanning_dimensional_config().dimensional
+        assert dimensional is not None
+        election = resolve_election(sidecar, _SPANNING_SOURCE.keys)
+        plan = build_source_plan(
+            emit, _SPANNING_SOURCE, resolved_anchor(emit), election, discard_notice_sink
+        )
+        tape = open_truncated_tape(sidecar, require_single_branch(sidecar), 50)
+        specs = [
+            *build_query_specs(
+                emit,
+                dimensional,
+                None,
+                None,
+                notice_sink=discard_notice_sink,
+                base_relations=None,
+                tables=None,
+            ),
+            *build_query_specs(
+                emit.with_sidecar(tape.sidecar),
+                dimensional,
+                None,
+                None,
+                notice_sink=discard_notice_sink,
+                base_relations=tape.base_relations,
+                tables=None,
+            ),
+            *build_source_query_specs(plan),
+            *build_windowed_source_query_specs(
+                emit,
+                _SPANNING_SOURCE,
+                resolved_anchor(emit),
+                election,
+                final_window(emit),
+                discard_notice_sink,
+                tables=None,
+            ),
+        ]
+        names = [table.name for table in sidecar.tables()]
+    statements = [
+        *(part for spec in specs for part in spec.parts),
+        *(st for spec in specs for rel in spec.staged for st in rel.statements),
+        *(st for rel in tape.staged for st in rel.statements),
+    ]
+    bare = re.compile(
+        r"(?<!\w)(" + "|".join(map(re.escape, names)) + r")(?!\w)", re.IGNORECASE
+    )
+    assert any(f'"{name}"' in st for st in statements for name in names)
+    assert {
+        found
+        for statement in statements
+        for found in bare.findall(_QUOTED_OR_LITERAL.sub(" ", statement))
+    } == set()
 
 
 if __name__ == "__main__":

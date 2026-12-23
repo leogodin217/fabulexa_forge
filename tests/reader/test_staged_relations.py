@@ -14,7 +14,9 @@ refuses a statement naming a staged relation before it runs; the staged
 tables go with the connection at `close`, the bundle untouched; a statement
 over a staged relation returns the rows, in order, of the same statement over
 its recipe; a failing build statement raises RunDatabaseError and leaves no
-table.
+table; a build interrupted between its statements leaves no table and the
+relation unbuilt, so the next read rebuilds it; a statement naming an
+unregistered staged name builds nothing and fails in DuckDB.
 
 Which staged tables exist is read from DuckDB's catalog through the emit.
 """
@@ -23,8 +25,9 @@ from __future__ import annotations
 
 import hashlib
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
+import duckdb
 import pytest
 from _support.spanning import write_spanning
 
@@ -32,6 +35,7 @@ from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import RunDatabaseError
 from fabulexa_forge.reader.staging import (
     StagedRelation,
+    StagingStore,
     staged_reference,
     staged_relation,
 )
@@ -313,4 +317,53 @@ def test_failing_build_raises_and_leaves_no_table(emit: Emit) -> None:
     emit.register_staged([broken])
     with pytest.raises(RunDatabaseError):
         emit.query(staged_reference(broken), ())
+    assert _staged_tables(emit) == []
+
+
+class _InterruptOnce:
+    """A connection whose first statement starting with `prefix` raises
+    KeyboardInterrupt instead of running (Ctrl-C between build statements)."""
+
+    def __init__(self, conn: duckdb.DuckDBPyConnection, prefix: str) -> None:
+        self.conn = conn
+        self.prefix = prefix
+        self.fired = False
+
+    def execute(self, statement: str) -> duckdb.DuckDBPyConnection:
+        """Raise KeyboardInterrupt the first time `statement` starts with prefix."""
+        if not self.fired and statement.startswith(self.prefix):
+            self.fired = True
+            raise KeyboardInterrupt
+        return self.conn.execute(statement)
+
+
+def test_interrupted_build_leaves_no_table_and_rebuilds_on_next_read() -> None:
+    """A KeyboardInterrupt after a relation's CREATE and before its INSERT
+    propagates, leaves no table and the relation unbuilt; the next read
+    rebuilds it and returns every arm's rows."""
+    arms = ("SELECT 1 AS n", "SELECT 2 AS n")
+    log = _single_read_relation(arms)
+    store = StagingStore()
+    store.register([log])
+    sql = staged_reference(log)
+    with duckdb.connect() as conn:
+        interrupting = cast(
+            "duckdb.DuckDBPyConnection", _InterruptOnce(conn, "INSERT INTO")
+        )
+        with pytest.raises(KeyboardInterrupt), store.reading(interrupting, sql):
+            pytest.fail("the body ran after an interrupted build")
+        assert store.built == {}
+        assert conn.execute(_CATALOG_SQL).fetchall() == []
+        with store.reading(conn, sql):
+            rows = conn.execute(f"{sql} ORDER BY n").fetchall()
+    assert rows == [(1,), (2,)]
+
+
+def test_unregistered_staged_name_builds_nothing_and_fails(emit: Emit) -> None:
+    """A statement naming a staged relation never registered builds nothing
+    and raises RunDatabaseError from DuckDB (no such table)."""
+    unregistered = _horizon_relation(_history_at(10), 10)
+    emit.register_staged([_horizon_relation(_orders_at(10), 10)])
+    with pytest.raises(RunDatabaseError):
+        _read(emit, unregistered)
     assert _staged_tables(emit) == []

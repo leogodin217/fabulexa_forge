@@ -378,9 +378,12 @@ or it makes the code worse without the gain that was its reason (owner, 2026-12-
 ### Phase 0: The cost kit in forge — 2 h
 **Cause:** the round's gains (above all the playback asks) are measured by nothing in the repo or
 the nightly, so neither the gain checks below nor a later loss can be read. **Purpose:** a forge
-tool that runs § 1's rows and § 3's ask rounds and prints wall, peak, CPU seconds, THP and refused
-asks, so every phase's gain check and the nightly use one command.
-**Gain check:** it reproduces § 1's and § 3's figures on main within ±15 % (policy § Tuning tolerance).
+tool that runs § 3's ask rounds and prints wall, peak, CPU seconds, THP and refused asks, so every
+phase's gain check and the nightly use one command. As built (sprint review, ruled will-not-fix):
+the tool runs the asks only; § 1's rows are CLI runs timed by `/usr/bin/time` under the gate, as the
+nightly's clean-identity and drip-timings checks already time them, so a second timer for them
+would duplicate those checks. The THP setting is read by the repo's existing reader, shared.
+**Gain check:** it reproduces § 3's figures on the base within ±15 % (policy § Tuning tolerance).
 **Steps:** none.
 
 | Action | File |
@@ -598,7 +601,7 @@ nightly's on main are read beside them.
 
 | File | Change |
 |---|---|
-| `tools/qa/asks_cost.py` | new: § 1 rows and § 3 rounds as one command (phase 0) |
+| `tools/qa/asks_cost.py` | new: § 3's ask rounds as one command (phase 0) |
 | `src/fabulexa_forge/reader/staging.py` | new: `StagedRelation` (phase 1) |
 | `src/fabulexa_forge/reader/emit.py` | `register_staged`, staging on first read, eviction, batched refusal (1) |
 | `src/fabulexa_forge/derivations/truncated_tape.py` | the tape's relations staged (1) |

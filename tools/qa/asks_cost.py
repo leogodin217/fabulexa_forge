@@ -52,6 +52,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from fabulexa_forge._thp import THP_ENABLED, selected_thp_mode
 from fabulexa_forge.derivations.guard import branch_slice_at, require_single_branch
 from fabulexa_forge.errors import ExporterError
 from fabulexa_forge.playback import (
@@ -82,9 +83,6 @@ REFUSED_EXIT = 1
 
 #: Exit code for "the emit, config or head cannot be opened" (the QA tools' code).
 UNREADABLE_EXIT = 3
-
-#: The kernel's transparent-huge-page setting, its selected mode bracketed.
-THP_ENABLED = Path("/sys/kernel/mm/transparent_hugepage/enabled")
 
 #: Nanoseconds per cadence unit.
 _UNIT_NS = {"ns": 1, "s": 10**9, "m": 60 * 10**9, "h": 3600 * 10**9, "d": 86400 * 10**9}
@@ -151,17 +149,6 @@ def answer_digest(answer: Sequence[ShapedTable]) -> str:
 def refusal_text(exc: BaseException) -> str:
     """The first line of a refusal's message."""
     return str(exc).split("\n", 1)[0]
-
-
-def thp_setting(path: Path) -> str | None:
-    """The bracketed (selected) mode of a transparent-huge-page setting file, or
-    None when the file does not exist."""
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return None
-    match = re.search(r"\[([a-z]+)\]", text)
-    return None if match is None else match[1]
 
 
 def shaped_ask(
@@ -243,7 +230,7 @@ def resource_summary(
         "wall_seconds": round(wall_seconds, 3),
         "cpu_seconds": round(usage.ru_utime + usage.ru_stime, 3),
         "peak_rss_gib": round(usage.ru_maxrss / 1024**2, 3),
-        "thp": thp_setting(THP_ENABLED),
+        "thp": selected_thp_mode(THP_ENABLED),
     }
 
 
