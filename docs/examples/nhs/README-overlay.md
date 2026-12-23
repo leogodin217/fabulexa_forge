@@ -119,7 +119,7 @@ pathway_number)` plus the `pathway_type` its milestones belong to.
    to treat (`cancer_treatment_decision`) starts the 31-day standard instead,
    which ends at the same treatment. The two-week wait, from the referral to
    `cancer_first_seen` (14 days), was
-   [retired as a standard on 1 October 2023](https://www.england.nhs.uk/long-read/changes-to-cancer-waiting-times-standards-from-1-october-2023/),
+   [retired as a standard on 1 October 2023](https://www.england.nhs.uk/wp-content/uploads/2023/08/PRN00654ii-changes-to-cancer-waiting-times-standards-from-1-october-2023-letter.pdf),
    inside this data's years.
 3. **Diagnostic 6-week wait (DM01)** —
    [target: ≥99% within 42 days](https://www.england.nhs.uk/statistics/statistical-work-areas/diagnostics-waiting-times-and-activity/monthly-diagnostics-waiting-times-and-activity/).

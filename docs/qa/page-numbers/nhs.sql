@@ -593,7 +593,7 @@ FROM dimensional.fact_pathway_state s LEFT JOIN dimensional.fact_cancer_pathway 
 WHERE s.pathway_type = 'cancer_pathway' AND s.state = 'treatment_started';
 
 -- @ README-overlay.md
--- > (14 days), was [retired as a standard on {1 October 2023}](https://www.england.nhs.uk/long-read/changes-to-cancer-waiting-times-standards-from-1-october-2023/),
+-- > (14 days), was [retired as a standard on {1 October 2023}](https://www.england.nhs.uk/wp-content/uploads/2023/08/PRN00654ii-changes-to-cancer-waiting-times-standards-from-1-october-2023-letter.pdf),
 --   {inside this data's years}.
 SELECT DATE '2023-10-01' BETWEEN min(occurred_at) AND max(occurred_at),
   bool_or(occurred_at < '2023-10-01') AND bool_or(occurred_at >= '2023-10-01')
