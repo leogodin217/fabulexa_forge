@@ -375,18 +375,24 @@ source:
       description: >-
         One specialty's outpatient clinic diary, the book routine referrals
         are booked into.
+      descriptions: &diary_descriptions
+        prop__booking__retiring: >-
+          Whether the diary takes no new bookings while those already in it are
+          kept.
 
     - name: cancer_clinics
       kind: cancer_clinic
       rename: *diary_rename
       render: *diary_render
       description: One specialty's two-week-wait cancer clinic diary.
+      descriptions: *diary_descriptions
 
     - name: operating_lists
       kind: operating_list
       rename: *diary_rename
       render: *diary_render
       description: One specialty's elective operating-list diary.
+      descriptions: *diary_descriptions
 
     # ---- the specialty queues ---------------------------------------------
     - name: specialty_queues

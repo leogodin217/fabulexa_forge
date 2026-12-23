@@ -268,24 +268,26 @@ base:
           Pre-rolled at arrival: where an A&E attendance sends the patient.
           Ground truth the extract and the warehouse leave out.
         prop__diagnostic_required: >-
-          Pre-rolled at arrival: whether an inpatient spell orders a test.
+          Pre-rolled at arrival: whether an A&E attendance orders a test.
           Ground truth the extract and the warehouse leave out.
         prop__outpatient_diagnostic_required: >-
           Pre-rolled at arrival: whether an outpatient referral orders a
           test. Ground truth the extract and the warehouse leave out.
         prop__diagnostic_test_type: >-
-          Pre-rolled at arrival: which test a diagnostic request orders.
+          Pre-rolled at arrival: which kind of test a diagnostic request orders.
           Ground truth the extract and the warehouse leave out.
         prop__suspicious_finding: >-
-          Pre-rolled at arrival: whether a test finds something that sends
-          the patient down the cancer pathway. Ground truth the extract and
-          the warehouse leave out.
+          Pre-rolled at arrival: whether an outpatient referral also sends the
+          patient down the cancer pathway. Ground truth the extract and the
+          warehouse leave out.
         prop__surgical_indicated: >-
-          Pre-rolled at arrival: whether the patient is referred for surgery.
-          Ground truth the extract and the warehouse leave out.
+          Pre-rolled at arrival, and used by no pathway: the patients with
+          pathway_type surgical are the ones referred for surgery. The extract
+          and the warehouse leave it out.
         prop__procedure_code: >-
-          Pre-rolled at arrival: the procedure surgery would perform. Ground
-          truth the extract and the warehouse leave out.
+          Pre-rolled at arrival, and used by no pathway: it does not say which
+          procedure the patient's operation was; clinical_event_resources in the
+          extract does. The extract and the warehouse leave it out.
         prop__fft_invited: >-
           The Friends and Family Test's re-invite guard: whether the patient
           has been invited to the survey.
@@ -415,6 +417,9 @@ base:
         prop__booking__retiring: closing_to_new_patients
         prop__main_specialty: main_specialty
       descriptions: &diary_descriptions
+        prop__booking__retiring: >-
+          Whether the diary takes no new bookings while those already in it are
+          kept.
         prop__booking__next_opening: >-
           The diary's booking cursor at the end of the data: the next slot it
           would offer.

@@ -487,7 +487,7 @@ dimensional:
 
     - name: fact_diagnostics
       role: fact
-      description: "Diagnostic-request milestones: one row per test ordered, test performed or result given to the patient."
+      description: "Diagnostic-request milestones: one row per test ordered, test performed or result passed to the team that asked for it."
       source:
         grain: records
         kind: engine__decision
@@ -655,7 +655,7 @@ dimensional:
 
     - name: fact_waiting_list_deterioration
       role: fact
-      description: "Deteriorations while waiting: one row per patient whose condition worsened on a cancer, outpatient or surgical waiting list."
+      description: "Deteriorations while waiting: one row each time a waiting patient's condition worsened, on a cancer, outpatient or surgical waiting list."
       source:
         grain: records
         kind: engine__decision
@@ -734,7 +734,7 @@ dimensional:
                 "ed_attendance:arrived:advance_to_triaged": ed_triage
                 "inpatient_spell:admission_triage:advance_to_ward_assignment": inpatient_admission
                 "surgical_pathway:surgery_day:begin_operation": operation
-          description: "What the consultant was taken for: ed_triage (an A&E attendance, from triage on), inpatient_admission (an inpatient spell, from admission on) or operation."
+          description: "What the consultant was taken for: ed_triage (an A&E attendance, from arrival on), inpatient_admission (an inpatient spell, from admission on) or operation."
         - {name: priority, from: elem__priority, description: "The patient's clinical priority, 1 to 5 (5 the sickest)."}
         - {name: slots_held, from: elem__slots_held, description: "How many of the consultant's places the patient takes up."}
         - {name: allocated_at, derived: {timestamp: {source: joined_sim_time}}}
@@ -837,7 +837,7 @@ dimensional:
     # ---- pathway journeys ------------------------------------------------------
     - name: fact_pathway_state
       role: fact
-      description: "One row per interval a patient held one state of one care pathway: (patient_id, pathway_type, pathway_number) is one pass through a pathway (one attendance, spell or referral), and a care fact joins it on patient_id and pathway_number plus the pathway its decision types imply."
+      description: "One row per interval a patient held one state of one care pathway: (patient_id, pathway_type, pathway_number) is one pass through a pathway (one attendance, spell or referral), and a care fact joins it on patient_id and pathway_number plus the pathway its milestones belong to."
       source:
         grain: journey
         kind: patient
