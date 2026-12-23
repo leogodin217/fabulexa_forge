@@ -5,7 +5,7 @@ sprint: forge-perf-2
 parent_branch: forge-perf-2
 baseline_sha: a0ee43a1
 started: 2026-12-23
-current_phase: 6
+current_phase: 7
 tier: standard
 capabilities:
   - dimensional: [range-guard-staged]
@@ -36,7 +36,7 @@ phases:
     status: complete
     name: "Base mode orders copies only where a record has copies"
   6:
-    status: pending
+    status: complete
     name: "corrupt lets go of what it no longer needs"
   7:
     status: pending

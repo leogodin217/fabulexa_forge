@@ -17,8 +17,9 @@ from typing import TYPE_CHECKING
 from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.corrupters.impact.touched import HISTORY_TABLE
 from fabulexa_forge.corrupters.selection import build_canonical_order_clause
+from fabulexa_forge.corrupters.state import connect_corrupt
 from fabulexa_forge.errors import ExportRuntimeError
-from fabulexa_forge.reader import carry_query, connect_configured
+from fabulexa_forge.reader.carriage import typed_relation
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -27,7 +28,11 @@ if TYPE_CHECKING:
     import duckdb
 
     from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
-    from fabulexa_forge.reader import CarriedTable, CorruptionMark, OrphanKey
+    from fabulexa_forge.reader import CorruptionMark, OrphanKey
+
+_SOURCE_RELATION = "_arrow_src"
+"""The name a working table is readable under on the output connection while
+`_write_table` writes it."""
 
 _HistorySeriesCounts = dict[str, dict[str, dict[str, int]]]
 """A census `history_series` sub-block: {kind: {property: {"rows", "records"}}}."""
@@ -91,33 +96,34 @@ def _build_row_census(
     }
 
 
-def _canonical_rows(
-    state: "CorruptState", working_table: "WorkingTable"
-) -> "CarriedTable":
-    """Project + order a working table's content for writing.
+def _write_table(
+    conn: "duckdb.DuckDBPyConnection", table_name: str, working_table: "WorkingTable"
+) -> None:
+    """Create `table_name` on the output connection from a working table, its
+    columns in `WorkingTable.spec` order and its rows in canonical content order.
 
-    Registers the working Arrow on the run's working connection and selects
-    its columns in `WorkingTable.spec` order (source order minus any dropped
-    columns), ordered by the selector's own canonical content order --
-    reusing `build_canonical_order_clause`, so the written row order is the
+    The working Arrow is read through `typed_relation` (each column in its own
+    type) and sorted straight into the output table: no sorted copy is held
+    outside DuckDB. The columns are the spec's (source order minus any dropped
+    columns); the order is the selector's own canonical content order
+    (`build_canonical_order_clause`), so the written row order is the
     identical pure function of content the selector imposes elsewhere (a
     `duplicate_rows` copy lands adjacent to its original).
 
     Args:
-        state: The run's working set, whose connection runs the sort.
+        conn: The output connection.
+        table_name: The table to create, free on `conn`.
         working_table: The table's final in-flight state.
-
-    Returns:
-        The table's content, columns and rows in writing order, with each
-        column's type.
     """
     columns_sql = ", ".join(
         quote_identifier(col.name) for col in working_table.spec.columns
     )
     order_clause = build_canonical_order_clause(working_table)
-    with state.register_relation(working_table.data) as relation:
-        sql = f"SELECT {columns_sql} FROM {relation} {order_clause}"
-        return carry_query(state.connection, sql, ())
+    with typed_relation(conn, _SOURCE_RELATION, working_table.data):
+        conn.execute(
+            f"CREATE TABLE {quote_identifier(table_name)} AS SELECT {columns_sql}"
+            f" FROM {quote_identifier(_SOURCE_RELATION)} {order_clause}"
+        )
 
 
 def _remove_partial_output(out_dir: "Path") -> None:
@@ -147,10 +153,10 @@ def _write_run_duckdb(
     Tables are written in `state.tables`' own order (the engine's
     materialization order, itself source-table order -- preserved by dict
     insertion order), each in working-schema column order and canonical
-    content row order (`_canonical_rows`), each column in its own type
-    (`CarriedTable.restoring_select`). The read-only source is never
-    touched; this always opens a fresh output file, through the reader's
-    `connect_configured` (its thread cap, memory limit and spill directory).
+    content row order, each column in its own type (`_write_table`). The
+    read-only source is never touched; this always opens a fresh output file,
+    through `connect_corrupt` (the reader's thread cap, memory limit and spill
+    directory, and corrupt's allocator flush thresholds).
     On any mid-write failure
     the partial `run.duckdb` is removed (best-effort) before the error
     propagates, so a retry into the same `out_dir` is not blocked by the
@@ -182,20 +188,14 @@ def _write_run_duckdb(
     import duckdb
 
     db_path = out_dir / "run.duckdb"
-    conn = connect_configured(str(db_path))
+    conn = connect_corrupt(str(db_path))
 
     written: dict[str, _WrittenTable] = {}
     try:
         try:
             for table_name, working_table in state.tables.items():
                 try:
-                    canonical = _canonical_rows(state, working_table)
-                    conn.register("_arrow_src", canonical.data)
-                    conn.execute(
-                        f"CREATE TABLE {quote_identifier(table_name)}"
-                        f" AS {canonical.restoring_select('_arrow_src')}"
-                    )
-                    conn.unregister("_arrow_src")
+                    _write_table(conn, table_name, working_table)
                     described = conn.execute(
                         f"DESCRIBE {quote_identifier(table_name)}"
                     ).fetchall()
@@ -207,7 +207,7 @@ def _write_run_duckdb(
                     ) from exc
                 written[table_name] = _WrittenTable(
                     columns=tuple((row[0], row[1]) for row in described),
-                    rows=canonical.data.num_rows,
+                    rows=working_table.data.num_rows,
                 )
             row_census: dict[str, object] | None = None
             if census_branch is not None:

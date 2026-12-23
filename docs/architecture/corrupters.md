@@ -723,21 +723,25 @@ and `mutate_cells` ever reach `history` — near-duplicate `jitter` is confined 
 ### The working set, the working connection, and scale
 
 The working set is one Arrow table per sidecar table, materialized once through
-`Emit.query_typed`. All DuckDB work of a run goes through one **working connection**: an
-in-memory DuckDB instance the `CorruptState` opens on construction through the reader's
-`connect_configured(":memory:")`, under the emit connection's thread cap, memory limit and
-spill directory, spilling into its own subdirectory. Working tables register on it under
+`Emit.query_typed`. The operations' DuckDB work goes through one **working connection**: an
+in-memory DuckDB instance the `CorruptState` opens on construction through
+`connect_corrupt(":memory:")`: the reader's `connect_configured`, under the emit
+connection's thread cap, memory limit and spill directory, spilling into its own
+subdirectory, with DuckDB's two allocator flush thresholds lowered to 16 MiB on that
+instance alone, so freed buffers go back between operations. Working tables register on it under
 run-unique relation names, each unregistered when the code that registered it is done;
 `corrupt_emit` closes the connection on success and on failure. Selection, `where` and
-placement evaluation, canonical ordering, the `sentinel` and `resample` donor-pool
-queries, the mutation and retype casts and every impact oracle run there. The base-emit writer opens its output database through the same reader
-function.
+placement evaluation, the canonical ordering of populations, the `sentinel` and
+`resample` donor-pool queries, the mutation and retype casts and every impact oracle run
+there. The base-emit writer's canonical sort does not: the writer opens its output
+database through the same `connect_corrupt` and sorts each working table straight into it
+on that **output connection**, holding no sorted Arrow copy.
 
 | Holder | Size |
 |---|---|
 | Arrow, the working set | every table's current content (391 MB on security-logs, the largest published emit) |
-| Arrow, operation-start snapshots | the operation-start content of each table one operation replaces, kept until that operation's impact is resolved |
-| DuckDB, the working connection | sort and join state of the current statement, under the memory limit, spilled past it |
+| Arrow, operation-start snapshots | the operation-start content of each table one operation replaces, released once that operation's impact is resolved |
+| DuckDB, the working and output connections | sort and join state of the current statement (an operation's on the working connection, the writer's canonical sort on the output connection), under the memory limit, spilled past it |
 | Python, per operation | the drawn units and their drafts, O(selected units); one float per pooled unit for a weighted draw (the RNG contract) |
 | Python, never | a list, dict or tuple per pooled unit or per population row |
 

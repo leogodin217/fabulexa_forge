@@ -950,8 +950,9 @@ def test_no_statement_projects_over_a_plain_bundle(
 def test_spy_sees_the_projections_of_a_typed_bundle(
     world: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The same spy finds the read, the working view and the write that carry
-    the typed world's columns."""
+    """The same spy finds the read and the typed views that carry the typed
+    world's columns, the write's among them: the output table is created from
+    the view the writer reads."""
     statements = statements_of(
         world,
         [null_cell(GADGET, "g0", "prop__tag")],
@@ -959,8 +960,12 @@ def test_spy_sees_the_projections_of_a_typed_bundle(
         monkeypatch,
     )
 
-    for start in ("SELECT", "CREATE TEMP VIEW", "CREATE TABLE"):
+    for start in ("SELECT", "CREATE TEMP VIEW", 'CREATE TEMP VIEW "_arrow_src"'):
         assert any(_CARRYING in sql and sql.startswith(start) for sql in statements)
+    assert any(
+        sql.startswith("CREATE TABLE") and 'FROM "_arrow_src"' in sql
+        for sql in statements
+    )
 
 
 # ---------------------------------------------------------------------------

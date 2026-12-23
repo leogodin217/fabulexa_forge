@@ -33,6 +33,40 @@ OrphanRoute: TypeAlias = Literal["dangled", "mistyped", "history"]
 changed `history` value."""
 
 
+_ALLOCATOR_FLUSH_THRESHOLD = "16MiB"
+"""What corrupt's connections let their allocator keep of freed memory before
+handing it back, for both of DuckDB's thresholds (defaults 128 MiB and 512 MiB):
+a run's sorts and fetches otherwise leave freed buffers held between
+operations. Changes no statement's result."""
+
+
+def connect_corrupt(database: str) -> "duckdb.DuckDBPyConnection":
+    """Open one of corrupt's own DuckDB connections: `connect_configured`'s,
+    with its allocator flush thresholds lowered to `_ALLOCATOR_FLUSH_THRESHOLD`.
+
+    The thresholds are set on this connection's database instance alone; a
+    connection opened elsewhere in the process keeps DuckDB's defaults.
+
+    Args:
+        database: ":memory:" for the working set, or the output database file.
+
+    Returns:
+        The open connection.
+
+    Raises:
+        RuntimeEnvironmentError: A FABULEXA_FORGE_DUCKDB_* variable carries a
+            value the reader refuses.
+        ExportRuntimeError: The database file cannot be created or opened.
+    """
+    conn = connect_configured(database)
+    for setting in (
+        "allocator_flush_threshold",
+        "allocator_bulk_deallocation_flush_threshold",
+    ):
+        conn.execute(f"SET {setting} = '{_ALLOCATOR_FLUSH_THRESHOLD}'")
+    return conn
+
+
 @dataclass
 class WorkingTable:
     """One table's in-flight state as operations mutate it."""
@@ -104,9 +138,9 @@ class CorruptState:
         init=False, repr=False, compare=False
     )
     """The run's one working connection, opened in __post_init__ by
-    connect_configured(":memory:"). Every DuckDB statement of the run (selection,
-    where and placement, canonical order, mutation and drift casts, the writer's
-    canonical sort) executes here. Arrow tables are registered under run-unique
+    connect_corrupt(":memory:"). Every DuckDB statement of the operations
+    (selection, where and placement, canonical order, mutation and drift casts)
+    executes here. Arrow tables are registered under run-unique
     relation names (`register_relation`) and unregistered after use."""
     _relation_numbers: "Iterator[int]" = field(
         default_factory=itertools.count,
@@ -123,7 +157,7 @@ class CorruptState:
             mark = _table_record_index_mark(working_table)
             if mark is not None:
                 self._record_index_marks[name] = mark
-        self.connection = connect_configured(":memory:")
+        self.connection = connect_corrupt(":memory:")
 
     @contextmanager
     def register_relation(self, table: "pyarrow.Table") -> "Iterator[str]":

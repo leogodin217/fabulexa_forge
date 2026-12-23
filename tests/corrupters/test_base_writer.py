@@ -31,6 +31,8 @@ from fabulexa_forge.reader.emit import open_emit
 from ._helpers import column_spec, table_spec, working_table
 
 if TYPE_CHECKING:
+    import duckdb
+
     from fabulexa_forge.reader.sidecar import ColumnSpec
 
 _MARKS = (
@@ -976,18 +978,18 @@ def test_mid_write_failure_removes_partial_run_duckdb_and_retry_succeeds(
     so a retry into the same out_dir is not refused as an existing emit."""
     from fabulexa_forge.corrupters import base_writer as base_writer_module
 
-    real_canonical_rows = base_writer_module._canonical_rows
+    real_write_table = base_writer_module._write_table
     calls: list[int] = []
 
-    def flaky_canonical_rows(
-        corrupt_state: CorruptState, working: WorkingTable
-    ) -> pa.Table:
+    def flaky_write_table(
+        conn: duckdb.DuckDBPyConnection, table_name: str, working: WorkingTable
+    ) -> None:
         calls.append(1)
         if len(calls) == 2:
             raise RuntimeError("disk full")
-        return real_canonical_rows(corrupt_state, working)
+        real_write_table(conn, table_name, working)
 
-    monkeypatch.setattr(base_writer_module, "_canonical_rows", flaky_canonical_rows)
+    monkeypatch.setattr(base_writer_module, "_write_table", flaky_write_table)
 
     state = _two_table_state()
     source_sidecar = _source_sidecar(tmp_path)
