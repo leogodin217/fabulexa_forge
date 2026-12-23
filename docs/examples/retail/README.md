@@ -2,10 +2,12 @@
 
 TechMart Electronics sells consumer electronics online from 2022-03-01 to
 2025-01-01. 11,447 customers arrive over the three years and make 31,300
-visits; each visit funnels from landing through product views, cart adds and
-comparisons to checkout and purchase, and 1,891 of them end in an order. One
-storefront host serves the shop, and five incidents degrade it; while it is
-degraded, checkout completion collapses.
+ordinary visits; each visit funnels from landing through product views, cart
+adds and comparisons to checkout and purchase, and 1,891 of them end in an
+order. Every shopper joins a deals email list after a first visit, and each
+Black Friday some of those on it come back for the deals: 884 deal visits,
+107 of them ending in an order. One storefront host serves the shop, and five
+incidents degrade it; while it is degraded, checkout completion collapses.
 
 Six configs read the same data. The warehouse (`dimensional.yaml`) and the
 shop database (`source.yaml`) carry the clickstream, the catalogue and the
@@ -26,7 +28,7 @@ or point the commands at any retail emit.
 
 | Config | Shape | What it teaches |
 |---|---|---|
-| `dimensional.yaml` | The analytics star: `dim_customer`, `dim_product`, `dim_storefront` (the host's health, one row per version), `dim_date`, `fact_customer_action` (the clickstream) and `fact_product_comparison` (one row per product compared) | Funnel conversion, incident impact on checkout, the October 2024 VIP push, Black Friday |
+| `dimensional.yaml` | The analytics star: `dim_customer`, `dim_product`, `dim_storefront` (the host's health and Black Friday deals, one row per version), `dim_date`, `fact_customer_action` (the clickstream, ordinary and deal visits) and `fact_product_comparison` (one row per product compared) | Funnel conversion, incident impact on checkout, the October 2024 VIP push, Black Friday and its deal visits |
 | `source.yaml` | The shop's database: `customers`, `products`, `storefront_hosts`, `customer_actions`, `customer_action_products` (which product each action touched) and the `versions` audit log | A normalized schema: an action's products live in a link table |
 | `base.yaml` | The answer key: one table per kind, every column but `origin` and `origin_number`, the same ids as `source.yaml` (`customers`, `products`, `storefront_hosts`, `customer_actions`, `engine__pairing`) | Checking a student's answer row by row, the shopping session's state included |
 | `stream.yaml` | The live feed: `retail.customer_action` (the clickstream), `retail.customer`, `retail.product` and `retail.storefront_host` (the incident timeline) | A clickstream as it arrives, one event per action |
@@ -60,7 +62,10 @@ Timestamps render as wallclock through the emit's own anchor
 `fact_customer_action` holds one row per action, and
 `fact_customer_action.session_key` names the visit it belongs to, so a
 funnel counts distinct visits at each step. `dim_customer.acquisition_source`
-is the channel the customer arrived through:
+is the channel the customer arrived through. A Black Friday deal visit is a
+visit too, with its own funnel: `fact_customer_action.visit_type` is
+`deal_visit` on its actions and `shopping_session` on an ordinary visit's.
+This funnel counts ordinary visits:
 
 ```sql
 -- on the dimensional.yaml export
@@ -72,6 +77,7 @@ select acquisition_source,
        round(100.0 * bought / sessions, 1) as conversion_pct
 from fact_customer_action
 join dim_customer using (customer_id)
+where visit_type = 'shopping_session'
 group by acquisition_source
 order by acquisition_source;
 ```
@@ -87,7 +93,10 @@ Result:
 
 Social shoppers deep-link past the product pages and cart eagerly (89% of
 their visits cart something, against 59% of organic visits), and they convert
-best. Organic shoppers browse first and are choosier.
+best. Organic shoppers browse first and are choosier. Without the filter the
+884 deal visits join in: they buy twice as often (107 of 884, 12.1%, against
+6.0%), so every channel's rate rises a little and the funnel no longer says
+how an ordinary visit goes.
 
 ## Lesson 2: checkout completion during an incident
 
@@ -119,11 +128,14 @@ Result:
 | status | checkouts | bought | completion_pct |
 |---|---:|---:|---:|
 | degraded | 91 | 25 | 27.5 |
-| healthy | 2,394 | 1,866 | 77.9 |
+| healthy | 2,521 | 1,973 | 78.3 |
 
-In the shop database the same timeline is the `versions` rows whose
-`item_type` is `storefront_host`; `storefront_hosts.status` is only the
-health at the end of the data.
+No deal visit falls in an incident, so both kinds of visit are counted here.
+`dim_storefront` also versions `dim_storefront.deal_day`, true from midnight
+to midnight on each Black Friday: 6 of its 125 versions are the deals
+starting and stopping, not the host's health. In the shop database the same
+timeline is the `versions` rows whose `item_type` is `storefront_host`;
+`storefront_hosts.status` is only the health at the end of the data.
 
 ## The corrupted extract
 
@@ -136,7 +148,7 @@ uv run fabulexa-forge export out/corrupt docs/examples/retail/dimensional.yaml o
 uv run fabulexa-forge validate out/corrupt    # fails C6, C22, C23 and C25, the checks defects.json declares
 ```
 
-`out/corrupt/defects.json` lists 977 defects, each with the record it hit and
+`out/corrupt/defects.json` lists 987 defects, each with the record it hit and
 the checks it breaks, in three families.
 
 Missing contact data, missing not at random: 457 phones are blank, drawn with
@@ -148,7 +160,7 @@ answer key exported from the corrupted copy shows neither: base carries each
 history-tracked column's latest history value, and the phone and address were
 recorded there when the customer arrived.
 
-Double-fired actions: 247 actions are written twice, so each shows as two rows
+Double-fired actions: 257 actions are written twice, so each shows as two rows
 with the same action id. Count the rows, and count the action ids:
 
 ```sql
@@ -161,17 +173,17 @@ Result:
 
 | action_rows | actions |
 |---:|---:|
-| 123,565 | 123,565 |
+| 128,865 | 128,865 |
 
 Result on the corrupted extract:
 
 | action_rows | actions |
 |---:|---:|
-| 123,812 | 123,565 |
+| 129,122 | 128,865 |
 
 A monitoring outage: two days at the onset of the May 2024 incident, 45
-health events lost from history. `dim_storefront` drops from 119 versions to
-103, the incident starts on 2024-05-21 at 18:27 instead of 2024-05-20 at
+health events lost from history. `dim_storefront` drops from 125 versions to
+109, the incident starts on 2024-05-21 at 18:27 instead of 2024-05-20 at
 07:45, and Lesson 2's degraded checkouts fall from 91 to 89:
 
 ```sql
@@ -185,13 +197,13 @@ Result:
 
 | versions | degraded_versions |
 |---:|---:|
-| 119 | 59 |
+| 125 | 59 |
 
 Result on the corrupted extract:
 
 | versions | degraded_versions |
 |---:|---:|
-| 103 | 51 |
+| 109 | 51 |
 
 Hand `defects.json` to students as the answer key, or withhold it as the
 exercise.
@@ -199,19 +211,27 @@ exercise.
 ## Traps
 
 - A purchase row is one product line, not one order: count distinct
-  `fact_customer_action.session_key` for orders (1,891), rows for lines
-  (3,056).
+  `fact_customer_action.session_key` for orders (1,998, deal visits
+  included), rows for lines (3,303).
+- A deal visit is a visit: on 2024-11-29 the warehouse holds 504 visits
+  against 43 to 58 on each day before it, but 379 of them are deal visits and
+  ordinary traffic that day is 125. Filter on
+  `fact_customer_action.visit_type` before reading Black Friday or a funnel.
+- `fact_customer_action.session_number` counts a customer's visits of one
+  `visit_type`: a first deal visit is 1 again. Count a customer's visits as
+  distinct `session_key`, not the largest `session_number`.
 - `fact_customer_action.product_id` is NULL on a comparison: its two
   products are in `fact_product_comparison`, one row per side.
-- `dim_storefront` has 119 rows for one host: join on time, not on
+- `dim_storefront` has 125 rows for one host: join on time, not on
   `dim_storefront.storefront_id` alone.
 - `dim_customer.total_purchases` is the count at the end of the data, not
   at the time of an action.
 - `fact_customer_action.session_key` only names the visit: group by it, do
   not parse it.
 - On the live feed, `retail.customer_action` names its customer in
-  `customer_id` beside `customer_id_kind` (always `customer`), and a
-  `retail.customer` update is a total_purchases increment, nothing else.
+  `customer_id` beside `customer_id_kind` (always `customer`) and its
+  `visit_type`, and a `retail.customer` update is a total_purchases
+  increment, nothing else.
 
 ## Pointers
 

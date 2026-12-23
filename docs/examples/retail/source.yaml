@@ -5,7 +5,10 @@
 # Written from `fabulexa-forge init --mode source` on the 4a284c048 retail emit,
 # its ATLAS.md and the export-config skill. Every count below was queried on
 # that emit (row_census, or run.duckdb opened read-only).
-# Counts checked on composite 65e40fad5 (base format 20): no row moved.
+# Counts checked on composite 140088cdf (base format 20; the retail of tag
+# base-format-20-freeze-5): rows moved (composite #220, the deals email list and
+# its Black Friday deal visits; #223, prices and margins by category); the counts
+# below are of that emit.
 #
 # The world (ATLAS.md): TechMart Electronics, an online consumer-electronics
 # shop, from 2022-03-01 to 2025-01-01. Each customer visit is one shopping
@@ -53,22 +56,23 @@
 #   (count the visit actions). A shop finds abandonment by sessionizing
 #   customer_actions. The answer key keeps both.
 #
-# Tables (rows on 4a284c048)
+# Tables (rows on 140088cdf)
 # -------------------------
 #   customers                 11,447  records__customer (339 vip, 11,108
 #                                     regular; US 8,048, UK 1,731, MX 1,668)
 #   products                     199  records__product (12 retired)
 #   storefront_hosts               1  records__infrastructure
-#   customer_actions         123,565  records__engine__decision
-#   customer_action_products  93,721  engine__decision.bindings
-#   versions                  13,668  the audit log (below)
+#   customer_actions         128,865  records__engine__decision
+#   customer_action_products  98,114  engine__decision.bindings
+#   versions                  13,781  the audit log (below)
 #
 # - customers: one account per shopper: contact details, home place, birth
 #   date (a DATE), the commercial attributes (acquisition_source,
 #   loyalty_tier, price_segment, household_income), total_purchases (its
-#   value at the horizon: 1,610 customers bought, 1,891 purchasing sessions)
+#   value at the horizon: 1,696 customers bought, 1,998 purchasing visits)
 #   and storefront_host_id (INFRA_0001 on every row: the one host).
-#   Not shipped: the session state and run (above), origin (one value,
+#   Not shipped: the state and run of the three visit and deals-list
+#   lifecycles (shopping_session, deal_visit, deal_emails), origin (one value,
 #   customer_arrivals) and updated_at (the last session step, which this table
 #   does not ship). active and deactivated_at: no customer is deactivated.
 # - products: the catalogue, retired products included: 43 on sale at the
@@ -77,31 +81,37 @@
 #   designator (inputs to how the product name was minted).
 # - storefront_hosts: the one host: its domain and IP address (a reserved
 #   documentation name and address, techmart.example.com and 203.0.113.10),
-#   and status and error_rate at the horizon. The health lifecycle's state and run do not
+#   status and error_rate at the horizon, and deal_day (true only on Black
+#   Friday). The health lifecycle's state and run do not
 #   ship: the state equals status at all 119 changes, and the run is 1.
 # - customer_actions: the clickstream, one row per action: visit 31,300,
-#   product_view 46,492, add_to_cart 36,291, product_comparison 3,941,
-#   begin_checkout 2,485, purchase 3,056 (one row per product line bought, in
-#   1,891 sessions). action_type is its type, session_key the visit it belongs
-#   to (31,300 distinct), session_number the customer's visit count at the
-#   action, details its JSON detail (stage on every action, quantity on a
+#   product_view 48,689, add_to_cart 38,032, product_comparison 4,045,
+#   begin_checkout 2,612, purchase 3,303 (one row per product line bought, in
+#   1,998 visits). action_type is its type, session_key the visit it belongs
+#   to (32,184 distinct), visit_type the lifecycle that made it
+#   (shopping_session on 123,565 rows, deal_visit on the 5,300 actions of
+#   884 Black Friday deal visits), session_number the customer's count of
+#   visits of that type at the action (a first deal visit is 1 again),
+#   details its JSON detail (stage on every action, quantity on a
 #   cart add, discount_pct on a purchase). Not shipped: the subject's kind
-#   (customer on every row) and the lifecycle (shopping_session on every
-#   row). active and deactivated_at: an action is never deactivated.
+#   (customer on every row). active and deactivated_at: an action is never
+#   deactivated.
 # - customer_action_products: which product each action touched, one row per
-#   binding: role_name viewed_product (46,492, one per view), carted_product
-#   (39,347: one per cart add and per purchase line) or compared_products
-#   (7,882, two per comparison, position 0 and 1). Not shipped, each one value
+#   binding: role_name viewed_product (48,689, one per view), carted_product
+#   (41,335: one per cart add and per purchase line) or compared_products
+#   (8,090, two per comparison, position 0 and 1). Not shipped, each one value
 #   or a copy on every row: the member's kind (product), join_index (equal to
 #   position on every row), joined_sim_time (equal to the action's
 #   occurred_at) and left_sim_time (NULL: a binding is never released).
 # - versions: the audit log of tracked changes, create and update rows:
-#   customer 13,338 (11,447 creates; 1,891 total_purchases increments),
-#   product 211 (199 creates, 12 retirements), storefront_host 119 (1 create,
-#   118 status and error_rate changes; item_type names it storefront_host,
-#   not the type's word infrastructure). The ignored session
-#   state and run, and the host's lifecycle state and run, suppress their
-#   update rows. Its changes keys use the tables' column names for every
+#   customer 13,445 (11,447 creates; 1,998 total_purchases increments),
+#   product 211 (199 creates, 12 retirements), storefront_host 125 (1 create,
+#   118 status and error_rate changes, 6 deal_day changes; item_type names it
+#   storefront_host, not the type's word infrastructure). The ignored state
+#   and run of shopping_session, deal_emails and deal_visit, and the host's
+#   lifecycle state and run, suppress their update rows: without them the
+#   deals list's and the deal visits' steps would add 43,652 customer updates
+#   that change no column of customers. Its changes keys use the tables' column names for every
 #   property; the update that retires a product carries active and
 #   deactivated_at (products.retired_at) under those names, because a versions
 #   source renames properties only. The actions are not audited: an action is
@@ -215,12 +225,13 @@ source:
     - name: storefront_hosts
       kind: infrastructure
       columns: [prop__domain, prop__primary_ip, prop__status,
-                prop__error_rate]
+                prop__error_rate, prop__deal_day]
       rename:
         prop__domain: domain
         prop__primary_ip: primary_ip
         prop__status: status
         prop__error_rate: error_rate
+        prop__deal_day: deal_day
       description: The host that serves the storefront, with its health now.
       descriptions:
         presentation_id: >-
@@ -230,16 +241,21 @@ source:
           healthy or degraded at the end of the data; its changes in versions
           fall into five incidents.
         prop__error_rate: The host's error rate at the end of the data.
+        prop__deal_day: >-
+          Whether the Black Friday deals are running at the end of the data
+          (false); its changes in versions mark each Black Friday, midnight
+          to midnight.
 
     # ---- the clickstream ---------------------------------------------------
     - name: customer_actions
       kind: engine__decision
       columns: [created_sim_time, prop__subject, prop__session_key,
-                prop__run, prop__decision_type, prop__context]
+                prop__lifecycle, prop__run, prop__decision_type, prop__context]
       rename:
         created_sim_time: occurred_at
         prop__subject: customer_id
         prop__session_key: session_key
+        prop__lifecycle: visit_type
         prop__run: session_number
         prop__decision_type: action_type
         prop__context: details
@@ -256,7 +272,13 @@ source:
         prop__session_key: >-
           The visit the action belongs to; every action of one session
           carries the same key. Group by it; do not parse it.
-        prop__run: "The customer's visit count at this action: 1 on the first visit."
+        prop__lifecycle: >-
+          shopping_session for an ordinary visit; deal_visit for a Black
+          Friday visit by a shopper who came back for the deals email.
+        prop__run: >-
+          The customer's count of visits of this visit_type at this action:
+          1 on the first shopping visit, and 1 again on the first deal visit.
+          Count all of a customer's visits as distinct session_key.
         prop__decision_type: >-
           visit, product_view, add_to_cart, product_comparison,
           begin_checkout or purchase.
@@ -291,7 +313,9 @@ source:
     name: versions
     sources:
       - kind: customer
-        ignore: [state__shopping_session, run__shopping_session]
+        ignore: [state__shopping_session, run__shopping_session,
+                 state__deal_emails, run__deal_emails,
+                 state__deal_visit, run__deal_visit]
         rename:
           tier: loyalty_tier
           segment: price_segment
