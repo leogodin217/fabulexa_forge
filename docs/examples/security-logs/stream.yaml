@@ -23,8 +23,8 @@
 #                      has no tracked property, so the topic is pure creates.
 #                      The after-image is the event's id (event_id, the same
 #                      value as the source database's security_events.id),
-#                      its source host (source_host, the host's id, and
-#                      source_host_kind, always 'host': the any-kind
+#                      its source host (src_host_id, the host's id, and
+#                      src_host_id_kind, always 'host': the any-kind
 #                      `subject` reference), event_type (destination_chosen
 #                      111,565, firewall_evaluated 111,565, account_presented
 #                      111,125, session_opened 98,290, auth_rejected 5,954;
@@ -72,7 +72,7 @@
 # server) instead of the engine kind name.
 #
 # KEYS: engine__decision, host and server elect record_index, as in
-# source.yaml, so event_id, source_host and server_id join the source
+# source.yaml, so event_id, src_host_id and server_id join the source
 # database's ids. Timestamps: no `rebase:` — the anchor is the sidecar
 # runtime (2026-01-05T08:00:00 UTC).
 
@@ -102,7 +102,7 @@ streams:
     properties: [subject, decision_type, context]
     rename:
       record_index: event_id
-      subject: source_host
+      subject: src_host_id
       decision_type: event_type
       context: details
     # The source database's election: the feed and the table show one payload.
