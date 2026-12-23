@@ -888,7 +888,7 @@ class TestMembershipKindLabeling:
         with duckdb.connect(str(emit_dir / "run.duckdb")) as conn:
             conn.execute(
                 f'UPDATE "{members_table("ticket")}"'
-                " SET \"member__party__kind\" = 'mutant_kind'"
+                " SET \"member__party__kind\" = 'unlisted_kind'"
                 " WHERE \"elem__note\" = 'urgent'"
             )
         log = SourceEventLogPlan(
@@ -909,7 +909,7 @@ class TestMembershipKindLabeling:
             for r in rows
             if r["event"] == "create" and _changes(r).get("note") == [None, "urgent"]
         )
-        assert _changes(urgent_create)["party_kind"] == [None, "mutant_kind"]
+        assert _changes(urgent_create)["party_kind"] == [None, "unlisted_kind"]
 
 
 class TestNoLabelsByteIdenticalToday:

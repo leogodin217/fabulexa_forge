@@ -445,7 +445,7 @@ class TestBuildTruncatedRecordsSql:
         target's own index beside a reference naming a record created after
         T (step 2, the spine at the emit's own tape's end).
 
-        Mutant: step 2 removed (c3 NULL)."""
+        Guards against: step 2 skipped (c3's index renders NULL)."""
         by_id = _truncated_rows(_write_widget_emit(tmp_path), "container", AT_SIM_TIME)
 
         # c1: intact tracked and constant references to w1 (record_index 1).
@@ -474,7 +474,7 @@ class TestBuildTruncatedRecordsSql:
         index answers (step 3, design doc § The truncated presenter): c2's
         owner w404, recorded at index 9, re-derives 9 at T.
 
-        Mutant: step 3 removed (c2 NULL)."""
+        Guards against: step 3 skipped (c2's index renders NULL)."""
         emit_dir = _write_widget_emit(tmp_path)
         add_orphan_keys(
             emit_dir, 0, [{"kind": "widget", "record_id": "w404", "record_index": 9}]

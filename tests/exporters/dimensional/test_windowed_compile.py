@@ -415,12 +415,13 @@ def test_windowed_fact_peak_stays_near_its_one_shot(
     """The windowed fact's DuckDB peak buffer memory, on one thread, is at most
     `_PEAK_RATIO_LIMIT` times its one-shot spec's.
 
-    The fact reads the wide presenter at three sites per horizon. Guards the
-    windowed fact's peak, each horizon's base relations read from its
-    truncated tape's staged relations (each built once before the parts run,
-    the build statements counted in the peak), staying within the limit of
-    its one-shot. Shipped: 50,094,080 / 16,252,928 bytes = 3.08; the limit
-    sits 4.87x above it.
+    The fact reads the wide presenter at three sites per horizon; each
+    horizon's base relations are read from its truncated tape's staged
+    relations, each built once before the parts run, the build statements
+    counted in the peak. Shipped: 50,094,080 / 16,252,928 bytes = 3.08; the
+    limit sits 4.87x above it.
+
+    Guards against: the windowed fact peaking past the limit of its one-shot.
     """
     with open_emit(wide_emit_dir) as emit:
         sidecar = emit.sidecar

@@ -440,7 +440,8 @@ def test_marked_tie_drip_snapshots_every_window_from_the_tie(
     (and none for the other table); each window before the tie stays
     'upsert' with none. The drained warehouse equals the one-shot export.
 
-    Mutant: the fallback forced off (the marked drip raises)."""
+    Guards against: the fallback to 'replace' never taken (the marked drip
+    raises instead)."""
     table, _, tie_ns = _TIES[name]
     _assert_drip_snapshots_from(bundles[name], table, tie_ns, tmp_path)
 
@@ -469,7 +470,8 @@ def test_marked_closing_version_drip_snapshots_past_slice_at(
     earlier window stays 'upsert' with none. The drained warehouse equals
     the one-shot export.
 
-    Mutant: the fallback forced off (the marked drip raises)."""
+    Guards against: the fallback to 'replace' never taken (the marked drip
+    raises instead)."""
     _assert_drip_snapshots_from(bundles[_CLOSING], "dim_customer", SLICE_AT, tmp_path)
 
 

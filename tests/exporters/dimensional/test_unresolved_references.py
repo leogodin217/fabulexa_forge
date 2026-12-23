@@ -119,8 +119,8 @@ def test_reference_fk_renders_orphan_keys(
     sentinel, its cell -1, its minted key -1; o01's live k01 is today's key.
     No notice.
 
-    Mutant: every fk through today's path (the population closure and the
-    identity join; `resolved_exists` ignored)."""
+    Guards against: every fk rendered as if its target were live (through the
+    population closure and the identity join, `resolved_exists` ignored)."""
     tables = export_dimensional_tables(marked, order_customer_config(surface))
 
     assert tables.column("fact_order", "id", "customer_key") == expected
@@ -148,7 +148,7 @@ def test_membership_fk_renders_orphan_keys(
     waiter k02 as its id / old index 1 / old key 1002. q01, with no waiter,
     stays NULL. No notice.
 
-    Mutant: every fk through today's path."""
+    Guards against: every fk rendered as if its target were live."""
     tables = export_dimensional_tables(
         marked, _waiters_config(customer_surface, order_surface)
     )
@@ -191,7 +191,8 @@ def test_point_in_time_fk_renders_a_later_owners_own_key(
     own index 1, at the one-shot export and in the window [0, 21), before
     q02's creation (the translated order's step 2). No notice.
 
-    Mutant: the edge render's step 2 removed (the window renders NULL)."""
+    Guards against: the edge render's step 2 skipped (the window then renders
+    NULL)."""
     bundle = presentation_dir(tmp_path / "bundle")
     with duckdb.connect(str(bundle / "run.duckdb")) as conn:
         conn.execute(
@@ -223,8 +224,8 @@ def test_filter_closes_over_resolved_targets_only(marked: Path) -> None:
     modelling choice); o03's dangle beside it still renders its recorded -1
     and o02's deleted k02 its old index 1 (no record, so no closure).
 
-    Mutants: the closure applied to unresolved targets (o02, o03 NULL); the
-    closure dropped for resolved ones (o01 renders k01's 0)."""
+    Guards against: the closure applied to unresolved targets (o02, o03 NULL);
+    the closure dropped for resolved ones (o01 renders k01's 0)."""
     config = order_customer_config("record_index", {"prop__segment": "business"})
 
     tables = export_dimensional_tables(marked, config)
@@ -265,9 +266,9 @@ def test_duplicate_then_dangle_renders_each_copys_own_index(
     own: o01's live k01 renders 0; o02's k02, deleted in the same run,
     renders its own cell 1 (no record, so both copies read their cells).
 
-    Mutant: `resolved_index` read per record_id (both copies one value).
-    Only `deleted_sibling` decides it: a live sibling renders through the
-    identity join, not its cell."""
+    Guards against: `resolved_index` read per record_id (both copies one
+    value). Only `deleted_sibling` decides it: a live sibling renders through
+    the identity join, not its cell."""
     bundle = run_corrupt(
         presentation_dir(tmp_path / "source"),
         [
@@ -390,7 +391,7 @@ def test_history_grain_notice_counts_history_rows(tmp_path: Path, grain: str) ->
     each of o03's history-grain rows (`NULL@20`, `placed@50`: two) and the
     one notice counts those rows, not o03's one record.
 
-    Mutant: the history arms of `build_grain_count_sql` counted over
+    Guards against: the history arms of `build_grain_count_sql` counting over
     `_records_query` (one per record)."""
     source = tmp_path / "source"
     source.mkdir()

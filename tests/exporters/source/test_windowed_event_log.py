@@ -559,12 +559,13 @@ def test_windowed_log_peak_stays_near_its_one_shot(
     """The last window's log spec's DuckDB peak buffer memory, on one thread,
     is at most `_PEAK_RATIO_LIMIT` times the one-shot log spec's.
 
-    Guards the windowed log's peak over the end horizon's staged relations
-    (each built once before the log runs, the build statements counted in
-    the peak) staying within the limit of its one-shot. Shipped:
+    The log reads the end horizon's staged relations, each built once before
+    the log runs, the build statements counted in the peak. Shipped:
     112,197,632 / 32,509,952 bytes = 3.45; the limit sits 2.17x above it.
     That the compile opens one horizon only is guarded by
     `test_windowed_compile_opens_the_end_horizon_only`, not by peak.
+
+    Guards against: the windowed log peaking past the limit of its one-shot.
     """
     with open_emit(wide_emit_dir) as emit:
         sidecar = emit.sidecar

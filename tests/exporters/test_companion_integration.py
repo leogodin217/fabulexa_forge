@@ -327,7 +327,8 @@ def test_type2_key_joins_one_version_per_fact_under_each_readme_condition(
     the README gives picks one: the current version, or the version holding
     the fact's own status.
 
-    Mutant: the interval's upper bound dropped."""
+    Guards against: the interval's upper bound dropped from the join (a fact
+    then meets more than one version)."""
     emit_dir = _emit_subdir(tmp_path)
     build_recipe_emit(emit_dir)
     db_path = tmp_path / "wh.duckdb"

@@ -180,8 +180,8 @@ def test_scd2_collide_shows_a_zero_length_version(bundles: dict[str, Path]) -> N
     `gold` from 0, in that order, in every run and over the history-reversed
     twin; the dimension has no `tie_ordinal` column.
 
-    Mutants: the merge window ordered by `version_start` alone; the final
-    ORDER BY without `tie_ordinal`."""
+    Guards against: the merge window ordered by `version_start` alone; the
+    final ORDER BY without `tie_ordinal`."""
     runs = _versions_every_run(bundles, "collide_k01", "dim_customer", "k01")
 
     assert runs == [[("member", 0, 0), ("gold", 0, None)]] * len(runs)
@@ -197,7 +197,7 @@ def test_history_interval_collide_shows_a_zero_length_version(
     30-30, then `delivered` from 30, in every run and over the
     history-reversed twin; the fact has no `tie_ordinal` column.
 
-    Mutant: the grain ORDER BY without `tie_ordinal`."""
+    Guards against: the grain ORDER BY without `tie_ordinal`."""
     runs = _versions_every_run(bundles, "collide_o01", "fact_fulfilment", "o01")
 
     expected = [("placed", 5, 30), ("dispatched", 30, 30), ("delivered", 30, None)]
@@ -218,8 +218,8 @@ def test_duplicate_tick_merges_in_scd2_and_shows_in_history_interval(
     version repeats the first and merges away) and one zero-length
     `history_interval` row.
 
-    Mutants: the merge skips zero-length versions; the merge composed only
-    with an any-kind reference (each fails the SCD-2 assertion)."""
+    Guards against: the merge skipping zero-length versions; the merge composed
+    only with an any-kind reference (each fails the SCD-2 assertion)."""
     bundle = bundles["duplicate_o02"]
 
     assert _versions(bundle, "dim_order", "o02") == [
@@ -245,8 +245,8 @@ def test_type2_dim_without_versioning_column_binds_tie_ordinal(
     (`dim_customer`'s only versioning column) still exports `dim_customer`:
     one open-ended version per customer, with no `tie_ordinal` column.
 
-    Mutant: `tie_ordinal` omitted from build_one_version_sql (binder error on
-    the SCD-2 relation's ORDER BY)."""
+    Guards against: `tie_ordinal` omitted from build_one_version_sql (a binder
+    error on the SCD-2 relation's ORDER BY)."""
     marked = write_drifted_bundle(
         spanning_dir(tmp_path / "clean"),
         SPANNING_DRIFTS["customer_loyalty_renamed"],

@@ -538,8 +538,10 @@ def test_source_state_notices_equal_the_window_ending_at_t_plus_1(
     """On the conflicting-copy spanning emit with `keys: {customer:
     record_index}`, each `state(T)` ask delivers exactly one
     `elected-key-duplicate`, and its notice list (code and message, in order)
-    equals `window(max(0, T - 20), T + 1)`'s (claim 19). Mutant (killed): the
-    horizon compile without its `check_source_elected_keys` call."""
+    equals `window(max(0, T - 20), T + 1)`'s (claim 19).
+
+    Guards against: the horizon compile without its `check_source_elected_keys`
+    call (no `elected-key-duplicate` notice)."""
     write_spanning(tmp_path, CONFLICTING_K01_ROW)
     sink = RecordingNoticeSink()
     with open_emit(tmp_path) as emit:
@@ -753,7 +755,9 @@ def test_declared_but_empty_at_t_49(tmp_path: "Path") -> None:
     declared `dim_bed` as a typed zero-row table with the full export's
     columns. The state-test emit's dimensional shape has no table empty at
     any T >= 0 (its kinds are all created at 0), so this reads the bed
-    world. Mutant (killed): `state` dropping zero-row tables."""
+    world.
+
+    Guards against: `state` dropping zero-row tables."""
     build_recipe_emit(tmp_path)
     with open_emit(tmp_path) as emit:
         head = _open_dimensional(emit, _BED_DIM_SHAPE)
@@ -835,8 +839,9 @@ def test_state_re_emits_compile_notices_to_the_bound_sink(tmp_path: "Path") -> N
     notices again — non-empty, a plan notice among them.
     (The state-test emit's `slice-only-column-omitted` is an open-time
     notice only: the tape's sidecar view drops the slice_only column, so no
-    state ask's plan sees it.) Mutant (killed): `state` delivering its plan
-    notices on the first ask only."""
+    state ask's plan sees it.)
+
+    Guards against: `state` delivering its plan notices on the first ask only."""
     clean = tmp_path / "clean"
     clean.mkdir()
     write_spanning(clean, None)
@@ -951,12 +956,14 @@ def test_state_log_peak_stays_near_its_one_shot(
     thread, at most `_PEAK_RATIO_LIMIT` times the one-shot log spec's.
 
     40 records of one kind, 12 tracked properties, 20 changes each in
-    (0, 200), seed 7 (the windowed log test's emit). Guards the horizon
-    compile's peak (the log's staged arms, each bound to the truncated
-    tape's staged relations, every relation built once before the log's
-    numbering runs, the build statements counted in the peak) staying within
-    the limit of its one-shot. Shipped:
-    112,197,632 / 32,509,952 bytes = 3.45, the windowed log test's figure.
+    (0, 200), seed 7 (the windowed log test's emit). The horizon compile's
+    log reads its staged arms, each bound to the truncated tape's staged
+    relations; every relation is built once before the log's numbering runs,
+    and the build statements count in the peak. Shipped: 112,197,632 /
+    32,509,952 bytes = 3.45, the windowed log test's figure.
+
+    Guards against: the horizon compile's log peaking past the limit of its
+    one-shot.
     """
     emit_dir = tmp_path / "wide_emit"
     emit_dir.mkdir()

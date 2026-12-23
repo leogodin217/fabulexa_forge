@@ -381,7 +381,7 @@ def test_junction_where_matching_no_row_has_no_unrenderable_site(
     draws no `reference-unrenderable` notice, though the same junction
     without `where` draws one for the unrecorded holder.
 
-    Mutant: the `where_matches_no_row` early return removed
+    Guards against: the `where_matches_no_row` early return removed
     (`build_junction_unrenderable_sites`) -- the dropped key leaves no owner
     selection, so every holder row counts and the sites return."""
     bundle = _unrenderable_holder_bundle(tmp_path)
@@ -495,7 +495,7 @@ def test_junction_render_corrupted_member_kind_value_renders_verbatim(
         conn.execute(
             f'UPDATE "{members_table("visit")}" SET "member__actor__kind" = ?'
             " WHERE \"elem__role_name\" = 'lead'",
-            ["mutant_kind"],
+            ["unlisted_kind"],
         )
     with _plan(emit_dir, _SPANNING_TABLES) as (emit, plan):
         table = _junction(plan, "visit_team")
@@ -505,7 +505,7 @@ def test_junction_render_corrupted_member_kind_value_renders_verbatim(
         )
         rows = _mapped_rows(emit, labeled, sql)
     closed = next(r for r in rows if r["role_name"] == "lead")
-    assert closed["actor_kind"] == "mutant_kind"
+    assert closed["actor_kind"] == "unlisted_kind"
 
 
 # ---------------------------------------------------------------------------
