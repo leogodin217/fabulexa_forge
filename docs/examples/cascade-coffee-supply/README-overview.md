@@ -78,8 +78,10 @@ Result:
   | 08:45 | update | 4 | 8950 | 11050 |
   | 08:53 | update | 5 | 11050 | 14650 |
   | 09:01 | update | 6 | 14650 | 21050 |
-- **A quote still being written** has 2025-10-01 00:00 in `quotes.valid_until`, a place
-  held open: the real date comes as it is sent.
+- **A quote still being written** has 2025-10-01 00:00 in `valid_until`, a place
+  held open: every quote's `create` row in `versions` carries it, and the real date
+  comes with the update that sends the quote. No quote in `quotes` is still being
+  written at the end of the data.
 - **An update that says nothing about a column** leaves the column out of
   `versions.changes`. To know a column on a given day, take the last row up to then that names it.
 - **Some tables never change** once a row is written (`invoice_lines`, `statements`,
