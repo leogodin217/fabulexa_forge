@@ -517,7 +517,9 @@ admission waits, 0 on the others.
 - **Catalogue facts are binding-grain.** `fact_medication_administration`
   carries 5,889 rows over 2,843 spells (several medicines per
   `medication_administered` decision); its `event_id` joins
-  `fact_admitted_care.event_id`, not a spell key.
+  `fact_admitted_care.event_id`, not a spell key. `dim_clinical_event` is
+  there to carry each event's own number, the one the app database uses, to
+  all the care facts.
 - **Procedures bind twice.** `fact_procedure` carries one row per binding:
   3,623 = 1,876 planned (`pre_op_assessment`) + 1,747 performed
   (`surgery_performed`). Income over bridge rows without the milestone

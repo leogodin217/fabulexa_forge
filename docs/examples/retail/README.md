@@ -222,6 +222,8 @@ exercise.
   distinct `session_key`, not the largest `session_number`.
 - `fact_customer_action.product_id` is NULL on a comparison: its two
   products are in `fact_product_comparison`, one row per side.
+  `dim_product_comparison` is there to carry the action's own number, the one
+  the app database uses, to those rows.
 - `dim_storefront` has 125 rows for one host: join on time, not on
   `dim_storefront.storefront_id` alone.
 - `dim_customer.purchase_session_count` is the count at the end of the data, not

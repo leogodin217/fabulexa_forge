@@ -177,7 +177,8 @@ pooling every driver in region `metro`.
 A trip is made by its rider: each rider's requests arrive on that rider's
 own schedule, so the trip record carries its rider (`fact_trip.rider_id`).
 A trip is keyed by `fact_trip.trip_id` alone: its number in request order, the
-same number as `trips.id` in the app database.
+same number as `trips.id` in the app database. `dim_trip` is there to carry
+that number to the other trip facts, which join it on `dim_trip.trip_id`.
 
 Exercise: find each rider's third trip. Number every rider's trips in the
 order they were requested, starting again for each rider, and keep the third.
