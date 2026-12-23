@@ -339,7 +339,7 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.0" },
     { name = "numpy", specifier = ">=2.4.6" },
     { name = "pyarrow", specifier = ">=15" },
-    { name = "pydantic", specifier = ">=2.0" },
+    { name = "pydantic", specifier = ">=2.12" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "uvicorn", marker = "extra == 'mixer'", specifier = ">=0.20" },
 ]

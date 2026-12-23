@@ -1268,15 +1268,15 @@ bundle every such name raises the plan error it names in § Validation Rules.
 | a table's `rename`, `descriptions` or `render` entry | `table '<t>' (rename)` · `(descriptions)` · `(render)` | as `columns` | `the entry is dropped; the rest of the map applies` |
 | a table's `where` key; a `state` entry, whose column is `prop__state__<L>` | `table '<t>' (where)` · `(state)` | the subject kind's `records__<kind>` (a junction's owner kind); the membership table for an element or member key | `the predicate matches no row`: the table is written with zero rows |
 | an events source's `only` / `ignore` entry | `events source #<n> (only)` · `(ignore)` | `records__<kind>`, or the membership table for a membership source | `it contributes no update` |
-| an events source's `rename` entry | `events source #<n> (rename)` | as `only` | `the entry is dropped; the rest of the map applies` |
+| an events source's `rename` or `render` entry | `events source #<n> (rename)` · `(render)` | as `only` | `the entry is dropped; the rest of the map applies` |
 | an events source's `where` key or `state` entry | `events source #<n> (where)` · `(state)` | as a table's | `the predicate matches no row`: the source logs no event and overlaps no other source |
 
 The column is the config's spelling: the base column name for a table site, every
 `where` and every `state` entry,
-the bare property or field name for an events source's `only`, `ignore` and
-`rename`. Notices follow declaration order, per table `columns`, `rename`,
+the bare property or field name for an events source's `only`, `ignore`,
+`rename` and `render`. Notices follow declaration order, per table `columns`, `rename`,
 `descriptions`, `render`, `where`, `state`, and per events source `only`, `ignore`,
-`rename`, `where`, `state`. Strict on every bundle: a kind or membership the config names,
+`rename`, `render`, `where`, `state`. Strict on every bundle: a kind or membership the config names,
 every identity and election surface (`record_id`, `record_index`,
 `presentation_id`, a source's `item_id` surface) and `keys:`. Each output is built
 on an election surface no corrupter operation removes, so source has no omitted
@@ -1625,7 +1625,7 @@ for a `tables` entry, `events source #<n>` (1-based, declaration order) for an
 | `reference-unrenderable` (notice) | A typed reference column — state, junction owner or member, a membership source's `item_id` — renders `NULL` for an id no step of the translated order resolves; one notice per (table, column) with the count, per compile, after the elected-key check and before any data; `changes` never draws it (§ Identity and key election) | Through the [notice channel](notices.md): the table, column, count, surface, target kinds and the remedy; never changes output or exit status |
 | `instant-written-as-nanoseconds` (notice) | An audited property the sidecar declares an instant renders through some election (§ The event log — an instant left raw draws a notice); one notice per (source, property), at plan time | Through the [notice channel](notices.md): the log, the source, the kind, the property and the `render` entry to add, on the source or on the publishing table |
 | `elected-key-duplicate` (notice) | Before any write, every rendered `(kind, non-record_id surface)` identity relation is a bijection on `record_id` with no `NULL` value (§ Identity and key election); a failure is reported, never refused | Through the [notice channel](notices.md): the kind, the surface, the four counts, the rendering tables and columns |
-| `json-key-unseen` (notice) | Each key a table's `json_keys` election names is in some value of its column in the whole emit; one notice per (table, column, key) that is not, over the selected tables, after the compile and before any data, whatever the window. The log, which inherits its elections, adds none | [`json-keys.md`](json-keys.md) § A named key no value has |
+| `json-key-unseen` (notice) | Each key a table's `json_keys` election names is in some value of its column in the whole emit; one notice per (table, column, key) that is not, over the selected tables, after the compile and before any data, whatever the window. The log adds one per election no declared table makes — a source's own `render` — named for the log; an election a table makes is that table's notice alone | [`json-keys.md`](json-keys.md) § A named key no value has |
 | `column-absent-from-corrupted-bundle` (notice, marked bundle only) | A `columns`, `ignore`, `rename`, `descriptions`, `render`, `where` or `state` name of a table, or an `only`, `ignore`, `rename`, `render`, `where` or `state` name of an events source, that the bundle's table lacks; on a marked bundle the name is dropped with its site's result (§ Over a corrupted bundle) in place of the resolution error an unmarked bundle raises for it (`SourceColumnUnresolved` for a `columns`, `ignore` or `rename` name); a table `ignore` name's result is "omitted from the output", like `columns` | Through the [notice channel](notices.md): the bundle table, the column, the site label and the result |
 | `TemporalClassUnavailableError` (reader-owned; see [`reader.md`](reader.md)) | Every consulted flagged column declares an in-enum `temporal_class` — audited-set resolution and the row-selection gate alike — a C13 breach surfaced on the consuming path | `"… declares history_tracked but no temporal_class; the emit is non-conformant (C13). Run \`fabulexa-forge validate\`."` |
 | Single-branch guard (`derivations/guard.py`, cross-mode) | Exactly one branch | — |

@@ -471,7 +471,8 @@ def test_event_source_render_on_dropped_name_drops_the_entry(
     bed_bundles: dict[str, Path], tmp_path: Path
 ) -> None:
     """An events source's `render` naming `patient.name` on the name-dropped
-    bed bundle exports with its one notice, the source's other entries kept."""
+    bed bundle exports with its one notice, in place of the refusal an
+    unmarked bundle raises."""
     kind, column = _BED_VANISHED
 
     notices = _export(

@@ -29,6 +29,7 @@ from _support.sidecar_builder import (
 
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import (
+    DateParseElection,
     DecimalElection,
     ExportConfig,
     InstantElection,
@@ -47,12 +48,14 @@ from fabulexa_forge.errors import (
     SourceColumnUnresolved,
 )
 from fabulexa_forge.exporters.election import resolve_election
+from fabulexa_forge.exporters.source.engine import export_source
 from fabulexa_forge.exporters.source.events import build_event_log_sql
 from fabulexa_forge.exporters.source.plan import (
     RAW_NANOSECOND_INSTANT,
     build_source_plan,
 )
 from fabulexa_forge.incremental.fingerprint import compute_fingerprint
+from fabulexa_forge.notices import JSON_KEY_UNSEEN
 from fabulexa_forge.reader.emit import open_emit
 
 from ._event_log_helpers import changes_of, row_for, staged_log_rows
@@ -153,6 +156,7 @@ class TestLogAlone:
                     {
                         "amount": DecimalElection(decimal=(6, 3)),
                         "payload": JsonKeysElection(json_keys=JsonKeys(keep=("pct",))),
+                        "opened_at": DateParseElection(date_parse="%Y-%m-%d"),
                     }
                 ),
             ),
@@ -160,6 +164,7 @@ class TestLogAlone:
         changes = changes_of(row_for(rows, "w001", "create"))
         assert changes["amount"] == [None, "12.346"]
         assert changes["payload"] == [None, '{"pct":0.125}']
+        assert changes["opened_at"] == [None, "2024-02-01"]
 
     def test_membership_source_elects_an_element_field(self, tmp_path: Path) -> None:
         """A membership source keys its `render` by element-field name."""
@@ -401,6 +406,16 @@ class TestRawInstantNotice:
     def test_an_elected_instant_draws_none(self, tmp_path: Path) -> None:
         assert _notices(tmp_path, {"entered__stay": _TIMESTAMP}) == []
 
+    def test_the_tables_remedy_silences_it(self, tmp_path: Path) -> None:
+        """The setting the table-side notice names, written, renders the
+        instant: no notice."""
+        table = SourceTableDecl(
+            name="visits",
+            kind="visit",
+            render={"prop__entered__stay": _TIMESTAMP},
+        )
+        assert _notices(tmp_path, None, (table,)) == []
+
 
 class TestConfigDump:
     def test_an_absent_render_is_left_out_of_the_dump(self) -> None:
@@ -428,3 +443,54 @@ class TestConfigDump:
             return compute_fingerprint(config, None, "0" * 64, "trunk", "csv", "v", ())
 
         assert fingerprint(None) != fingerprint({"offset_ns": _TIMESTAMP})
+
+
+def _unseen_messages(
+    tmp_path: Path,
+    render: "dict[str, RenderElection]",
+    tables: tuple[SourceTableDecl, ...] = (),
+) -> list[str]:
+    """The `json-key-unseen` messages of a full export of the reach fixture."""
+    config = ExportConfig(
+        title="Test export",
+        mode="source",
+        source=SourceConfig(
+            tables=tables,
+            events=SourceEventsDecl(name="widget_events", sources=(_safe(render),)),
+        ),
+    )
+    notices: list[Notice] = []
+    (tmp_path / "emit").mkdir()
+    with open_emit(build_value_election_events_emit(tmp_path / "emit")) as emit:
+        anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
+        export_source(
+            emit,
+            config,
+            tmp_path / "out.duckdb",
+            "duckdb",
+            anchor,
+            notice_sink=notices.append,
+            overlay=None,
+        )
+    return [n.message for n in notices if n.code == JSON_KEY_UNSEEN]
+
+
+class TestUnseenJsonKey:
+    def test_a_sources_own_keep_is_checked(self, tmp_path: Path) -> None:
+        """A misspelt key in a source's own `json_keys` is reported against
+        the log, as a table's is against the table."""
+        keep = JsonKeysElection(json_keys=JsonKeys(keep=("pcct",)))
+        assert _unseen_messages(tmp_path, {"payload": keep}) == [
+            "table 'widget_events': json_keys names 'pcct' in 'prop__payload', but"
+            " no value of it in this emit has that key"
+        ]
+
+    def test_an_election_a_table_makes_is_reported_once(self, tmp_path: Path) -> None:
+        """When the table makes the same election, the table's notice is the
+        one notice: the log adds no second."""
+        keep = JsonKeysElection(json_keys=JsonKeys(keep=("pcct",)))
+        table = _table({"prop__payload": keep})
+        assert _unseen_messages(tmp_path, {"payload": keep}, (table,)) == [
+            "table 'widgets': json_keys names 'pcct' in 'prop__payload', but no"
+            " value of it in this emit has that key"
+        ]
