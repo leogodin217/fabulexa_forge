@@ -4,5 +4,5 @@
 
 | topic | events | ops |
 |---|---:|---|
-| rides.driver | 1083 | c=6, u=1077 |
-| rides.trip | 7971 | c=1454, d=1451, u=5066 |
+| rides.driver | 1009 | c=6, u=1003 |
+| rides.trip | 8465 | c=1531, d=1528, u=5406 |

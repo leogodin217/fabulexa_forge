@@ -11,8 +11,8 @@ up. Trips take drivers from zone to zone, so a zone can run short of them.
 Each zone keeps a measure of how hard its riders and its drivers are pressing.
 When it runs hot, the zone slows its rider sign-ups and draws in more drivers.
 
-There are 3 zones, 2,421 riders and 2,073 drivers. The riders asked for 7,045
-rides, and 6,520 matches were made.
+There are 3 zones, 2,454 riders and 2,040 drivers. The riders asked for 6,949
+rides, and 6,374 matches were made.
 
 Start with the zones. Compare how many riders sign up in each one with how
 many drivers call it home. Then set the rides asked for against the matches

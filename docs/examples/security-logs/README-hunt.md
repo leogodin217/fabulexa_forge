@@ -28,7 +28,9 @@ inventory table `entity_type` names:
   The baseline is steady: watch for the lift and where it comes from.
 - **Failed authentication.** `auth_rejected` events link to nothing; find the
   `account_presented` event just before them on the same host. Which hosts
-  present several accounts?
+  present several accounts? Not every `account_presented` is a sign-in: the
+  host logs one before the firewall decides, so a denied connection has one
+  too, with no `auth_rejected` or `session_opened` after it.
 - **Volume.** `security_events.details` is JSON text. On a `session_opened`
   event its `bytes_transferred` key holds the bytes that session transferred
   (`details ->> 'bytes_transferred'`). How much does each host usually

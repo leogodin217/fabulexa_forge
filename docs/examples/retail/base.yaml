@@ -5,7 +5,10 @@
 # Written from the 4a284c048 retail emit's sidecar, its ATLAS.md and the
 # export-config skill. Every count below was queried on that emit (row_census,
 # or run.duckdb opened read-only).
-# Counts checked on composite 65e40fad5 (base format 20): no row moved.
+# Counts checked on composite 140088cdf (base format 20; the retail of tag
+# base-format-20-freeze-5): rows moved (composite #220, the deals email list and
+# its Black Friday deal visits; #223, prices and margins by category); the counts
+# below are of that emit.
 #
 # Base mode reconstructs one flat table per records kind at the tape's end:
 # every tracked property carries its LATEST history value. No row filtering, no
@@ -13,7 +16,8 @@
 #
 # THIS IS THE ANSWER KEY. The warehouse (dimensional.yaml) and the shop
 # database (source.yaml) leave things out on purpose: the shopping-session
-# state and visit count, the storefront's health lifecycle, the naming
+# state and visit count, the deals list and the deal visits' own state and
+# count, the storefront's health lifecycle, the naming
 # machinery and the constant columns each drops. Base hides nothing. Every kind
 # ships, every column the emit carries ships (bar the slice_only ones, below),
 # and the ids are the ones source uses, so a teacher can check a student's
@@ -23,14 +27,19 @@
 #   records__customer           11,447  all active; 339 vip, 11,108 regular
 #   records__product               199  12 retired
 #   records__infrastructure          1  the storefront host
-#   records__engine__decision  123,565  every customer action: visit 31,300,
-#                                       product_view 46,492, add_to_cart
-#                                       36,291, product_comparison 3,941,
-#                                       begin_checkout 2,485, purchase 3,056;
-#                                       subject a customer on every row
+#   records__engine__decision  128,865  every customer action: visit 32,184,
+#                                       product_view 48,689, add_to_cart
+#                                       38,032, product_comparison 4,045,
+#                                       begin_checkout 2,612, purchase 3,303;
+#                                       subject a customer on every row;
+#                                       lifecycle deal_visit on 5,300 (884
+#                                       Black Friday deal visits), else
+#                                       shopping_session
 #   records__engine__pairing         0  the world declares no match
-#   history                    708,278  the tracked series base reads
-#                                       (state__shopping_session 401,157)
+#   history                    805,007  the tracked series base reads
+#                                       (state__shopping_session 401,157,
+#                                       state__deal_emails 39,309,
+#                                       state__deal_visit 28,228)
 #   membership__* (5 tables)            customer.roles__output and
 #                                       infrastructure.roles__bound and
 #                                       .roles__output 0 rows; base writes
@@ -65,7 +74,7 @@
 #            words where it renames one (loyalty_tier, price_segment,
 #            household_income, city, region, storefront_host_id, added_at,
 #            retired_at, brand, margin_pct, occurred_at, customer_id,
-#            session_number, action_type, details); created_sim_time is the
+#            visit_type, session_number, action_type, details); created_sim_time is the
 #            row's creation instant under the table's own word; each table's
 #            identity takes a domain name (customer_id, product_id,
 #            storefront_host_id, action_id; pairing_key).
@@ -75,14 +84,18 @@
 #            DATE, as source does.
 #   KEEP     the columns the extract drops: the shopping-session state (each
 #            customer's last session step: browse_stop, consider_stop,
-#            checkout_stop or session_complete) and run (the visit count),
+#            checkout_stop or session_complete) and run (the count of
+#            ordinary visits), the same two of the deals email list
+#            (deals_list_state, deals_list_count) and of the deal visits
+#            (deal_visit_state, deal_visit_count),
 #            the host's health state (equal to status) and run, the naming
-#            machinery (naming_style, designator), active, and the actions' subject_kind (customer) and lifecycle
-#            (shopping_session).
+#            machinery (naming_style, designator), active, and the actions' subject_kind (customer).
+#            The actions' lifecycle ships as visit_type, the extract's word.
 #
 # Columns dropped, but not by us: a `temporal_class: slice_only` column is
-# always omitted with a notice: the customer's entered__shopping_session and
-# the host's entered__storefront_health. Watch the export's `notice:` lines.
+# always omitted with a notice: the customer's entered__shopping_session,
+# entered__deal_emails and entered__deal_visit, and the host's
+# entered__storefront_health. Watch the export's `notice:` lines.
 #
 # Timestamps: no `rebase:` block. The anchor is the sidecar runtime
 # (2022-03-01T00:00 UTC); the tape runs 1,037 days to 2025-01-01T00:00.
@@ -116,6 +129,10 @@ base:
         created_sim_time: created_at
         prop__state__shopping_session: session_state
         prop__run__shopping_session: session_count
+        prop__state__deal_emails: deals_list_state
+        prop__run__deal_emails: deals_list_count
+        prop__state__deal_visit: deal_visit_state
+        prop__run__deal_visit: deal_visit_count
         prop__acquisition_source: acquisition_source
         prop__tier: loyalty_tier
         prop__segment: price_segment
@@ -145,7 +162,17 @@ base:
           The last step of the customer's last shopping session: browse_stop,
           consider_stop, checkout_stop or session_complete.
         prop__run__shopping_session: >-
-          How many shopping sessions (visits) the customer started.
+          How many shopping sessions (ordinary visits) the customer started;
+          deal visits are counted in deal_visit_count.
+        prop__state__deal_emails: >-
+          The customer's place on the deals email list at the end of the
+          data: signing_up, subscribed, deciding (this year's Black Friday
+          email has arrived), answered or dropped.
+        prop__run__deal_emails: How many times the customer joined the deals email list.
+        prop__state__deal_visit: >-
+          The last step of the customer's last deal visit (a Black Friday
+          visit for the deals email); empty for a customer who never made one.
+        prop__run__deal_visit: How many deal visits the customer made.
         prop__tier: Loyalty tier, regular or vip.
         prop__segment: Willingness-to-buy band, budget, mainstream or premium.
         prop__income: Household income in whole dollars.
@@ -200,6 +227,7 @@ base:
         prop__run__storefront_health: health_run
         prop__status: status
         prop__error_rate: error_rate
+        prop__deal_day: deal_day
         prop__primary_ip: primary_ip
         prop__domain: domain
       descriptions:
@@ -210,6 +238,9 @@ base:
         prop__run__storefront_health: How many times the health lifecycle started (1).
         prop__status: healthy or degraded at the end of the data.
         prop__error_rate: The host's error rate at the end of the data.
+        prop__deal_day: >-
+          Whether the Black Friday deals are running at the end of the data
+          (false).
 
     - table: records__engine__decision
       name: customer_actions
@@ -224,7 +255,7 @@ base:
         prop__subject: customer_id
         ref_kind__subject: subject_kind
         ref_index__subject: customer_key
-        prop__lifecycle: lifecycle
+        prop__lifecycle: visit_type
         prop__run: session_number
         prop__decision_type: action_type
         prop__context: details
@@ -238,8 +269,13 @@ base:
         prop__subject: The customer who acted; join to customers.customer_id.
         ref_kind__subject: The kind of record that acted (customer on every row).
         ref_index__subject: Integer key of that customer; join to customers.customer_key.
-        prop__lifecycle: The lifecycle that recorded it (shopping_session on every row).
-        prop__run: "The customer's visit count at this action: 1 on the first visit."
+        prop__lifecycle: >-
+          shopping_session for an ordinary visit; deal_visit for a Black
+          Friday visit by a shopper who came back for the deals email.
+        prop__run: >-
+          The customer's count of visits of this visit_type at this action:
+          1 on the first shopping visit, and 1 again on the first deal visit.
+          Count all of a customer's visits as distinct session_key.
         prop__decision_type: >-
           visit, product_view, add_to_cart, product_comparison,
           begin_checkout or purchase.

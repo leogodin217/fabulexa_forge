@@ -21,7 +21,7 @@ streams:
       properties:
         - state__membered  # Name of the last state the record entered in lifecycle 'membered'; empty until the lifecycle first starts.
         - run__membered  # How many times lifecycle 'membered' has started for the record.
-        - group
+        - group  # The group the member belongs to, for good; empty for a member with no group.
         - first_name  # Member's given name.
         - last_name  # Member's family name.
         - group_domain  # Web domain of the member's group; NULL for members in no group.

@@ -4,14 +4,14 @@
 
 | table | rows | columns | distinct first column |
 |---|---:|---:|---:|
-| drivers | 2073 | 21 | 2073 |
-| matches | 6523 | 5 | 6520 |
-| riders | 2421 | 24 | 2421 |
-| versions | 65288 | 6 | 65288 |
+| drivers | 2040 | 21 | 2040 |
+| matches | 6377 | 5 | 6374 |
+| riders | 2454 | 24 | 2454 |
+| versions | 63838 | 6 | 63838 |
 | zones | 3 | 13 | 3 |
 
 ## Signatures
 
-- matches: 6523 rows over 6520 distinct match_id
+- matches: 6377 rows over 6374 distinct match_id
 
 ## Columns over 30 % NULL

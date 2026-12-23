@@ -10,9 +10,11 @@ first served. The driver then goes to the rider, and the trip ends when it is
 completed, or cancelled because the rider did not show up. Requests pile up in
 the morning and evening rush, and that is when trips wait.
 
-There are 12 riders, 6 drivers and 5 pickup zones. The week holds 1,454 trips,
-of which 1,246 were completed and 205 were cancelled; the rest were still
-under way when the data ends.
+There are 10,000 riders, 6 drivers and 5 pickup zones. Most riders take no
+trip in the week: 1,406 of them ride, most of them once. The week holds 1,531
+trips, of which 1,316 were completed and 212 were cancelled; the rest were
+still under way when the data ends. A rider's name is a first name that many
+riders share, so tell riders apart by their id.
 
 Start with the hour of the day. Count the trips requested in each hour and set
 them against the number of drivers: when can the fleet not keep up? A trip's

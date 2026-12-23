@@ -4,16 +4,17 @@
 #
 # Written from `fabulexa-forge init --mode dimensional` on the 4a284c048
 # ride-sharing emit, its ATLAS.md and the export-config skill. Every count below
-# was queried on that emit (row_census, or run.duckdb opened read-only).
-# Counts checked on composite 65e40fad5 (base format 20): no row moved.
+# was first queried on that emit (row_census, or run.duckdb opened read-only).
+# Counts checked on composite fdd34de09 (base format 20): rows moved (composite #221, 10,000 generated riders); the counts below are of that emit.
 #
 # What it teaches: how long riders wait for a driver, and when, read against
 # the fleet's supply; and a per-parent arrival: each rider makes their own
 # trips, so a trip carries its rider.
 #
-# The world (ATLAS.md): one week in one region. Each of twelve riders requests
-# trips through the day at a per-rider rate; a fleet of six drivers picks them
-# up. Each trip runs the `trip` lifecycle: requested, matching, en_route,
+# The world (ATLAS.md): one week in one region. Each of 10,000 registered
+# riders requests trips through the day at a small per-rider rate, so most
+# riders make no trip in the week; a fleet of six drivers picks them up, the
+# match going to a free driver drawn at random. Each trip runs the `trip` lifecycle: requested, matching, en_route,
 # on_trip, then completed or cancelled. Every driver shares one dispatch queue,
 # so when all six are busy a trip waits in `matching`. The atlas's headline is
 # that wait: rider match-wait emerging from a peaking demand stream contending
@@ -21,25 +22,27 @@
 #
 # Census
 # ------
-#   trip    1,454 records (completed 1,246, cancelled 205; 3 still underway at
-#           the horizon: 2 en_route, 1 on_trip). Origin rate_per:trip_requests
-#           on every trip: its rider made it. prop__rider is the link to that
-#           rider (106 to 138 trips per rider). The pickup zone and driver
-#           are not columns: trip.roles__bound holds them, 2,908 rows, one per
-#           role per trip.
-#   rider   12 (gold, silver, bronze: 4 each)
+#   trip    1,531 records (completed 1,316, cancelled 212; 3 still underway at
+#           the horizon, all on_trip). Origin rate_per:trip_requests on every
+#           trip: its rider made it. prop__rider is the link to that rider
+#           (1,406 riders made a trip: 1,284 one, 119 two, 3 three; 8,594
+#           made none). The pickup zone and driver are not columns:
+#           trip.roles__bound holds them, 3,062 rows, one per role per trip.
+#   rider   10,000 (bronze 3,432, silver 3,331, gold 3,237). prop__name is a
+#           first name, 647 distinct over 10,000 riders, so not an id; it is
+#           tracked, one history row per rider written at the start (10,000).
 #   zone    5 (commercial 1, residential 2, campus 1, transit 1)
 #   driver  6, unit capacity, all in region metro, all served by one queue
 #   engine__queue    1 row: serves driver, fifo, on_full queue, region metro
-#   engine__queue.waiters   914 waits, one per trip that queued (914 distinct
-#           trips; none open). 540 trips found a free driver at once and never
-#           queued.
-#   driver.capacity__holders  1,454 holds, one per trip, from en_route to the
-#           trip's end; 3 open (the trips underway).
-#   driver.capacity__allocated  1,083 history rows over 6 drivers: each
+#   engine__queue.waiters   1,028 waits, one per trip that queued (1,028
+#           distinct trips; none open). 503 trips found a free driver at once
+#           and never queued.
+#   driver.capacity__holders  1,531 holds, one per trip, from en_route to the
+#           trip's end (239 to 269 per driver); 3 open (the trips underway).
+#   driver.capacity__allocated  1,009 history rows over 6 drivers: each
 #           driver's busy (1) / free (0) timeline.
-#   engine__decision  1,454 (pickup_assigned, one per trip; context {} on
-#           every row) with 1,454 bindings, each the pickup zone.
+#   engine__decision  1,531 (pickup_assigned, one per trip; context {} on
+#           every row) with 1,531 bindings, each the pickup zone.
 #   engine__pairing 0, trip.roles__output 0.
 #
 # Decision log
@@ -48,8 +51,8 @@
 #   world mints for each (Driver-1 is driver_id 1). Every fact reaches them
 #   through `fk`.
 # - dim_rider, dim_zone, dim_driver are Type 1. The driver's
-#   capacity__allocated is tracked, but it is the fleet's busy timeline (about
-#   180 versions per driver), not an attribute, so it is
+#   capacity__allocated is tracked, but it is the fleet's busy timeline (151 to
+#   184 versions per driver), not an attribute, so it is
 #   fact_driver_busy. capacity__units (1 on every driver) ships as
 #   trip_capacity; capacity__retiring (false on every driver) and
 #   capacity__queue (the shared queue's reference) do not.
@@ -65,13 +68,13 @@
 #   each narrowed by its role (`where: elem__role_name`). surge_tier is
 #   slice_only (refused here) and run__trip is 1 on every trip: neither ships.
 # - fact_trip_state: the trip's journey, one row per state interval over
-#   state__trip (6,520 rows). Not the status column: trip.status (5,606 rows)
+#   state__trip (6,937 rows). Not the status column: trip.status (5,909 rows)
 #   never records `matching`, so a status timeline silently drops every wait.
-#   state__trip records it 914 times.
+#   state__trip records it 1,028 times.
 # - fact_match_wait: membership grain over engine__queue.waiters, one row per
-#   trip that waited (914). It holds the same 914 waits as fact_trip_state's
-#   `matching` rows, at the same instants (914 of 914 match on join and on
-#   leave). Both ship because they are two records of one wait: the queue's
+#   trip that waited (1,028). It holds the same 1,028 waits as
+#   fact_trip_state's `matching` rows, at the same instants (1,028 of 1,028
+#   match on join and on leave). Both ship because they are two records of one wait: the queue's
 #   (who waited for a driver, in which order) and the trip's (where the wait
 #   sits in its journey). Keyed (trip_id, queued_at): the queue is the one
 #   owner and gets no dim; join_index is the queue's join order, for a FIFO
@@ -79,10 +82,10 @@
 #   acquired_delay 0, the on_acquired rule, enqueued_at, which equals the
 #   join) do not ship.
 # - fact_driver_assignment: membership grain over driver.capacity__holders,
-#   one row per hold (1,454), keyed on the contract's row key (driver,
+#   one row per hold (1,531), keyed on the contract's row key (driver,
 #   join_index). A hold opens when the trip enters en_route and closes when
-#   the trip ends (1,451 closed, 3 open at the horizon).
-# - fact_driver_busy: history_interval over driver.capacity__allocated (1,083
+#   the trip ends (1,528 closed, 3 open at the horizon).
+# - fact_driver_busy: history_interval over driver.capacity__allocated (1,009
 #   intervals). Supply against demand: the waits pile up where every driver
 #   reads busy.
 # - Not declared: engine__decision and its bindings. Their pickup zone repeats
@@ -96,17 +99,21 @@
 # What each table teaches
 # -----------------------
 #   fact_match_wait, fact_trip_state: how long riders wait for a driver, and
-#     when (914 of 1,454 trips waited, 8 seconds to 97.6 minutes, mean 21.9)
+#     when (1,028 of 1,531 trips waited, 1.4 seconds to 78.5 minutes, mean
+#     28.2)
 #   fact_driver_busy, fact_driver_assignment: the fleet's supply; read the
 #     waits against the hours when every driver is busy
 #   fact_trip, dim_rider, dim_zone, dim_driver: demand by rider, zone and day;
-#     each rider's own chain of trips; completion against cancellation
+#     each rider's own chain of trips (short: most riders who ride ride
+#     once, and most riders never ride, so a per-rider average over dim_rider
+#     is 0.15 trips and over the riders who rode 1.09); completion against
+#     cancellation
 #
 # The wait query:
 #   select count(*) as waits,
 #          round(avg(epoch(matched_at - queued_at)) / 60, 1) as mean_wait_minutes
 #   from fact_match_wait;
-#   -- 914 waits, 21.9 minutes. The journey gives the same answer:
+#   -- 1,028 waits, 28.2 minutes. The journey gives the same answer:
 #   -- from fact_trip_state where state = 'matching', over exited_at - entered_at.
 
 title: "City ride-hailing, one week: data warehouse"
@@ -129,7 +136,7 @@ dimensional:
     - name: dim_rider
       role: dim
       scd: type1
-      description: "One row per rider: the name and loyalty tier a trip's rider joins to; each rider makes their own trips."
+      description: "One row per registered rider: the first name and loyalty tier a trip's rider joins to; each rider makes their own trips, and most riders make none in the week. A first name is shared by many riders: tell riders apart by rider_id."
       source: {grain: records, kind: rider}
       key: [rider_id]
       columns:

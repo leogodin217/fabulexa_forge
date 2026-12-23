@@ -20,7 +20,7 @@
 # hit and the conformance checks it breaks: hand it to students as the
 # answer key, or withhold it as the exercise.
 #
-# The dose (what the run hits on 65e40fad5)
+# The dose (what the run hits on 140088cdf)
 # -----------------------------------------
 #   - Missing contact data, missing not at random: 457 of the 11,447
 #     customers (4%) lose their phone, drawn with a budget-segment shopper
@@ -32,27 +32,27 @@
 #     column's latest history value, which still holds the phone and address
 #     recorded at arrival. The lesson: count the missing phones by
 #     price_segment, and the gap is not random.
-#   - Double-fired actions: 247 of the 123,565 customer actions (0.2%) are
+#   - Double-fired actions: 257 of the 128,865 customer actions (0.2%) are
 #     written twice, a double-submitted click. The base layer then holds two
 #     records under one id, and the warehouse's fact_customer_action shows
-#     each doubled action as two rows under its action_id (123,812 rows,
-#     123,565 distinct action_id); the eight doubled comparisons still show
+#     each doubled action as two rows under its action_id (129,122 rows,
+#     128,865 distinct action_id); the eight doubled comparisons still show
 #     as one row per side in fact_product_comparison. The source extract's
-#     customer_actions shows each twice too (123,812 rows). Count rows per id
+#     customer_actions shows each twice too (129,122 rows). Count rows per id
 #     to find them; a funnel that counts rows over-counts.
 #   - A monitoring outage: every event the storefront host's health monitor
 #     wrote inside one two-day window is lost from history: 45 events, 15
 #     each of status, error_rate and the health lifecycle's state, at the
 #     onset of the May 2024 incident. The warehouse reads that history:
-#     dim_storefront, the Type-2 incident timeline, has 103 versions instead
-#     of 119, and the May 2024 incident starts on 2024-05-21 at 18:27 instead
+#     dim_storefront, the Type-2 incident timeline, has 109 versions instead
+#     of 125, and the May 2024 incident starts on 2024-05-21 at 18:27 instead
 #     of 2024-05-20 at 07:45. A checkout in the lost day and a half joins a
 #     healthy version: the warehouse counts 89 checkouts while degraded,
 #     not 91.
 #
-# defects.json declares 977 defects: missing_value 685 (impact C6: phone and
+# defects.json declares 987 defects: missing_value 685 (impact C6: phone and
 # street address are written into history at creation, so the record no
-# longer matches its history), duplicate_row 247 (impact C23 and C25: one
+# longer matches its history), duplicate_row 257 (impact C23 and C25: one
 # records row per id, and engine__decision is keyed in presentation_keys,
 # so each copy repeats its key) and dropped_event 45 (impact C22: each loss
 # leaves two equal neighbours in its series).
@@ -89,13 +89,17 @@ operations:
       table: records__engine__decision
     amount: {rate: 0.002}
 
-  # The health monitor goes dark for two days: every event in the window is
-  # lost. The count is a cap; the window holds fewer.
+  # The health monitor goes dark for two days: every event it wrote in the
+  # window is lost. The count is a cap; the window holds fewer. deal_day is
+  # the shop's deals calendar, not the monitor's: it is not in the population.
   - kind: drop_events
     name: storefront_monitoring_outage
     target:
       table: history
-      where: {kind: infrastructure}
+      where:
+        kind: infrastructure
+        property: [status, error_rate, state__storefront_health,
+                   run__storefront_health, primary_ip, domain]
     amount: {count: 1000}
     placement:
       kind: clustered_temporal

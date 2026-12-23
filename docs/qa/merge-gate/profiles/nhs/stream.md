@@ -4,8 +4,8 @@
 
 | topic | events | ops |
 |---|---:|---|
-| nhs.appointment | 16765 | c=9668, u=7097 |
-| nhs.clinical_event | 119968 | c=119968 |
-| nhs.consultant | 25808 | c=30, u=25778 |
-| nhs.patient | 191422 | c=15481, d=84, u=175857 |
-| nhs.ward | 5390 | c=10, u=5380 |
+| nhs.appointment | 17344 | c=9580, u=7764 |
+| nhs.clinical_event | 119757 | c=119757 |
+| nhs.consultant | 26047 | c=33, u=26014 |
+| nhs.patient | 186896 | c=15359, d=76, u=171461 |
+| nhs.ward | 5327 | c=10, u=5317 |

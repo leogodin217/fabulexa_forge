@@ -19,41 +19,42 @@
 # patients, of whom 6,614 arrived as emergencies; 9,668 bookings; nine
 # journeys per patient, each a `state__<journey>` series in `history` that
 # opens with a creation row). The counts below are those `corrupt` wrote over
-# the emit built at composite 65e40fad5 (base format 20), whose rows these are:
+# the emit built at composite fdd34de09 (base format 20: 15,359 patients, 6,566
+# of them emergencies; 9,580 bookings), whose rows these are:
 #   1. Incomplete demographics, missing not at random: ethnicity coding is
 #      famously patchy, and patchiest for emergency arrivals. 6% of patients
-#      (928) lose `ethnic_category`, the draw weighted 3x toward
-#      `pathway_type = emergency`: 629 of the 928 losses (68%) are
+#      (921) lose `ethnic_category`, the draw weighted 3x toward
+#      `pathway_type = emergency`: 628 of the 921 losses (68%) are
 #      emergencies, against their 43% share of patients.
-#   2. Missing GP practice codes: 2% of patients (309), drawn uniformly.
+#   2. Missing GP practice codes: 2% of patients (307), drawn uniformly.
 #      Both columns are declared required, so each loss breaks the
 #      declaration, which C24 checks (a required column holds a value).
 #   3. Double-keyed appointments: 26 booking records copied verbatim (about
-#      0.27% of 9,668), the clinic clerk keying one referral twice. Each copy
+#      0.27% of 9,580), the clinic clerk keying one referral twice. Each copy
 #      shares its original's record id (C23: one row per id).
 #   4. An ADT feed outage: one feed, one outage, nine journeys. The
 #      admission/discharge/transfer interface was down twice, about two days
-#      each (two windows of a one-day half-width, 16-18 March 2023 and 9-11
+#      each (two windows of a one-day half-width, 20-22 March 2023 and 5-7
 #      December 2024). It carries every journey's state changes, so the
 #      `property` list names all nine: one population, one draw, the same two
-#      windows for all. Every state change inside them is lost (420 and 816
-#      events, 178 patients), so journeys jump states there. `count: 2000` is
-#      a cap above the 1,236 events the two windows hold, all dropped; it
+#      windows for all. Every state change inside them is lost (620 and 695
+#      events, 182 patients), so journeys jump states there. `count: 2000` is
+#      a cap above the 1,315 events the two windows hold, all dropped; it
 #      counts events over the nine journeys together. A lost change whose
-#      journey moved on later is invisible (`none`, 579); a lost latest change
-#      leaves the history disagreeing with the record (C6, 45); a lost
-#      creation row breaks the creation-row census (C13, 603: the nine
-#      creation rows of each of the 67 patients created inside a window); a
+#      journey moved on later is invisible (`none`, 667); a lost latest change
+#      leaves the history disagreeing with the record (C6, 51); a lost
+#      creation row breaks the creation-row census (C13, 576: the nine
+#      creation rows of each of the 64 patients created inside a window); a
 #      loss that leaves two equal neighbours breaks C22 (a series' neighbouring
-#      values differ, 9).
+#      values differ, 21).
 #
 # In the dimensional export above: `dim_patient` rows with an empty
 # `ethnic_category`; `fact_booking` (one row per booking, its status at the
-# horizon) holds 26 booking_ids twice; `fact_pathway_state` is 513 rows
-# short of the clean export's (186,788 of 187,301): ed_attendance 135,
-# outpatient_pathway 84, patient_intake 72, cancer_pathway 57, inpatient_spell
-# 53, diagnostic_request 50, surgical_pathway 40, post_discharge_followup 18,
-# fft_survey 4. No operation touches a capacity collection: the bed stays and
+# horizon) holds 26 booking_ids twice; `fact_pathway_state` is 600 rows
+# short of the clean export's (186,535 of 187,135): ed_attendance 118,
+# outpatient_pathway 111, diagnostic_request 97, patient_intake 69,
+# cancer_pathway 66, inpatient_spell 56, surgical_pathway 43,
+# post_discharge_followup 35, fft_survey 5. No operation touches a capacity collection: the bed stays and
 # the queue waits are the clean emit's.
 
 seed: 12

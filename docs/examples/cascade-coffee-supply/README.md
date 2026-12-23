@@ -4,8 +4,8 @@ Cascade Coffee Supply of Portland, Oregon sells coffee equipment, parts and
 cups to about 600 cafés, roasters, bakeries, hotels and offices in Oregon and
 the south-west of Washington, repairs what it sells, and bills on account. From
 2025-10-01 to the end of 2026 its six departments share one set of customers,
-machines and staff: 18,219 orders,
-18,368 bills, 4,129 support cases, 3,660 technicians' jobs and 20,253 shifts of 69
+machines and staff: 18,243 orders,
+18,392 bills, 4,115 support cases, 3,624 technicians' jobs and 20,253 shifts of 69
 people. The business and its people are invented; the cities are real.
 
 It is the world for a course that starts at the first `SELECT` and ends at change

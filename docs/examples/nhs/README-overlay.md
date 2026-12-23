@@ -1,11 +1,12 @@
 ## overview
 
-An acute NHS hospital trust: emergency and elective patients flow from a
-single arrivals stream through A&E, inpatient wards, outpatient clinics,
-diagnostics, cancer and surgical pathways, then post-discharge follow-up and
-the Friends and Family Test, competing for consultants and for three kinds of
-booking diary (outpatient clinics, cancer clinics, operating lists) over
-three years (2023-01-01 to the extract's end at 2025-12-31 00:00).
+An acute NHS hospital trust: emergency and elective patients flow from two
+arrival streams (maternity patients arrive on one of their own) through A&E,
+inpatient wards, outpatient clinics, diagnostics, cancer and surgical
+pathways, then post-discharge follow-up and the Friends and Family Test,
+competing for consultants and for three kinds of booking diary (outpatient
+clinics, cancer clinics, operating lists) over three years (2023-01-01 to
+the extract's end at 2025-12-31 00:00).
 
 This warehouse is the clinical substrate for the **NHS performance pack**
 teaching track. It carries every *ingredient* of a monthly trust performance
@@ -36,14 +37,14 @@ documented limitations are lifted here and become material:
 - **The true 4-hour standard.** The old data had no ED departure event, so
   time-to-assessment stood in as a proxy. Here the A&E journey
   (`fact_pathway_state` rows with `pathway_type = 'ed_attendance'`)
-  carries both ends: 8,627 of the 8,629
+  carries both ends: 8,539 of the 8,540
   attendances reach a departure state by the extract's end, so
   arrival-to-departure is directly computable.
 - **True bed occupancy.** The old track could only count assignments per bed
   (throughput). Here every stay is an interval of its own, from the bed taken
   (`fact_ward_stay.assigned_at`) to the bed freed at discharge or death
   (`fact_ward_stay.left_at`), so a real midnight census is computable for all
-  2,864 stays; 19 are still in a bed at the extract's end. A ward's beds are
+  2,843 stays; 31 are still in a bed at the extract's end. A ward's beds are
   its capacity: it never holds more patients than `dim_ward.total_beds`, and
   a patient who finds every bed of their specialty taken waits for one
   (`fact_specialty_queue_wait`).
@@ -52,7 +53,7 @@ documented limitations are lifted here and become material:
   consultant has a capacity denominator (`dim_consultant.case_capacity`);
   `fact_consultant_caseload` is the same holds already summed per
   consultant, and it agrees with a count of open holds at every one of its
-  25,808 change points.
+  26,047 change points.
 
 ### NHS metric catalog — definitions and national targets
 
@@ -74,7 +75,7 @@ episode_number)` plus the `pathway_type` its milestones belong to.
    `discharged_home` or `admitted` row of the same episode: arrival to
    *departure*, the real standard. The `ed_arrival` milestone's
    `fact_emergency_care.occurred_at` is the same arrival instant on all
-   8,629 attendances. Over the whole extract 98.3% of attendances depart
+   8,540 attendances. Over the whole extract 98.2% of attendances depart
    within four hours (median 113 minutes, longest 7.5 hours). The
    `ed_assessment` milestone is the old track's proxy, **not** the standard's
    endpoint.
@@ -102,7 +103,7 @@ episode_number)` plus the `pathway_type` its milestones belong to.
 
    | attendances | departed | within_4h_pct |
    |---:|---:|---:|
-   | 8,629 | 8,627 | 98.3 |
+   | 8,540 | 8,539 | 98.2 |
 
 2. **Cancer 28-day Faster Diagnosis Standard** —
    [target: 75%, rising to 80% by March 2026](https://www.england.nhs.uk/statistics/statistical-work-areas/cancer-waiting-times/).
@@ -110,12 +111,12 @@ episode_number)` plus the `pathway_type` its milestones belong to.
    milestone's `occurred_at` to the `cancer_diagnosis_confirmed` milestone's
    (28 days). The same pair of instants reads the two-week-wait first-seen
    standard (`cancer_first_seen`, 14 days) and the 62-day standard
-   (`cancer_treatment_decision`, 62 days). There are 2,375 referrals; 1,981
-   reach a confirmed diagnosis, and only 39.4% of those within 28 days.
+   (`cancer_treatment_decision`, 62 days). There are 2,346 referrals; 2,270
+   reach a confirmed diagnosis, and only 36.3% of those within 28 days.
 3. **Diagnostic 6-week wait (DM01)** —
    [target: ≥99% within 42 days](https://www.england.nhs.uk/statistics/statistical-work-areas/diagnostics-waiting-times-and-activity/monthly-diagnostics-waiting-times-and-activity/).
    Per diagnostic episode (`fact_diagnostics`): `diagnostic_ordered` to
-   `diagnostic_performed`. A request ordered but never performed (3 of 5,322
+   `diagnostic_performed`. A request ordered but never performed (5 of 5,295
    at the extract's end) is still waiting: it stays in the denominator. The
    modality is `dim_diagnostic_test.test_type`, reached through
    `fact_diagnostic_test` on `event_id`.
@@ -127,16 +128,16 @@ episode_number)` plus the `pathway_type` its milestones belong to.
    A discharge is an `inpatient_discharged` row's `entered_at` in
    `fact_pathway_state` (`pathway_type = 'inpatient_spell'`); a readmission
    is the same patient's next `admission` milestone in `fact_admitted_care`
-   within 30 days (272 of 2,761 discharges). The care system also records
+   within 30 days (279 of 2,736 discharges). The care system also records
    its own loop: `fact_post_discharge` checks resolve through the
    post_discharge_followup journey's `readmitting` state in
-   `fact_pathway_state` (286 rows). The two disagree by design (see the
+   `fact_pathway_state` (293 rows). The two disagree by design (see the
    ambiguities).
 5. **In-hospital mortality** —
    [context for SHMI / HSMR](https://digital.nhs.uk/data-and-information/publications/statistical/shmi).
-   A death is a `fact_patient_status` interval with status `deceased` (84),
+   A death is a `fact_patient_status` interval with status `deceased` (76),
    equivalently the spell journey's `deceased` state. Crude rate = deaths
-   over admissions (2,864 `admission` milestones); `dim_patient.comorbidity_count`
+   over admissions (2,843 `admission` milestones); `dim_patient.comorbidity_count`
    and `dim_patient.frailty_band` are the casemix-stratification material
    the SHMI discussion needs.
 6. **Delayed Transfer of Care (DTOC) delay** —
@@ -150,9 +151,9 @@ episode_number)` plus the `pathway_type` its milestones belong to.
 7. **Friends and Family Test recommendation rate** —
    [national positive rate typically ~85–90%](https://www.england.nhs.uk/fft/friends-and-family-test-data/).
    Outcomes on `fact_fft_response.outcome` (`very_good` … `very_poor`,
-   `no_response`); invitations on `fact_fft` (2,338). Recommend rate =
+   `no_response`); invitations on `fact_fft` (1,866). Recommend rate =
    (`very_good` + `good`) over the chosen denominator (see the ambiguities,
-   and the trap on repeated answers).
+   and the trap on how answers are recorded).
 
 **Capacity, income and inequality**
 
@@ -162,7 +163,7 @@ episode_number)` plus the `pathway_type` its milestones belong to.
    `fact_ward_stay.assigned_at` to `fact_ward_stay.left_at` (NULL while the
    patient is still in it). Count stays open at each `dim_date.date`
    midnight per ward against `dim_ward.total_beds`. Over the extract the
-   trust runs at 26.0% of its 75 beds; 35 ward-days are above 85%, 13 of
+   trust runs at 25.9% of its 75 beds; 57 ward-days are above 85%, 23 of
    them full, and none is ever over (see the bed checks below).
 
    ```sql
@@ -185,26 +186,26 @@ episode_number)` plus the `pathway_type` its milestones belong to.
 
    | ward_id | date | occupied | total_beds | occupancy_pct |
    |---|---|---:|---:|---:|
-   | WARD_002 | 2025-01-11 | 8 | 8 | 100.0 |
-   | WARD_002 | 2025-01-12 | 8 | 8 | 100.0 |
-   | WARD_006 | 2025-01-12 | 8 | 8 | 100.0 |
-   | WARD_002 | 2025-01-13 | 8 | 8 | 100.0 |
-   | WARD_006 | 2025-01-13 | 8 | 8 | 100.0 |
-   | WARD_002 | 2025-01-17 | 8 | 8 | 100.0 |
-   | WARD_006 | 2025-01-17 | 8 | 8 | 100.0 |
-   | WARD_002 | 2025-01-18 | 8 | 8 | 100.0 |
-   | WARD_006 | 2025-01-18 | 8 | 8 | 100.0 |
-   | WARD_002 | 2025-01-19 | 8 | 8 | 100.0 |
-   | WARD_006 | 2025-01-19 | 8 | 8 | 100.0 |
-   | WARD_002 | 2025-01-20 | 8 | 8 | 100.0 |
-   | WARD_006 | 2025-01-20 | 8 | 8 | 100.0 |
-   | WARD_002 | 2024-04-12 | 7 | 8 | 87.5 |
-   | WARD_002 | 2024-04-15 | 7 | 8 | 87.5 |
-   | WARD_002 | 2024-06-03 | 7 | 8 | 87.5 |
-   | WARD_002 | 2025-01-06 | 7 | 8 | 87.5 |
-   | WARD_006 | 2025-01-11 | 7 | 8 | 87.5 |
-   | WARD_002 | 2025-01-14 | 7 | 8 | 87.5 |
-   | WARD_006 | 2025-01-14 | 7 | 8 | 87.5 |
+   | WARD_002 | 2024-08-12 | 8 | 8 | 100.0 |
+   | WARD_002 | 2024-08-13 | 8 | 8 | 100.0 |
+   | WARD_002 | 2025-01-26 | 8 | 8 | 100.0 |
+   | WARD_002 | 2025-01-27 | 8 | 8 | 100.0 |
+   | WARD_002 | 2025-06-06 | 8 | 8 | 100.0 |
+   | WARD_002 | 2025-12-08 | 8 | 8 | 100.0 |
+   | WARD_006 | 2025-12-08 | 8 | 8 | 100.0 |
+   | WARD_002 | 2025-12-09 | 8 | 8 | 100.0 |
+   | WARD_002 | 2025-12-10 | 8 | 8 | 100.0 |
+   | WARD_002 | 2025-12-11 | 8 | 8 | 100.0 |
+   | WARD_006 | 2025-12-11 | 8 | 8 | 100.0 |
+   | WARD_002 | 2025-12-12 | 8 | 8 | 100.0 |
+   | WARD_006 | 2025-12-12 | 8 | 8 | 100.0 |
+   | WARD_002 | 2025-12-13 | 8 | 8 | 100.0 |
+   | WARD_006 | 2025-12-13 | 8 | 8 | 100.0 |
+   | WARD_002 | 2025-12-14 | 8 | 8 | 100.0 |
+   | WARD_006 | 2025-12-14 | 8 | 8 | 100.0 |
+   | WARD_002 | 2025-12-15 | 8 | 8 | 100.0 |
+   | WARD_006 | 2025-12-15 | 8 | 8 | 100.0 |
+   | WARD_002 | 2025-12-16 | 8 | 8 | 100.0 |
 
 9. **Theatre utilisation** — `fact_theatre_session` rows per theatre per
    `fact_theatre_session.used_date_key` against
@@ -222,10 +223,15 @@ episode_number)` plus the `pathway_type` its milestones belong to.
 13. **Consultant utilisation** — per consultant, time-weighted
     `CAST(caseload AS INTEGER)` over `fact_consultant_caseload` intervals
     (`entered_at` to `exited_at`, or the extract's end) against
-    `dim_consultant.case_capacity`. Over the extract the 30 consultants run
-    at 14.1% of capacity. The five consultants of specialty 300 reach their
-    capacity (391 caseload intervals at it), and those are the instants
-    patients queue for a consultant (see the waits below).
+    `dim_consultant.case_capacity`. Over the extract the 33 consultants run
+    at 13.5% of capacity. A patient gets a consultant picked at random among
+    the free ones of the specialty, so one consultant can be full while the
+    others are free: consultants of six of the seven specialties reach
+    their capacity at some point (533 caseload intervals at it, 425 of them
+    in specialty 300, whose five consultants carry one or two patients
+    each). A consultant at capacity is not a wait: a patient queues only
+    when every consultant of the specialty is full, and that happens only
+    in specialty 300 (see the waits below).
 
 ### Performance pack spec — the reference query's shape
 
@@ -253,7 +259,10 @@ metric) is unique, so set-diff verification against a known-good pack works row-
   `dim_outpatient_clinic`, `dim_cancer_clinic`, `dim_operating_list`,
   `dim_specialty_queue` all carry `main_specialty`) may use their own; the reference query documents
   which rule each family uses. Specialties are NHS treatment-function codes
-  held as text (`'110'`, `'180'`, `'300'`, `'301'`, `'320'`, `'340'`).
+  held as text (`'110'`, `'180'`, `'300'`, `'301'`, `'320'`, `'340'`,
+  `'501'`). Obstetrics and gynaecology (`'501'`) has consultants and a
+  consultant queue but no ward, clinic or operating list of its own: its
+  patients' beds, clinics and operating lists are general medicine's (`'300'`).
 - **Patient attributes as of an event** are the `dim_patient` version whose
   `[valid_from, valid_to)` window contains the event instant — never the
   current (`valid_to IS NULL`) version.
@@ -271,8 +280,8 @@ variant query should be able to say which one it implements.
 - **Readmission source of truth** — the computed 30-day window over
   discharges and admissions, or the care system's own recorded loop
   (`readmitting` on the post_discharge_followup rows of
-  `fact_pathway_state`). In this extract they give 272 vs 286; 271 readmissions are in both. The recorded loop has
-  no 30-day cutoff: 15 of its 286 come more than 30 days after the
+  `fact_pathway_state`). In this extract they give 279 vs 293; 277 readmissions are in both. The recorded loop has
+  no 30-day cutoff: 16 of its 293 come more than 30 days after the
   discharge.
 - **FFT denominator** — all recorded outcomes, outcomes excluding
   `no_response`, or all invitations (`fact_fft`). Three defensible rates.
@@ -283,7 +292,7 @@ variant query should be able to say which one it implements.
   operation (`fact_consultant_allocation.seized_by` says which), so under
   the allocation rule every outpatient and cancer milestone is
   `unattributed`, and a diagnostic milestone is attributed only when the
-  patient happens to be in A&E or a spell (3,620 of 15,959).
+  patient happens to be in A&E or a spell (3,616 of 15,872).
 - **The 4-hour clock's end for admitted patients** — the `admitted` state
   entry (chosen) vs the spell's first `ward_assignment` milestone in
   `fact_admitted_care` (a median 49 minutes later: admission triage and any wait for a bed);
@@ -362,27 +371,29 @@ WHERE m.milestone = 'ward_assignment'
 
 Together they are the join that links a stay to its spell's care: on
 `patient_id` and `fact_ward_stay.assigned_at = fact_admitted_care.occurred_at`
-(2,864 stays, 2,864 `ward_assignment` milestones, one each).
+(2,843 stays, 2,843 `ward_assignment` milestones, one each).
 
 ### Waiting for a bed or a consultant
 
 The consultants of a specialty share one queue, and so do its wards
-(`dim_specialty_queue`: 11 queues, `dim_specialty_queue.serves` saying which
+(`dim_specialty_queue`: 12 queues, `dim_specialty_queue.serves` saying which
 resource). A patient who finds every consultant or every bed of their
 specialty taken waits in that queue, sickest first, and
 `fact_specialty_queue_wait` is one row per wait, `enqueued_at` to `left_at`
-(the promotion). Each wait ends at the instant its hold starts: the 7 bed
-waits at their `fact_ward_stay.assigned_at`, the 45 consultant waits at their
+(the promotion). Each wait ends at the instant its hold starts: the 9 bed
+waits at their `fact_ward_stay.assigned_at`, the 33 consultant waits at their
 `fact_consultant_allocation.allocated_at`, with the same `seized_by`.
 A wait can also end without a hold, three ways: the patient gives up (their
 patience runs out), is turned away, or leaves the queue on their own (a
 transition of their own, or a discharge or death that ends the record). Such a
 wait's `left_at` is not the start of any stay or allocation, and the patient's
 next state, entered at that instant, tells which. Here none did: every one of
-the 52 waits ends at its hold.
+the 42 waits ends at its hold.
 
-There are only 52 waits in three years, and they are the winter pressure:
-44 of them start between November and March.
+There are only 42 waits in three years, and only half of them are winter
+pressure: 21 start between November and March. The biggest run of
+consultant waits is April 2024 (14), and the bed waits all fall in
+December 2025.
 
 ```sql
 -- on the dimensional.yaml export
@@ -402,22 +413,22 @@ Result:
 
 | serves | main_specialty | seized_by | waits | median_hours | longest_hours | winter_waits |
 |---|---|---|---:|---:|---:|---:|
-| consultant | 300 | inpatient_spell:admission_triage:advance_to_ward_assignment | 32 | 34.4 | 182.6 | 26 |
-| consultant | 300 | surgical_pathway:surgery_day:begin_operation | 13 | 56.0 | 240.8 | 11 |
-| ward | 340 | inpatient_spell:awaiting_bed:take_bed | 7 | 43.5 | 53.6 | 7 |
+| consultant | 300 | inpatient_spell:admission_triage:advance_to_ward_assignment | 23 | 24.2 | 94.4 | 9 |
+| consultant | 300 | surgical_pathway:surgery_day:begin_operation | 10 | 62.0 | 92.0 | 3 |
+| ward | 340 | inpatient_spell:awaiting_bed:take_bed | 9 | 30.8 | 83.9 | 9 |
 
-Specialty 300's consultants make 45 of the waits: 32 admitted patients
-waiting to be triaged in (a median 34.4 hours, the longest 182.6) and 13 on
-the day of surgery (median 56.0, longest 240.8). The 7 bed waits are all on
-specialty 340's wards (median 43.5 hours). `fact_specialty_queue_wait.acquired_delay`
+Specialty 300's consultants make 33 of the waits: 23 admitted patients
+waiting to be triaged in (a median 24.2 hours, the longest 94.4) and 10 on
+the day of surgery (median 62.0, longest 92.0). The 9 bed waits are all on
+specialty 340's wards (median 30.8 hours). `fact_specialty_queue_wait.acquired_delay`
 is a further delay the step takes after the promotion, in nanoseconds
-(BIGINT; divide by 60e9 for minutes): 50.5 minutes on average on the
+(BIGINT; divide by 60e9 for minutes): 46.1 minutes on average on the
 admission waits, 0 on the others.
 
 ### Known traps
 
 - **One journey table over nine pathways.** `fact_pathway_state` holds
-  every pathway's state intervals (187,301 rows); `pathway_type` says which
+  every pathway's state intervals (187,135 rows); `pathway_type` says which
   lifecycle a row belongs to. A query that reads one journey filters it:
   `WHERE pathway_type = 'ed_attendance'`. A patient who never entered a
   pathway has no rows for it, so counting rows or averaging durations per
@@ -440,7 +451,7 @@ admission waits, 0 on the others.
 - **A terminal state's interval is not a clinical duration.** A
   `discharged_home` or `admitted` row of the ed_attendance journey stays
   open (`fact_pathway_state.exited_at` NULL) until the patient's next
-  arrival, which for 4,597 of 6,049 home discharges never comes. Time spent
+  arrival, which for 4,566 of 5,989 home discharges never comes. Time spent
   "in" a departure state is the gap between visits, not care.
 - **Two `pathway` columns, one vocabulary.**
   `fact_pathway_state.pathway_type` and
@@ -452,27 +463,27 @@ admission waits, 0 on the others.
   one lifecycle's runs for one patient, so the second A&E attendance and
   the second inpatient spell both carry 2 and are unrelated. Joining
   `fact_emergency_care` to `fact_admitted_care` on `(patient_id,
-  episode_number)` links 2,578 pairs, 81 of them an admission *before* its
+  episode_number)` links 2,550 pairs, 81 of them an admission *before* its
   supposed A&E arrival. A join to `fact_pathway_state` on `(patient_id,
   episode_number)` needs its `pathway_type` too.
 - **No episode references another episode.** An A&E attendance that
   converts and the spell it becomes share only the patient and the clock;
   so do a discharge and its follow-up. Linking them is a temporal join (the
   `admission` milestone lands within a second of the A&E `admitted` state
-  entry on all 2,578 conversions), the same technique real NHS data
-  linkage uses. The other 286 spells start from a readmission, not from
+  entry on all 2,550 conversions), the same technique real NHS data
+  linkage uses. The other 293 spells start from a readmission, not from
   A&E. This is by construction in the data, deliberately preserved: no
   foreign key was withheld, and none exists to withhold.
-- **`dim_patient` is SCD-2: versions are not patients.** 55,298 version
-  rows over 15,481 patients (up to 25 versions of one person). Each new
+- **`dim_patient` is SCD-2: versions are not patients.** 51,209 version
+  rows over 15,359 patients (up to 24 versions of one person). Each new
   version changes at least one of `dim_patient.status`,
   `dim_patient.admission_count`, `dim_patient.hai_status`,
-  `dim_patient.surgical_referred` or `dim_patient.cancer_referred`; 30,844 of
-  the 39,817 version transitions change `status`. `COUNT(*)` does not count
+  `dim_patient.surgical_referred` or `dim_patient.cancer_referred`; 31,255 of
+  the 35,850 version transitions change `status`. `COUNT(*)` does not count
   patients; counting versions does not count status changes; `LAG` over
   `status` does.
-- **The window is timestamp-grain; the day is not the version.** 12,991
-  patient-days carry more than one `dim_patient` version (up to 4: a
+- **The window is timestamp-grain; the day is not the version.** 12,281
+  patient-days carry more than one `dim_patient` version (up to 3: a
   patient can be `in_ed` and `admitted` within one afternoon), so
   `(patient_id, valid_from_date_key)` is **not** unique. As-of joins
   compare instants (the event timestamp against `[valid_from, valid_to)`),
@@ -481,35 +492,35 @@ admission waits, 0 on the others.
   zero-length versions: the instants carry the order.
 - **The current version is the end of the data, not "now".** Joining facts
   to `valid_to IS NULL` rows reads every patient's final status (mostly
-  `discharged` / `op_attended` / `cancer_treatment_started`, 84 `deceased`)
+  `discharged` / `op_attended` / `cancer_treatment_started`, 76 `deceased`)
   into all of history. A patient attribute at event time is the
   `[valid_from, valid_to)` as-of join, always.
 - **`status = 'active'` means *between episodes*** — the patient is alive
   and under no active care — not "the row is live" and not "currently an
   inpatient".
 - **Milestone facts are milestone-grain.** `COUNT(*)` on
-  `fact_emergency_care` counts milestones (34,513), not attendances
-  (8,629): count distinct `(patient_id, episode_number)`, or filter one
+  `fact_emergency_care` counts milestones (34,159), not attendances
+  (8,540): count distinct `(patient_id, episode_number)`, or filter one
   `milestone` per episode.
 - **An operation is two milestone rows.** Each operation records two
   `surgery_performed` decisions at one instant, one binding the procedure
   (`fact_procedure`) and one the theatre (`fact_theatre_session`), and each
-  pre-op assessment two `pre_op_assessment` decisions: 2,972
-  `surgery_performed` rows are 1,486 operations. Count distinct
+  pre-op assessment two `pre_op_assessment` decisions: 3,494
+  `surgery_performed` rows are 1,747 operations. Count distinct
   `(patient_id, episode_number)` for operations. The filled key tells the
   pair apart: an operation's theatre row has
-  `fact_surgical_pathway.theatre_id` (1,486), its procedure row
-  `fact_surgical_pathway.procedure_id` (1,486); a pre-op assessment's
-  procedure pick has `procedure_id` (1,885), the assessment itself neither
-  (1,885). `surgeon_assigned` and `recovery_started` rows fill neither.
+  `fact_surgical_pathway.theatre_id` (1,747), its procedure row
+  `fact_surgical_pathway.procedure_id` (1,747); a pre-op assessment's
+  procedure pick has `procedure_id` (1,876), the assessment itself neither
+  (1,876). `surgeon_assigned` and `recovery_started` rows fill neither.
 - **Catalogue facts are binding-grain.** `fact_medication_administration`
-  carries 5,844 rows over 2,864 spells (several medicines per
+  carries 5,889 rows over 2,843 spells (several medicines per
   `medication_administered` decision); its `event_id` joins
   `fact_admitted_care.event_id`, not a spell key.
 - **Procedures bind twice.** `fact_procedure` carries one row per binding:
-  3,371 = 1,885 planned (`pre_op_assessment`) + 1,486 performed
+  3,623 = 1,876 planned (`pre_op_assessment`) + 1,747 performed
   (`surgery_performed`). Income over bridge rows without the milestone
-  filter more than doubles (13,119,950 vs 5,775,740 in tariff). The same
+  filter more than doubles (15,574,960 vs 7,460,780 in tariff). The same
   holds for `fact_surgical_pathway.procedure_id`: it is filled on the
   pre-op's procedure pick as well as on the operation's procedure row, so
   keep `milestone = 'surgery_performed'`.
@@ -526,21 +537,25 @@ admission waits, 0 on the others.
   FDS/DM01 clocks near the extract edge are right-censored — the pack must
   state its cutoff.
 - **Theatre sessions are a published figure, not a cap.** Unlike a ward's
-  beds, nothing holds a theatre to `dim_theatre.sessions_per_day`: on 26
-  theatre-days a theatre runs one more operation than it. Theatre
-  utilisation above 100% is data, not a join error.
+  beds, nothing holds a theatre to `dim_theatre.sessions_per_day`. In this
+  extract no theatre-day goes over it (THTR_001 reaches its 2 on 69
+  days, the others never), so utilisation tops out at 100%; that is how
+  the operations fell, not a limit the data enforces, so a utilisation
+  query must not cap at 100% or treat a figure above it as an error.
 - **Text that looks numeric.** `dim_patient.imd_decile` and
   `dim_patient.comorbidity_count` are `VARCHAR`: cast before aggregating or
   comparing. Sorted as text, decile
   `'10'` lands between `'1'` and `'2'`.
 - **`fact_fft_response` records changes of answer, not answers.** It is
   the patient's `fft_outcome` history, which records a value only when it
-  differs from the one before. A patient surveyed twice who gives the same
-  answer twice appears once: the survey journey has 2,313 outcomes
-  (`responded` + `no_response` on the fft_survey rows of
-  `fact_pathway_state`) but the fact has
-  2,208, the 105 repeats spread over 97 patients. Every response row does
-  match a survey outcome's instant.
+  differs from the one before. Here every patient is invited once (1,866
+  invitations, 1,866 patients), so each answer is a change and the counts
+  agree: the survey journey has 1,861 outcomes (`responded` +
+  `no_response` on the fft_survey rows of `fact_pathway_state`) and the
+  fact has 1,861, each at a survey outcome's instant; the other 5
+  invitations have no outcome yet at the extract's end. Do not read the
+  agreement as one row per answer: were a patient surveyed again and gave
+  the same answer, the repeat would leave no row.
 - **Three clinic books, three dimensions, one fk each.** A booking
   (`fact_booking`) names exactly one of `fact_booking.outpatient_clinic_id`,
   `fact_booking.cancer_clinic_id` or `fact_booking.operating_list_id`; the
@@ -549,15 +564,15 @@ admission waits, 0 on the others.
   different diaries: join each fk to its own dimension, never the three
   dimensions to each other on id.
 - **Bookings and clinic events are different systems that reconcile.**
-  `fact_booking` spans all three books. Its outpatient-clinic slice (4,229
-  attended / 983 no-show) matches `fact_outpatient`'s `appointment_attended`
-  / `appointment_dna` exactly; its cancer-clinic attendances (2,021) match
-  `cancer_first_seen`; its operating-list attendances (1,486) match the
+  `fact_booking` spans all three books. Its outpatient-clinic slice (4,323
+  attended / 1,012 no-show) matches `fact_outpatient`'s `appointment_attended`
+  / `appointment_dna` exactly; its cancer-clinic attendances (2,319) match
+  `cancer_first_seen`; its operating-list attendances (1,747) match the
   operations (distinct `surgery_performed` episodes, see above). Comparing whole-table counts across the two
   "systems" is a scope error, not a data gap.
 - **A booking's slot can lie past the calendar.** `fact_booking.status` is
-  the status at the extract's end, and every one of the 949 bookings still
-  `confirmed` opens after it (up to 2028-10-31). `fact_booking.opening_at`
+  the status at the extract's end, and every one of the 179 bookings still
+  `confirmed` opens after it (up to 2026-07-07). `fact_booking.opening_at`
   therefore has no date key: a list of months built from it runs years past
-  `dim_date`, and a join from it to `dim_date` drops 941 of the 949. The
-  other 8 open on 2025-12-31, the calendar's last day.
+  `dim_date`, and a join from it to `dim_date` drops 174 of the 179. The
+  other 5 open on 2025-12-31, the calendar's last day.
