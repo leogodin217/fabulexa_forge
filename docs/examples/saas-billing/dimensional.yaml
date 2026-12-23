@@ -31,8 +31,8 @@
 # is cancelled every seat closes into offboarded.
 #
 # NAME MAPPING. The inherited-complex-query track (fabulexa_complex_queries)
-# queries twelve warehouse names plus the custom_tier supplement. Every name
-# is kept; the company is the one commercial record, so the account tables
+# queries twelve warehouse names plus the custom_tier supplement. Ten names
+# are kept and two renamed; the company is the one commercial record, so the account tables
 # read it too.
 #
 #   name                      verdict    rows     source
@@ -47,13 +47,16 @@
 #   dim_user_status           kept        24,351  user.status history
 #   fact_credit               kept           370  records__credit
 #   fact_usage_event          kept       432,720  engine__decision (usage_event)
-#   fact_lifecycle_interval   kept         7,366  company.state__company_lifecycle
+#   fact_company_status_history
+#                             renamed      7,366  company.state__company_lifecycle
+#                                                 (was fact_lifecycle_interval)
 #   custom_tier               re-derived      28  custom_tier.csv (author-supplied)
-#   fact_seat_lifecycle_interval  kept   889,741  user.state__user_lifecycle
+#   fact_user_status_history  renamed    889,741  user.state__user_lifecycle
+#                                                 (was fact_seat_lifecycle_interval)
 #   fact_account_engagement   re-sourced   8,948  company.engagement_score
 #   dim_date                  generated    2,222  date_dimension 2025-12-01..2031-12-31
 #
-#   Renamed: none. Dropped: none. The emit has no separate account record:
+#   Dropped: none. The emit has no separate account record:
 #   the plan, add-ons, address, commercial terms and engagement score are
 #   the company's own columns. dim_account, dim_account_terms and
 #   fact_account_engagement therefore read `company`, and account_id is the
@@ -93,11 +96,12 @@
 #            these two tables refuses the duplicate keys
 #            (WindowKeyDuplicate): this config is for full exports.
 #            dim_account_terms: the four tracked commercial terms
-#            (seat_price 3,092 rows / 533 = 5.8x, term_commit 931,
-#            allowance_override 929, pct_of_list_rate 922); a version starts
-#            only where one of them changes: 3,094 versions, TIMESTAMP
-#            windows (unique per company). term_commit, allowance_override
-#            and pct_of_list_rate change only on the 83 enterprise companies
+#            (seat_price 3,092 rows / 533 = 5.8x, term_commit 931, shipped
+#            as committed_spend_usd, allowance_override 929, shipped as
+#            included_units_per_seat_override, pct_of_list_rate 922); a
+#            version starts only where one of them changes: 3,094 versions,
+#            TIMESTAMP windows (unique per company). All but seat_price
+#            change only on the 83 enterprise companies
 #            (69 of them reach a pct_of_list_rate below 100).
 #   TIMELINES the company's engagement_score (8,948 rows / 533 = 16.8x; 2 to
 #            62 per company) is the daily health roll-up, a timeline, not a
@@ -150,11 +154,11 @@
 #            except that a repriced ladder and a ladder that starts mid-life
 #            open on the company's fifth review (CMP-00079's second Core
 #            ladder 2028-06-18, its first closing the day before; CMP-00016
-#            2029-01-10). A cancelled company's ladder ends on the day it
-#            cancels (CMP-00077 2030-04-05, the first day of its cancelling
-#            month: it is cancelled on 2030-05-01, and its April seats and
-#            usage are still billed, on the standard ladder); the other three are
-#            open. Keyed as dim_account keys companies (CMP-#####) and
+#            2029-01-10). A cancelled company's ladder ends on the last day
+#            of the month it has paid for (CMP-00077 2030-04-30: it cancels on
+#            2030-04-05 and is cancelled on 2030-05-01, so its April seats and
+#            usage are billed on its own ladder); the other three companies are
+#            active, and their last ladders open. Keyed as dim_account keys companies (CMP-#####) and
 #            dim_sku keys SKUs. The bands and rates are the author's data,
 #            not the emit's: forge casts them to the declared types and
 #            claims no reference for them.
@@ -209,7 +213,7 @@ dimensional:
           description: >-
             The company's id (CMP-#####); join target of
             dim_account.company_id, fact_credit.company_id and
-            fact_lifecycle_interval.company_id.
+            fact_company_status_history.company_id.
         - {name: status, from: prop__status}
         - name: created_at
           derived: {timestamp: {source: created_sim_time}}
@@ -270,9 +274,15 @@ dimensional:
         - {name: billing_phone, from: prop__billing_phone}
         - name: plan
           from: prop__plan
-          description: Plan tier (starter, professional, enterprise); joins dim_plan_terms.tier.
-        - {name: addon_sso, from: prop__addon_sso}
-        - {name: addon_support, from: prop__addon_support}
+          description: Plan tier (starter, professional, enterprise); joins dim_plan_terms.plan.
+        - name: has_sso_addon
+          from: prop__addon_sso
+          description: Whether the company subscribes to the SSO add-on (SKU-005), yes or no.
+        - name: has_premium_support_addon
+          from: prop__addon_support
+          description: >-
+            Whether the company subscribes to the Premium Support add-on
+            (SKU-006), yes or no.
         - name: created_at
           derived: {timestamp: {source: created_sim_time}}
           description: Time the company signed up (the start of its free trial).
@@ -302,12 +312,12 @@ dimensional:
           description: >-
             Percent of the list rate this company pays for usage; 100 until an
             enterprise renewal negotiates a discount.
-        - name: term_commit
+        - name: committed_spend_usd
           from: prop__term_commit
           description: >-
             Usage spend committed for the current term (USD); 0 means no
             commitment. A term starts where this value changes.
-        - name: allowance_override
+        - name: included_units_per_seat_override
           from: prop__allowance_override
           description: >-
             Negotiated included Core units per seat per month; NULL until an
@@ -339,7 +349,9 @@ dimensional:
       key: [plan_terms_id]
       columns:
         - {name: plan_terms_id, from: presentation_id}
-        - {name: tier, from: prop__tier}
+        - name: plan
+          from: prop__tier
+          description: Plan tier (starter, professional, enterprise); dim_account.plan joins it.
         - {name: list_seat_price, from: prop__list_seat_price}
         - {name: included_units_per_seat, from: prop__included_units_per_seat}
         - {name: trial_days, from: prop__trial_days}
@@ -426,7 +438,7 @@ dimensional:
           fk: {to: dim_sku, via: reference, path: [prop__sku]}
           description: The SKU whose usage the campaign waives; join to dim_sku.sku_id.
         - {name: name, from: prop__name}
-        - {name: kind, from: prop__kind}
+        - {name: promotion_type, from: prop__kind}
         - name: starts_at
           derived: {timestamp: {source: created_sim_time}}
           description: Time the campaign started.
@@ -481,7 +493,7 @@ dimensional:
           from: presentation_id
           description: >-
             The user's id (USR-######); join target of dim_user_status.user_id,
-            fact_usage_event.user_id and fact_seat_lifecycle_interval.user_id.
+            fact_usage_event.user_id and fact_user_status_history.user_id.
         - name: account_id
           fk: {to: dim_account, via: reference, path: [prop__company]}
           description: >-
@@ -574,7 +586,7 @@ dimensional:
             key (json_extract(context, '$.volume')).
 
     # --- fact: the account lifecycle, one row per state interval ---
-    - name: fact_lifecycle_interval
+    - name: fact_company_status_history
       role: fact
       description: >-
         One interval a company spent in a state of its account lifecycle:
@@ -601,7 +613,7 @@ dimensional:
           description: dim_date.date_key of ended_at; NULL like ended_at.
 
     # --- fact: the seat lifecycle, one row per state interval ---
-    - name: fact_seat_lifecycle_interval
+    - name: fact_user_status_history
       role: fact
       description: >-
         One interval a seat spent in a state of its lifecycle: provisioned,
