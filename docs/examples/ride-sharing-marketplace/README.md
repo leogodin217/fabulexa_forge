@@ -201,7 +201,7 @@ The zone that surges most is the zone that matches least: Riverside's riders
 outrun its drivers more than three times as long as Downtown's. That is not
 all of the surge. A zone with no free driver surges too, whether anybody
 waits or not, and there both pressures read 1.0: the pulls below are lifted
-53 hours in Downtown, 115 in Midtown and 139 in Riverside, two to four times
+53 hours in Downtown, 115 in Midtown and 139 in Riverside, about three to four times
 the hours the pressures show. The pressures say why a zone surges; the pulls
 say when.
 

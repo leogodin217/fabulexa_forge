@@ -76,7 +76,14 @@ consumes the previous stage's output.
 last instant of the month. The month an instant belongs to is read through
 its `*_date_key` on `dim_date` (the local date in the export's zone, UTC),
 and a month's length is the calendar's row count for that month. Volume is
-in the SKU's own units; the ladder bounds are inclusive on both ends.
+in the SKU's own units. A `dim_rate_tier` band covers volume above its
+`from_units` up to and including its `to_units` (the first band starts at 0
+and includes it), so each band's `from_units` is the `to_units` of the band
+below and a volume of exactly 5,000 belongs to the lower band. `custom_tier`
+writes its bounds the other way, inclusive on both ends (`from_units` is one
+more than the band below's `to_units`): for whole-number volumes the two
+say the same thing, but a `BETWEEN from_units AND to_units` join or a
+`from_units - 1` unit count is right on one table and wrong on the other.
 
 ### Deliberate ambiguities
 
@@ -92,9 +99,9 @@ of the inherited query should be able to say which one it implements.
   month.
 - **Allowance before or after promotion** — the spec removes promo volume
   first; netting the allowance first is the common mistake.
-- **Commit terms** — read off `term_commit` version boundaries (396 changes
+- **Commit terms** — read off `term_commit` version boundaries (398 changes
   after the 533 opening values) or off the review cadence itself
-  (`fact_lifecycle_interval` rows in state `reviewed`, 2,686 of them); the
+  (`fact_lifecycle_interval` rows in state `reviewed`, 2,691 of them); the
   two disagree whenever a review leaves the commit unchanged.
 
 ### Known traps
