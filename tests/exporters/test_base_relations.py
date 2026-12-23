@@ -15,13 +15,17 @@ carries no `base_relations` parameter, per § 2 of the source-declared-tables
 design doc), with an unmapped name falling back physical; and a dimensional
 FK's `record_id` terminal, which reads no target row; and the wrap's
 detection precondition: every compile over the spanning fixture (dimensional
-and source, unwrapped and under a truncated tape) names each base table it
-reads by its quoted identifier only, never bare.
+over every grain and both SCD types, and source; unwrapped and under a
+truncated tape) names each base table it reads by its quoted identifier only,
+never bare — every compiled part and staged statement, and every SQL text
+handed to `shadow_base_relations` (notice counts and the elected-key relation
+included).
 """
 
 from __future__ import annotations
 
 import re
+from functools import partial
 from pathlib import Path
 
 import duckdb
@@ -37,6 +41,11 @@ from exporters.dimensional.test_fk import (
     _fk_col,
     _from_col,
     build_reference_chain_emit,
+)
+from exporters.dimensional.test_same_instant_ties import (
+    _DIM_CUSTOMER,
+    _DIM_ORDER,
+    _FACT_FULFILMENT,
 )
 from exporters.source._source_emits import build_source_test_emit
 from exporters.source._spanning_helpers import (
@@ -57,14 +66,18 @@ from fabulexa_forge.config.models import (
     TableDecl,
 )
 from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
+from fabulexa_forge.exporters import base_relations as base_relations_module
 from fabulexa_forge.exporters.base_relations import (
     apply_base_relations,
     shadow_base_relations,
 )
+from fabulexa_forge.exporters.dimensional import fk as fk_module
 from fabulexa_forge.exporters.dimensional.engine import build_query_specs
 from fabulexa_forge.exporters.dimensional.grains import build_grain_sql
 from fabulexa_forge.exporters.dimensional.validation import resolve_table
 from fabulexa_forge.exporters.election import resolve_election
+from fabulexa_forge.exporters.source import elected_keys as elected_keys_module
+from fabulexa_forge.exporters.source import engine as source_engine_module
 from fabulexa_forge.exporters.source.engine import (
     build_source_query_specs,
     build_windowed_source_query_specs,
@@ -478,6 +491,7 @@ _SPANNING_SOURCE = source_config(
         )
     ),
     SourceTableDecl(name="holders", membership=_HOLDERS),
+    keys={"customer": "record_index", "courier": "record_index"},
     events=SourceEventsDecl(
         name="log",
         sources=(
@@ -489,45 +503,133 @@ _SPANNING_SOURCE = source_config(
     ),
 )
 """A source config over the spanning fixture: records state tables, a
-membership junction, and an event log with records and membership arms."""
+membership junction, and an event log with records and membership arms;
+`customer` and `courier` elect `record_index` (so the windowed compile checks
+an elected-key relation)."""
+
+_GRAINS_DIMENSIONAL = ExportConfig.model_validate(
+    {
+        "title": "Test export",
+        "mode": "dimensional",
+        "dimensional": {
+            "tables": [
+                _DIM_CUSTOMER,
+                _DIM_ORDER,
+                _FACT_FULFILMENT,
+                {
+                    "name": "fact_loyalty_change",
+                    "role": "fact",
+                    "source": {
+                        "grain": "history_point",
+                        "kind": "customer",
+                        "property": "state__loyalty",
+                    },
+                    "key": ["id", "at"],
+                    "columns": [
+                        {"name": "id", "from": "record_id"},
+                        {"name": "at", "from": "sim_time"},
+                        {"name": "loyalty", "from": "value"},
+                    ],
+                },
+                {
+                    "name": "fact_fulfilment_journey",
+                    "role": "fact",
+                    "source": {
+                        "grain": "journey",
+                        "kind": "order",
+                        "lifecycles": ["fulfilment"],
+                    },
+                    "key": ["id", "at"],
+                    "columns": [
+                        {"name": "id", "from": "record_id"},
+                        {"name": "at", "from": "sim_time"},
+                    ],
+                },
+                {
+                    "name": "fact_holders",
+                    "role": "fact",
+                    "source": {
+                        "grain": "membership",
+                        "kind": "courier",
+                        "property": "capacity__holders",
+                    },
+                    "key": ["id", "join_index"],
+                    "columns": [
+                        {"name": "id", "from": "record_id"},
+                        {"name": "join_index", "from": "join_index"},
+                    ],
+                },
+            ]
+        },
+    }
+).dimensional
+"""A dimensional config over the spanning fixture covering the grains and SCD
+type the spanning dimensional config (all `records`, type1) does not:
+`scd: type2` dims, and `history_interval`, `history_point`, `journey` and
+`membership` facts."""
+
+_WRAP_SITES = (
+    base_relations_module,
+    source_engine_module,
+    elected_keys_module,
+    fk_module,
+)
+"""Every module that calls `shadow_base_relations` (`apply_base_relations`
+calls it through `base_relations_module`)."""
 
 
-def test_every_compile_reads_base_tables_quoted(tmp_path: Path) -> None:
+def test_every_compile_reads_base_tables_quoted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`shadow_base_relations` binds a mapped name only by its quoted identifier,
     so a bare (unquoted) base-table read would silently read the physical,
     untruncated table. Pins that no compiled statement carries one: with every
     quoted identifier and string literal masked, no sidecar base-table name is
-    left as a bare word in any dimensional or source part, staged event-log
-    statement or truncated-tape build statement, unwrapped or compiled under
-    a truncated tape."""
+    left as a bare word in any dimensional (every grain, both SCD types) or
+    source part, staged event-log statement or truncated-tape build statement,
+    unwrapped or compiled under a truncated tape, nor in any SQL text handed
+    to `shadow_base_relations` — a spy at each of its call sites records the
+    `sql` argument, so notice counts (unrenderable and uncastable sites) and
+    the source elected-key relation are scanned too."""
+    wrapped: dict[str, list[str]] = {}
+
+    def spy(module_name: str, sql: str, base_relations: dict[str, str]) -> str:
+        wrapped.setdefault(module_name, []).append(sql)
+        return shadow_base_relations(sql, base_relations)
+
+    for module in _WRAP_SITES:
+        monkeypatch.setattr(
+            module, "shadow_base_relations", partial(spy, module.__name__)
+        )
+
     write_spanning(tmp_path, None)
     with open_emit(tmp_path) as emit:
         sidecar = emit.sidecar
-        dimensional = spanning_dimensional_config().dimensional
-        assert dimensional is not None
+        spanning = spanning_dimensional_config().dimensional
+        assert spanning is not None
+        assert _GRAINS_DIMENSIONAL is not None
         election = resolve_election(sidecar, _SPANNING_SOURCE.keys)
         plan = build_source_plan(
             emit, _SPANNING_SOURCE, resolved_anchor(emit), election, discard_notice_sink
         )
         tape = open_truncated_tape(sidecar, require_single_branch(sidecar), 50)
         specs = [
-            *build_query_specs(
-                emit,
-                dimensional,
-                None,
-                None,
-                notice_sink=discard_notice_sink,
-                base_relations=None,
-                tables=None,
-            ),
-            *build_query_specs(
-                emit.with_sidecar(tape.sidecar),
-                dimensional,
-                None,
-                None,
-                notice_sink=discard_notice_sink,
-                base_relations=tape.base_relations,
-                tables=None,
+            *(
+                spec
+                for dimensional in (spanning, _GRAINS_DIMENSIONAL)
+                for compile_emit, base_relations in (
+                    (emit, None),
+                    (emit.with_sidecar(tape.sidecar), tape.base_relations),
+                )
+                for spec in build_query_specs(
+                    compile_emit,
+                    dimensional,
+                    None,
+                    None,
+                    notice_sink=discard_notice_sink,
+                    base_relations=base_relations,
+                    tables=None,
+                )
             ),
             *build_source_query_specs(plan),
             *build_windowed_source_query_specs(
@@ -541,10 +643,12 @@ def test_every_compile_reads_base_tables_quoted(tmp_path: Path) -> None:
             ),
         ]
         names = [table.name for table in sidecar.tables()]
+    assert set(wrapped) == {module.__name__ for module in _WRAP_SITES}
     statements = [
         *(part for spec in specs for part in spec.parts),
         *(st for spec in specs for rel in spec.staged for st in rel.statements),
         *(st for rel in tape.staged for st in rel.statements),
+        *(sql for sqls in wrapped.values() for sql in sqls),
     ]
     bare = re.compile(
         r"(?<!\w)(" + "|".join(map(re.escape, names)) + r")(?!\w)", re.IGNORECASE
