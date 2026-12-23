@@ -1,9 +1,10 @@
 """Emit I/O layer for fabulexa_forge.reader.
 
 Provides open_emit (file-location, JSON-parse, Sidecar.from_raw delegation,
-read-only DuckDB open), the Emit handle (query, query_typed, query_batches,
-register_staged, close, context manager), and connect_configured (any other
-DuckDB database under the emit connection's resource settings).
+read-only DuckDB open), the Emit handle (query, query_typed,
+query_typed_batches, query_batches, register_staged, close, context manager),
+and connect_configured (any other DuckDB database under the emit connection's
+resource settings).
 """
 
 from __future__ import annotations
@@ -17,20 +18,27 @@ import os
 import re
 import shutil
 import tempfile
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterable
+    from collections.abc import Generator, Iterable, Iterator
 
     import duckdb as _duckdb
+    import pyarrow
 
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.reader.staging import StagedRelation
 
 from fabulexa_forge._sql import register_render_functions
 from fabulexa_forge.errors import ExportRuntimeError
-from fabulexa_forge.reader.carriage import CarriedTable, carry_query
+from fabulexa_forge.reader.carriage import (
+    CarriedBatches,
+    CarriedTable,
+    carry_query,
+    carry_query_batches,
+)
 from fabulexa_forge.reader.errors import (
     EmitNotFoundError,
     RunDatabaseError,
@@ -52,6 +60,7 @@ _DUCKDB_TEMP_DIR_ENV = "FABULEXA_FORGE_DUCKDB_TEMP_DIR"
 _DUCKDB_TEMP_DIR_PREFIX = "fabulexa-forge-duckdb-"
 _CONNECTION_SPILL_PREFIX = "conn-"
 _QUERY_BATCHES_FAILED = "query_batches failed"
+_QUERY_TYPED_BATCHES_FAILED = "query_typed_batches failed"
 _OUT_OF_MEMORY_SENTENCE = (
     f"DuckDB could not finish within its memory limit; set "
     f"{_DUCKDB_MEMORY_LIMIT_ENV} to a larger DuckDB size string."
@@ -481,6 +490,16 @@ def _iter_batches(
         cursor.close()
 
 
+def _fetched_batches(
+    batches: "Iterator[pyarrow.RecordBatch]",
+) -> "Generator[pyarrow.RecordBatch, None, None]":
+    """`batches`, a fetch that fails raised as RunDatabaseError."""
+    try:
+        yield from batches
+    except Exception as exc:
+        raise run_database_error(_QUERY_TYPED_BATCHES_FAILED, exc) from exc
+
+
 class Emit:
     """An open base-layer emit: a typed Sidecar plus a read-only DuckDB connection.
 
@@ -606,6 +625,51 @@ class Emit:
                 return carry_query(self._conn, sql, parameters)
         except Exception as exc:
             raise run_database_error("query_typed failed", exc) from exc
+
+    @contextmanager
+    def query_typed_batches(
+        self,
+        sql: str,
+        parameters: tuple[object, ...],
+        batch_rows: int,
+    ) -> "Generator[CarriedBatches, None, None]":
+        """Execute a read-only SELECT and stream its result as typed Arrow record
+        batches (`carry_query_batches` on the emit's connection).
+
+        `query_typed`, a batch at a time: the same columns, types and rows in
+        the same order, at most `batch_rows` rows per batch, one batch held at a
+        time. Unlike `query_batches` the statement runs on the emit's own
+        connection under the staging store's read (`StagingStore.reading`), so
+        it reads staged relations as `query_typed` does; a single-read relation
+        it reads is dropped once the body exits. The emit's connection is busy
+        until then: no other statement may run on this emit (or a
+        `with_sidecar` view of it) inside the body.
+
+        Args:
+            sql: A read-only SELECT against run.duckdb.
+            parameters: Positional bind parameters; the empty tuple when none.
+            batch_rows: The most rows per batch; a positive integer.
+
+        Yields:
+            The carried batches.
+
+        Raises:
+            RunDatabaseError: As `query_typed`, at entry; a fetch that fails
+                raises it from the pull.
+        """
+        with ExitStack() as stack:
+            try:
+                stack.enter_context(
+                    self._staging.reading(self._conn, sql, consumes=True)
+                )
+                carried = stack.enter_context(
+                    carry_query_batches(self._conn, sql, parameters, batch_rows)
+                )
+            except Exception as exc:
+                raise run_database_error(_QUERY_TYPED_BATCHES_FAILED, exc) from exc
+            yield dataclasses.replace(
+                carried, batches=_fetched_batches(carried.batches)
+            )
 
     def query_batches(
         self,

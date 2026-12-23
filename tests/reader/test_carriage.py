@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 import duckdb
+import pyarrow as pa
 import pytest
 from _support.typed_rows import (
     ALL_VERSIONS,
@@ -21,6 +22,7 @@ from fabulexa_forge.reader.carriage import (
     DUCKDB_TYPE_KEY,
     CarriedTable,
     carry_query,
+    carry_query_batches,
     is_text_carried,
     survives_arrow,
     typed_relation,
@@ -32,8 +34,6 @@ from ._emit_helpers import write_minimal_emit
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
-
-    import pyarrow as pa
 
 _PLAIN_SQL = (
     "SELECT 1::BIGINT AS id, 'a' AS name, 1.5::DOUBLE AS price,"
@@ -378,3 +378,58 @@ def test_typed_relation_of_a_bad_type_name_leaves_nothing(
 
     assert not entered
     assert _relations(conn) == []
+
+
+# ---------------------------------------------------------------------------
+# carry_query_batches
+# ---------------------------------------------------------------------------
+
+
+def test_batches_carry_what_carry_query_carries(
+    conn: duckdb.DuckDBPyConnection,
+) -> None:
+    """The batches hold carry_query's rows in order, under its schema (the
+    text-carried entries included), each at most `batch_rows` rows."""
+    sql = (
+        "SELECT i AS n, CAST(i AS HUGEINT) AS big FROM range(10000) AS r(i)"
+        " ORDER BY n DESC"
+    )
+    whole = carry_query(conn, sql, ())
+    with carry_query_batches(conn, sql, (), 2048) as carried:
+        batches = list(carried.batches)
+    assert carried.types == whole.types
+    assert carried.schema.equals(whole.data.schema, check_metadata=True)
+    assert len(batches) > 1
+    assert all(batch.num_rows <= 2048 for batch in batches)
+    assert all(
+        batch.schema.equals(carried.schema, check_metadata=True) for batch in batches
+    )
+    assert pa.Table.from_batches(batches, schema=carried.schema).equals(whole.data)
+
+
+def test_batches_of_a_plain_query_have_no_entry(
+    conn: duckdb.DuckDBPyConnection,
+) -> None:
+    with carry_query_batches(conn, _PLAIN_SQL, (), 10) as carried:
+        rows = [batch.to_pylist() for batch in carried.batches]
+    assert [field.metadata for field in carried.schema] == [None] * 5
+    assert [row for batch in rows for row in batch] == carry_query(
+        conn, _PLAIN_SQL, ()
+    ).data.to_pylist()
+
+
+def test_batches_read_the_connection_s_temporary_tables(
+    conn: duckdb.DuckDBPyConnection,
+) -> None:
+    """The statement runs on the connection itself, so it reads its temp tables."""
+    conn.execute("CREATE TEMP TABLE staged AS SELECT 3 AS x")
+    with carry_query_batches(conn, "SELECT x FROM temp.staged", (), 10) as carried:
+        assert [b.to_pylist() for b in carried.batches] == [[{"x": 3}]]
+
+
+def test_connection_is_free_after_the_body(conn: duckdb.DuckDBPyConnection) -> None:
+    """Leaving the body part-read closes the result; the connection runs on."""
+    sql = "SELECT i FROM range(100000) AS r(i)"
+    with carry_query_batches(conn, sql, (), 2048) as carried:
+        next(carried.batches)
+    assert conn.execute("SELECT 1").fetchall() == [(1,)]
