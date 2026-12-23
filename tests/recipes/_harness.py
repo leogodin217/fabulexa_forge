@@ -33,6 +33,7 @@ from fabulexa_forge.corrupters.impact.drafts import Sentinel
 from fabulexa_forge.reader.conformance import validate
 from fabulexa_forge.reader.emit import open_emit
 
+from ._billing_fixture import build_billing_emit
 from ._pathway_fixture import build_pathway_emit
 from ._recipe_fixture import build_recipe_emit
 
@@ -43,11 +44,12 @@ if TYPE_CHECKING:
 # Recipe worlds
 # ---------------------------------------------------------------------------
 
-RecipeWorld = Literal["bed", "pathway"]
+RecipeWorld = Literal["bed", "pathway", "billing"]
 
 WORLD_BUILDERS: dict[RecipeWorld, Callable[[Path], None]] = {
     "bed": build_recipe_emit,
     "pathway": build_pathway_emit,
+    "billing": build_billing_emit,
 }
 """Each recipe world's emit builder."""
 

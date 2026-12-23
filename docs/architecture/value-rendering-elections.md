@@ -92,9 +92,12 @@ rules. An elected column's source joins the `slice_only` refusal surface
 
 The events *block*'s own map carries one structural shorthand key,
 `event_sim_time` — the typed forms are unrepresentable there, not
-representable-but-refused. `events` sources carry no election map of
-their own: the log inherits the declared tables' elections (§ Event-log
-and after-image reach).
+representable-but-refused. An `events` *source* carries a map of its own,
+keyed by audited bare name (an element-field name on a membership source,
+the source's `rename` vocabulary), taking the typed forms only: its keys are
+payload properties, never a reference or `join_index`. Each entry passes the
+table sites' source-type gate, and the source joins the declared tables in the
+agreement gate (§ Event-log and after-image reach).
 
 Dimensional keeps its per-column posture: `derived: {decimal: …}` and
 `derived: {json_keys: …}` are members of the derived one-of, siblings
@@ -203,19 +206,19 @@ creation instant), rendered and pinned as an `instant` entry is.
 ### Event-log and after-image reach (source mode)
 
 The source event log renders `changes` values per **kind**, but elections
-are declared per **declared table** — the log declares none of its own
-and inherits the tables'. A kind may have several declared tables
+are declared per **declared table**, and per events source in its own
+`render`. A kind may have several declared tables
 (column subsets, `where` row splits), so the reach rule resolves the grain difference
 explicitly. Per property of a kind (per element field of a
 `(kind, property)` membership — a junction table's `elem__<f>` election
 reaches the log's bare field `<f>`, the junction render's own name
 strip):
 
-| Declared tables emitting the property | Its `changes` rendering |
+| Declaring parties: tables emitting the property, sources electing it | Its `changes` rendering |
 |---|---|
-| Every one declares the identical election (two `json_keys.keep` lists with the same keys in another order are identical: a cell shows its keys in its own order) | The elected form |
-| None elects it | The raw codec string |
-| The declarations differ — two differing elections, or an electing table beside a silent one (silence asserts the default raw rendering) — and the log renders the property | Plan-time refusal (`ElectionKindConflict`) — the log has one rendering per property, and a raw table column beside an elected log is the same mixed rendering |
+| Every one declares the identical election (two `json_keys.keep` lists with the same keys in another order are identical: a cell shows its keys in its own order) | The elected form, for every source of the kind (a silent source takes it) |
+| None elects it (no source elects, and every emitting table is silent or there is none) | The raw codec string |
+| The declarations differ — two differing elections, or an electing party beside a silent table (silence on a table asserts the default raw rendering; a silent source asserts nothing) — and the log renders the property | Plan-time refusal (`ElectionKindConflict`) — the log has one rendering per property, and a raw table column beside an elected log is the same mixed rendering |
 | The declarations differ, and no log renders the property (no `events` block, no source addressing the kind, or the property outside every addressing source's audited set) | Legal — the tables are independent output surfaces, with no log rendering to disagree about |
 
 The gate is scoped to what the log renders: adding an `events` source
@@ -226,8 +229,8 @@ escape hatch is the audited set itself: narrowing the property out of
 every source's audited set (`only` / `ignore`) removes it from the gate's
 scope, so a deliberately mixed table rendering stays representable — at
 the declared price of not auditing the property. A kind audited with no
-declared table renders raw codec text — the log carries no declaration
-surface of its own (§ Boundaries).
+declared table renders raw codec text unless a source elects
+([`source.md`](source.md) § The event log — one rendering per property).
 
 **Every election kind reaches the log.** `decimal` and `json_keys`
 entries carry the elected text; an `instant` or `date_parse` election
@@ -307,7 +310,7 @@ real underlying change.
 | Rule | Checks | Error Message |
 |---|---|---|
 | `RenderKeyResolves` | Every render-map key names a column the table emits, in its form's domain: the structural-shorthand form requires an instant-carrying structural column; the typed forms require payload columns of the table's kind (`elem__<f>` element columns on a junction; the member pair columns are outside the domain) — a typed election naming a structural column is refused | Per-form message shapes — see [`errors.py`](../../src/fabulexa_forge/errors.py) |
-| `ElectionKindConflict` | Across the declared tables of one kind (one `(kind, property)` membership: junction tables) that emit a source property **the event log renders**, every table declares the identical election — a silent emitting table counts as differing, its column asserting the default raw rendering; the gate runs only for properties inside some `events` source's audited set; tables differing on a property no log renders are legal (§ Event-log and after-image reach) | `"property '{column}' of kind '{kind}': '{a}' and '{b}' declare conflicting render elections"` — or, silent-table shape, `"… '{a}' declares a render election and '{b}' declares none"` — `{a}` / `{b}` naming the two tables |
+| `ElectionKindConflict` | Across the declared tables of one kind (one `(kind, property)` membership: junction tables) that emit a source property **the event log renders**, and the events sources of it that elect the property in their own `render`, every party declares the identical election — a silent emitting table counts as differing, its column asserting the default raw rendering, a silent source does not; the gate runs only for properties inside some `events` source's audited set; tables differing on a property no log renders are legal (§ Event-log and after-image reach) | `"property '{column}' of kind '{kind}': '{a}' and '{b}' declare conflicting render elections"` — or, silent-table shape, `"… '{a}' declares a render election and '{b}' declares none"` — `{a}` / `{b}` naming the two parties, a source as `events source #<n>` |
 | `DecimalSourceIsDouble` | A `decimal` election's source column carries a declared DOUBLE type | `"render key '{column}' on '{table}': decimal rendering requires a DOUBLE source (got {type})"` |
 | `InstantSourceIsBigint` | An `instant` election's source column carries a declared BIGINT type | `"render key '{column}' on '{table}': instant rendering requires a BIGINT sim-time source (got {type})"` |
 | `TemporalRenderRequiresAnchor` | Payload `instant` elections belong to the explicitly-elected instant set the rule covers ([`temporal-elections.md`](temporal-elections.md) § Validation Rules) | The rule's message |
@@ -377,7 +380,9 @@ lone election win the log would put a raw table column beside an elected
 log — inside one export, exactly the mixed rendering the reach rule
 exists to close. The loud fix is one repeated line per sibling table;
 the deliberate escape is `only` / `ignore` (§ Event-log and after-image
-reach). The gate still reaches exactly as far as its reason: tables
+reach). An events source's own `render` is one more party under the same
+rule, with one difference: a silent source abstains, because it ships no
+column of its own; only its election is a side. The gate still reaches exactly as far as its reason: tables
 differing on a property no log renders are legal, because they are
 independent output surfaces and refusing them would constrain table
 rendering for a log that does not exist — dimensional's per-column
@@ -431,11 +436,6 @@ contract is external and vendored, and this surface reads it as-is.
 
 - **No general cast surface.** Integer sources, VARCHAR-to-number
   parses, and free-form type changes stay outside the election set.
-- **No log-only election surface.** `events` sources declare no
-  elections; a kind audited with no declared table renders raw codec
-  `changes` text. Elections ride table declarations (§ Rationale); the
-  agreement gate states what a log-side declaration surface would have
-  to satisfy.
 - **No streaming `date_parse`** — the payload `instant` election attaches per
   stream, and the structural shorthand at `created_sim_time` alone (§ Streaming
   attach); the rest remains the temporal family's exclusion

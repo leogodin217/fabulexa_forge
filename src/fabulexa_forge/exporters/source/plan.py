@@ -1210,6 +1210,29 @@ def _verify_render_election(
         _verify_render_key_is_instant(key, category, table_name)
         return
     _verify_render_key_is_payload(key, category, table_name)
+    _verify_typed_election_gate(key, value, col_types, table_name)
+
+
+def _verify_typed_election_gate(
+    key: str,
+    value: "RenderElection",
+    col_types: dict[str, str],
+    table_name: str,
+) -> None:
+    """Enforce one typed election's own source-type gate.
+
+    Args:
+        key: The `render` key, already confirmed in the election's domain.
+        value: The parsed typed election (never the bare shorthand).
+        col_types: The declaring unit's columns, keyed as its `render` map
+            keys them, -> declared DuckDB type.
+        table_name: The declaring unit's name, for errors.
+
+    Raises:
+        DecimalSourceIsDouble, InstantSourceIsBigint,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: `key`'s
+            declared type fails the election's source-type gate.
+    """
     if isinstance(value, DecimalElection):
         _verify_typed_election_source_type(key, "decimal", col_types, table_name)
     elif isinstance(value, InstantElection):
@@ -2405,6 +2428,66 @@ def _apply_membership_field_rename(
     return tuple((name, rename.get(name, name)) for name in audited)
 
 
+def _resolve_event_source_render(
+    render: "dict[str, RenderElection] | None",
+    audited: tuple[str, ...],
+    unaddressable: frozenset[str],
+    col_types: dict[str, str],
+    owner: str,
+    check_name: "Callable[[str], None]",
+) -> "tuple[tuple[str, RenderElection], ...]":
+    """Resolve one events source's declared `render` map (§
+    `SourceEventSourceDecl.render`): each key an audited payload property,
+    each value a typed election passing the table sites' source-type gate.
+
+    Args:
+        render: The source's `render` map (marked-bundle drops applied), or
+            None.
+        audited: The source's resolved audited bare names.
+        unaddressable: The audited names no value election reaches: a
+            reference (its entries render the target's elected key) and a
+            membership source's `join_index`.
+        col_types: The source's payload properties, bare name -> declared
+            DuckDB type.
+        owner: The declaring events source's message label.
+        check_name: Raises the specific error for a key outside `audited`
+            (not a property, or a slice_only one); returns otherwise.
+
+    Returns:
+        (bare name, election) pairs, `render` order; empty when absent.
+
+    Raises:
+        SourceColumnUnresolved, SourceSliceOnlyRead: A key is not an audited
+            property of the source.
+        RenderKeyResolves: A key takes the bare shorthand, or names a
+            reference or `join_index`.
+        DecimalSourceIsDouble, InstantSourceIsBigint,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: A key's declared
+            type fails its election's gate.
+    """
+    if render is None:
+        return ()
+    audited_set = frozenset(audited)
+    for key, value in render.items():
+        if key not in audited_set:
+            check_name(key)
+            raise SourceColumnUnresolved(f"{owner}: '{key}' not a column of its source")
+        if isinstance(value, str):
+            raise RenderKeyResolves(
+                f"{owner}: render key '{key}' takes a typed election (instant,"
+                " decimal, json_keys or date_parse); the log's own instant is"
+                " elected by the events block's render"
+            )
+        if key in unaddressable:
+            raise RenderKeyResolves(
+                f"{owner}: render key '{key}' is not a payload property; a"
+                " reference renders its target's elected key and join_index its"
+                " digits"
+            )
+        _verify_typed_election_gate(key, value, col_types, owner)
+    return tuple(render.items())
+
+
 def _check_source_changes_key_collision(owner: str, keys: tuple[str, ...]) -> None:
     """Enforce SourceNameCollision over one source's resolved `changes` keys.
 
@@ -2632,8 +2715,9 @@ def _build_event_source_plan(
     location: str,
     notice_sink: "NoticeSink",
     kind_labels: "tuple[tuple[str, str], ...]",
-) -> SourceEventSourcePlan:
-    """Resolve one `events.sources[]` declaration to a `SourceEventSourcePlan`.
+) -> "tuple[SourceEventSourcePlan, tuple[tuple[str, RenderElection], ...]]":
+    """Resolve one `events.sources[]` declaration to a `SourceEventSourcePlan`
+    and its own declared `render` entries.
 
     `item_surface` is the item kind's elected surface (records: the declared
     kind; membership: the owner kind). `decl.where` keys name records
@@ -2655,13 +2739,18 @@ def _build_event_source_plan(
             render's `<f>_kind` entry labeling.
 
     Returns:
-        The resolved source.
+        The resolved source, its `render` still empty (the agreement gate
+        resolves it), and the source's declared `render` entries
+        (`_resolve_event_source_render`).
 
     Raises:
         SourceTableKindUnknown, SourceTableMembershipUnknown: The kind or
             membership resolves to no sidecar table.
         SourceColumnUnresolved, SourceSliceOnlyRead: An `only` / `ignore` /
-            `rename` entry is unresolved.
+            `rename` / `render` entry is unresolved.
+        RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: A `render` entry
+            fails its election's rules (`_resolve_event_source_render`).
         SourceNameCollision: Two audited properties (or an any-kind
             property's expanded `_kind` name, or a membership pair's
             expanded `_kind` / `_id` names) resolve one `changes` key — a
@@ -2717,6 +2806,17 @@ def _build_event_source_plan(
             _records_changes_keys(audited_pairs, change_edges)
             + DEACTIVATION_CHANGES_KEYS,
         )
+        col_types = _column_types(sidecar, source_table)
+        declared_render = _resolve_event_source_render(
+            bundle_table.drop_keys(decl.render, "render"),
+            audited,
+            frozenset(edge.source_column[len(_PROP_PREFIX) :] for edge in change_edges),
+            {bare: col_types[f"{_PROP_PREFIX}{bare}"] for bare in audited},
+            owner,
+            lambda key: _validate_event_property_name(
+                key, all_bare_names, sidecar, kind, owner
+            ),
+        )
         item_type = _resolve_event_source_item_type(decl, kind_labels_map, kind, None)
         where, where_matches_no_row = _resolve_unit_where(
             sidecar, decl.where, kind, None, owner, where_path, notice_sink
@@ -2736,7 +2836,7 @@ def _build_event_source_plan(
             where_matches_no_row=where_matches_no_row or state_matches_no_row,
             state=state,
             state_typed=state_typed,
-        )
+        ), declared_render
 
     assert decl.membership is not None, "an events source carries kind or membership"
     owner_kind = decl.membership.kind
@@ -2774,6 +2874,18 @@ def _build_event_source_plan(
     change_edges = _resolve_membership_change_edges(
         sidecar, election, table_name, reference_fields, audited
     )
+    declared_render = _resolve_event_source_render(
+        bundle_table.drop_keys(decl.render, "render"),
+        audited,
+        frozenset((*reference_fields, _JOIN_INDEX_COLUMN)),
+        {
+            name[len(_ELEM_PREFIX) :]: sql_type
+            for name, sql_type in _column_types(sidecar, table_name).items()
+            if name.startswith(_ELEM_PREFIX)
+        },
+        owner,
+        lambda key: None,
+    )
     where, where_matches_no_row = _resolve_unit_where(
         sidecar, decl.where, owner_kind, table, owner, where_path, notice_sink
     )
@@ -2789,7 +2901,7 @@ def _build_event_source_plan(
         change_edges=change_edges,
         where=where,
         where_matches_no_row=where_matches_no_row,
-    )
+    ), declared_render
 
 
 def _events_share_item_space(
@@ -3203,16 +3315,27 @@ def _resolve_membership_property_election(
 def _resolve_election_kind_conflicts(
     tables: "tuple[_DeclaredTable, ...]",
     sources: "tuple[SourceEventSourcePlan, ...]",
+    declared: "tuple[tuple[str, tuple[tuple[str, RenderElection], ...]], ...]",
 ) -> "dict[tuple[str, str | None], dict[str, RenderElection]]":
     """Enforce `ElectionKindConflict` and resolve the agreed per-property
     election every log-rendered property carries (doc § Event-log and
     after-image reach). Scoped to properties inside some events source's
     audited set — a property no source audits, or a `(kind, property)`
-    membership with no declared table, never reaches the gate.
+    membership with neither a declared table nor an electing source, never
+    reaches the gate.
+
+    The declaring parties of one property are every declared table that
+    emits it (silence asserts raw text) and every source of the membership
+    that elects it (a silent source takes what the others agree), tables
+    first, in declaration order: one rendering per property across the
+    export, so a source's election beside a silent table is refused as an
+    electing table beside a silent one is.
 
     Args:
         tables: The plan's resolved declared tables, declaration order.
         sources: The event log's resolved sources.
+        declared: Per source, `sources` order: its message label and its own
+            declared `render` entries.
 
     Returns:
         Per `(kind, property)` membership, the agreed bare-property ->
@@ -3220,7 +3343,7 @@ def _resolve_election_kind_conflicts(
         codec text needs none).
 
     Raises:
-        ElectionKindConflict: Two declared tables of one membership
+        ElectionKindConflict: Two declaring parties of one membership
             disagree on a property the log renders.
     """
     log_rendered = _log_rendered_properties(sources)
@@ -3234,6 +3357,11 @@ def _resolve_election_kind_conflicts(
             for bare, election in _table_emitted_properties(table):
                 if bare in rendered_names:
                     per_property.setdefault(bare, []).append((table.name, election))
+        for source, (label, source_entries) in zip(sources, declared, strict=True):
+            if (source.kind, source.property) != membership:
+                continue
+            for bare, election in source_entries:
+                per_property.setdefault(bare, []).append((label, election))
         kind_label = _membership_label(*membership)
         agreed: dict[str, RenderElection] = {}
         for bare, entries in per_property.items():
@@ -3277,6 +3405,88 @@ def _source_render_entries(
         for bare, _output in source.audited_properties
         if bare in agreed and bare not in edged_bare
     )
+
+
+RAW_NANOSECOND_INSTANT = "instant-written-as-nanoseconds"
+"""The notice code for an audited instant the log writes as raw nanoseconds."""
+
+_INSTANT_ENGINE_WRITTEN = "lifecycle_entered"
+"""The one `engine_written` value the contract defines as an instant (a type's
+`prop__entered__<L>`, "the instant" a state was entered). The sidecar declares
+no instant marker for an author's property: an instant and a length of time
+are both a BIGINT with `unit: ns`, so forge does not guess at them."""
+
+
+def _declares_instant(sidecar: "Sidecar", kind: str, bare: str) -> bool:
+    """Whether the sidecar declares a records property an instant.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The property's kind.
+        bare: The bare property name.
+
+    Returns:
+        True iff its `prop__<p>` column is `engine_written: lifecycle_entered`.
+    """
+    column = sidecar.column(f"{RECORDS_TABLE_PREFIX}{kind}", f"{_PROP_PREFIX}{bare}")
+    return column.engine_written == _INSTANT_ENGINE_WRITTEN
+
+
+def _notify_raw_instants(
+    sidecar: "Sidecar",
+    log_name: str,
+    sources: "tuple[SourceEventSourcePlan, ...]",
+    labels: tuple[str, ...],
+    tables: "tuple[_DeclaredTable, ...]",
+    notice_sink: "NoticeSink",
+) -> None:
+    """One `instant-written-as-nanoseconds` notice per (source, audited
+    property) the sidecar declares an instant and no election renders, so its
+    `changes` entries are raw nanoseconds since the tape began. The notice
+    names the setting to add: on the source when no declared table publishes
+    the property, else on each table that does (a source's election beside a
+    silent table is refused).
+
+    Args:
+        sidecar: The open emit's sidecar.
+        log_name: The log's output table name.
+        sources: The resolved sources, their agreed `render` set.
+        labels: Each source's message label, `sources` order.
+        tables: The plan's resolved declared tables.
+        notice_sink: Receiver for the notices.
+    """
+    by_membership = _group_tables_by_membership(tables)
+    for source, label in zip(sources, labels, strict=True):
+        if source.property is not None:
+            continue
+        rendered = {bare for bare, _election in source.render}
+        for bare, _output in source.audited_properties:
+            if bare in rendered or not _declares_instant(sidecar, source.kind, bare):
+                continue
+            publishing = [
+                table.name
+                for table in by_membership.get((source.kind, None), [])
+                if any(name == bare for name, _e in _table_emitted_properties(table))
+            ]
+            if publishing:
+                names = " and ".join(f"'{name}'" for name in publishing)
+                remedy = (
+                    f"add render: {{{_PROP_PREFIX}{bare}: {{instant: timestamp}}}}"
+                    f" to table {names}"
+                )
+            else:
+                remedy = f"add render: {{{bare}: {{instant: timestamp}}}} to the source"
+            notice_sink(
+                Notice(
+                    code=RAW_NANOSECOND_INSTANT,
+                    message=(
+                        f"events '{log_name}', {label} (kind '{source.kind}'):"
+                        f" property '{bare}' is an instant and no render elects"
+                        " it, so its changes entries are raw nanoseconds since"
+                        f" the tape began; {remedy}"
+                    ),
+                )
+            )
 
 
 def _resolve_log_item_id_type(
@@ -3352,11 +3562,13 @@ def _build_event_log_plan(
         declare_keys: Whether the log declares `PRIMARY KEY (id)`. Unlike a
             state table's, the log's key resolves nothing from the emit —
             `id` is true by construction — so it is a constant of the mode.
-        notice_sink: Receiver for slice-only-column-omitted notices.
+        notice_sink: Receiver for slice-only-column-omitted and
+            instant-written-as-nanoseconds notices.
         kind_labels: The resolved `source.kind_labels` map (§
             `_resolve_kind_labels`), threaded onto every source.
-        tables: The plan's resolved declared tables (`tables[]`) — the
-            `ElectionKindConflict` agreement gate's declaring side.
+        tables: The plan's resolved declared tables (`tables[]`) — with each
+            source's own `render`, the `ElectionKindConflict` agreement
+            gate's declaring side.
         zone: The anchor's zone, for the overlap gate.
 
     Returns:
@@ -3379,30 +3591,49 @@ def _build_event_log_plan(
             item-type, or a resolved item-type collides with a kind's
             rendered name.
         RenderKeyResolves: `decl.render` names a key other than
-            `event_sim_time`.
-        ElectionKindConflict: Two declared tables of one `(kind, property)`
-            membership disagree on a render election for a property this
-            log renders (doc § Event-log and after-image reach).
+            `event_sim_time`, or a source's `render` entry is outside its
+            domain (`_resolve_event_source_render`).
+        DecimalSourceIsDouble, InstantSourceIsBigint,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: A source's
+            `render` entry fails its election's source-type gate.
+        ElectionKindConflict: Two declaring parties of one `(kind,
+            property)` membership — declared tables, electing sources —
+            disagree on a render election for a property this log renders
+            (doc § Event-log and after-image reach).
     """
-    sources = tuple(
+    labels = tuple(
+        f"events source #{index}" for index in range(1, len(decl.sources) + 1)
+    )
+    built = tuple(
         _build_event_source_plan(
             sidecar,
             election,
             source_decl,
-            f"events source #{index}",
-            f"source.events.sources[{index - 1}]",
+            label,
+            f"source.events.sources[{index}]",
             notice_sink,
             kind_labels,
         )
-        for index, source_decl in enumerate(decl.sources, start=1)
+        for index, (label, source_decl) in enumerate(
+            zip(labels, decl.sources, strict=True)
+        )
     )
+    sources = tuple(source for source, _declared in built)
     _check_events_source_overlap(sources, zone)
     _check_item_type_distinctness(sources, known_kinds, kind_labels)
-    election_map = _resolve_election_kind_conflicts(tables, sources)
+    election_map = _resolve_election_kind_conflicts(
+        tables,
+        sources,
+        tuple(
+            (label, declared)
+            for label, (_source, declared) in zip(labels, built, strict=True)
+        ),
+    )
     sources = tuple(
         replace(source, render=_source_render_entries(source, election_map))
         for source in sources
     )
+    _notify_raw_instants(sidecar, decl.name, sources, labels, tables, notice_sink)
     item_id_type = _resolve_log_item_id_type(sidecar, sources)
     kind_values = {
         "item_type": tuple(
