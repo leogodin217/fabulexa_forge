@@ -284,6 +284,21 @@ def _printed_results(prose: list[tuple[int, str]]) -> list[PrintedResult]:
     return results
 
 
+def unprinted_prose(markdown: str) -> list[tuple[int, str]]:
+    """The prose lines this check compares with nothing (1-based line, text): the
+    lines outside every fence and outside every printed result's table."""
+    _, prose = _split_fences(markdown)
+    by_line = dict(prose)
+    for result in _printed_results(prose):
+        line = result.line + 1
+        while line in by_line and not by_line[line].strip():
+            line += 1
+        while line in by_line and by_line[line].strip().startswith("|"):
+            del by_line[line]
+            line += 1
+    return list(by_line.items())
+
+
 def _query_above(result: PrintedResult, sql: Sequence[_Fence]) -> int | None:
     """The line of the nearest SQL fence above a result's caption, or None."""
     return max((f.line for f in sql if f.line < result.line), default=None)

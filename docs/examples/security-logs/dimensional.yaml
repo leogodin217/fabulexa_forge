@@ -291,8 +291,8 @@ dimensional:
             Event category; one of connection_attempt, firewall_decision,
             account_presented, auth_failure, session_established.
             account_presented is the account the host picked for the session,
-            logged before the firewall decision, so a denied connection has
-            one too: count sign-in attempts as auth_failure plus
+            logged before the firewall decision, so nearly every denied
+            connection has one too: count sign-in attempts as auth_failure plus
             session_established.
         - name: src_host_id
           fk:
