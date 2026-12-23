@@ -38,15 +38,15 @@
 #   customer_actions.customer_id joins customers.id and
 #   customer_action_products.action_id joins customer_actions.id.
 # - customer.roles__bound is not shipped. It is not the cart: no binding is
-#   released by a purchase. Each of its 64,999 closed bindings ends at a later
-#   action of the same customer: 21,029 viewed products at the next product
-#   view (the role holds the product on screen), 43,970 viewed, carted and
+#   released by a purchase. Each of its 66,416 closed bindings ends at a later
+#   action of the same customer: 22,438 viewed products at the next product
+#   view (the role holds the product on screen), 43,978 viewed, carted and
 #   compared products at the customer's next visit, which clears the last
-#   session's roles. Its 25,409 open bindings (13,385 carted) are the
+#   session's roles. Its 28,101 open bindings (15,122 carted) are the
 #   customers' last sessions, open because no next visit came, not items
 #   still in a cart. Every binding is made at an action that
-#   customer_action_products already records (36,291 carted = the add_to_cart
-#   actions, 7,882 compared), so it repeats the clickstream with an engine
+#   customer_action_products already records (38,032 carted = the add_to_cart
+#   actions, 8,090 compared), so it repeats the clickstream with an engine
 #   release time. The answer key (base.yaml) writes no junctions, and the
 #   bindings stay in the bundle.
 # - The shopping-session state and run are not shipped, on customers or in

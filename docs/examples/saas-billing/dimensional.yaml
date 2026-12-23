@@ -517,7 +517,7 @@ dimensional:
       scd: type2
       description: >-
         One version of one seat's status (provisioned, active, offboarded);
-        a seat in a usage session stays active, and so does every seat of a
+        a seat in a usage session stays active, and so does every active seat of a
         cancelling company until the instant the company is cancelled, when
         it is offboarded.
       source:
@@ -589,7 +589,7 @@ dimensional:
     - name: fact_company_status_history
       role: fact
       description: >-
-        One interval a company spent in a state of its account lifecycle:
+        One interval a company spent in one state of its account:
         onboarding, active, reviewed (a renewal review), credit_issued,
         cancelling (to the end of the month it cancels in), cancelled.
       source: {grain: history_interval, kind: company, property: state__company_lifecycle}
@@ -616,7 +616,7 @@ dimensional:
     - name: fact_user_status_history
       role: fact
       description: >-
-        One interval a seat spent in a state of its lifecycle: provisioned,
+        One interval a seat spent in one state: provisioned,
         active (idle between sessions), using (inside a session),
         offboarded (from the instant its company is cancelled).
       source: {grain: history_interval, kind: user, property: state__user_lifecycle}
@@ -643,7 +643,7 @@ dimensional:
     - name: fact_account_engagement
       role: fact
       description: >-
-        One interval during which a company's daily engagement score (0-100,
+        One interval during which a company's daily engagement score (1-100,
         from its count of actively seated users) held one value.
       source: {grain: history_interval, kind: company, property: engagement_score}
       key: [account_id, score_from]

@@ -14,7 +14,7 @@ it is in trouble far fewer checkouts are completed.
 
 There are 11,447 customers and 199 products, some of them withdrawn along the
 way. The customers made 31,300 ordinary visits, and 1,891 of those ended in a
-purchase; on the three Black Fridays they made 884 deal visits, and 107 of
+purchase; around the three Black Fridays they made 884 deal visits, and 107 of
 those ended in a purchase.
 
 Start with the visits. Count how many reach each step, from the first page to
