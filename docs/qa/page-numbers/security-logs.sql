@@ -285,3 +285,13 @@ SELECT min(sequence_number) FROM source.event_entities;
 -- @ README.md, README-hunt.md
 -- no query: any two events, not a count
 -- > the gap between two events is long
+
+-- @ dimensional.yaml
+-- > the {} machines that are not managed by hand. The {} that are ({} workstations, the service
+--   boxes and the external hosts) are in dim_host alone.
+SELECT
+  (SELECT count(*) FROM dimensional.dim_fleet_host),
+  count(*),
+  count(*) FILTER (WHERE zone = 'workstation')
+FROM dimensional.dim_host
+WHERE host_id NOT IN (SELECT fleet_host_id FROM dimensional.dim_fleet_host);

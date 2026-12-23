@@ -230,6 +230,9 @@ _CALENDAR_LINE = "One row per day, {start} to {end}."
 _SELECTED_LINE = (
     "This table leaves some records out: it keeps only those that meet a condition."
 )
+_SELECTED_LOG_LINE = (
+    "At least one `item_type` covers only the items that meet a condition."
+)
 
 _PERIOD_ROWS = "Holds only the rows new or changed in this period."
 _WHOLE_AT_PERIOD_END = "Holds every row, as it stood at the end of this period."
@@ -527,6 +530,20 @@ def _delivery_line(
     return _folder_delivery_line(table) if fmt == "csv" else None
 
 
+def _selected_line(table: TableReport) -> str | None:
+    """What a table that selects rows says of it. The change log says that one of
+    its sources is filtered, described or not, since its description rarely does;
+    it does not say that records are missing, since two filtered sources may cover
+    a kind between them. Any other table says that it leaves records out, unless
+    the author described it: that description says which records it holds, in the
+    domain's words."""
+    if not table.shape.selected:
+        return None
+    if table.shape.form == "change_log":
+        return _SELECTED_LOG_LINE
+    return _SELECTED_LINE if table.author_table_description is None else None
+
+
 def shape_lines(
     table: TableReport,
     fmt: Literal["csv", "duckdb"],
@@ -534,11 +551,7 @@ def shape_lines(
 ) -> tuple[str, ...]:
     """The lines under one table's heading
     (`docs/architecture/companion-artifacts.md` § Table shapes): its form's line,
-    the "leaves some records out" line when it selects rows and is the change
-    log (one of its sources is filtered, which its description rarely says)
-    or the author gave it no description of its own (an author who writes
-    the table's description says which records it holds, in the domain's
-    words), its delivery line.
+    its line on selected rows (`_selected_line`), its delivery line.
 
     Args:
         table: The table's report.
@@ -550,15 +563,7 @@ def shape_lines(
     """
     lines = (
         _form_line(table),
-        (
-            _SELECTED_LINE
-            if table.shape.selected
-            and (
-                table.shape.form == "change_log"
-                or table.author_table_description is None
-            )
-            else None
-        ),
+        _selected_line(table),
         _delivery_line(table, fmt, windowed),
     )
     return tuple(line for line in lines if line is not None)

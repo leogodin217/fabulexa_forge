@@ -646,9 +646,7 @@ def test_a_filtered_change_log_says_so_described_or_not(
     """A change log one of whose sources is filtered keeps the line beside the
     author's description, which rarely says which source is short; unfiltered,
     it has none."""
-    line = (
-        "This table leaves some records out: it keeps only those that meet a condition."
-    )
+    line = "At least one `item_type` covers only the items that meet a condition."
     filtered = _table("change_log", selected=True, author_table_description=description)
     unfiltered = _table("change_log", author_table_description=description)
 

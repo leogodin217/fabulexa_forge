@@ -137,7 +137,10 @@ dimensional:
       role: dim
       scd: type1
       description: >-
-        One workstation of the bulk-provisioned fleet.
+        One workstation of the bulk-provisioned fleet, a part of dim_host: the
+        104 machines that are not managed by hand. The 17 that are (ten
+        workstations, the service boxes and the external hosts) are in
+        dim_host alone.
       source:
         grain: records
         kind: host
