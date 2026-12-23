@@ -21,6 +21,9 @@ class _NoPandas:
     fixtures write their rows, and Python searches the whole path each time. The
     answer is the one the search ends in, given sooner. For the tests only.
 
+    A hook can end the search only by raising, so `importlib.util.find_spec(
+    "pandas")` raises here too, where it would return None. Nothing asks that way.
+
     `sys.modules["pandas"] = None` would be shorter but does not work: pyarrow
     takes the None for the module and raises AttributeError on `pa.array`.
     """

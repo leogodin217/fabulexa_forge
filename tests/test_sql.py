@@ -31,6 +31,8 @@ import functools
 import inspect
 import random
 import re
+import subprocess
+import sys
 from collections import Counter
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -1771,12 +1773,47 @@ def test_register_render_functions_twice_on_one_database(tmp_path: Path) -> None
     assert rows == [[('{"a":1}', '{"a":1}')]] * 2
 
 
+_CALL_AFTER_THE_REGISTERING_CONNECTION_CLOSED = """
+import gc, sys
+import duckdb
+from fabulexa_forge._sql import register_render_functions
+
+first, second = (duckdb.connect(sys.argv[1], read_only=True) for _ in range(2))
+register_render_functions(first)
+register_render_functions(second)
+first.close()
+del first
+gc.collect()
+print(second.execute(f"SELECT {sys.argv[2]}").fetchall())
+"""
+
+
+def test_functions_outlive_the_connection_that_registered_them(
+    tmp_path: Path,
+) -> None:
+    """A second connection still evaluates the functions once the first is gone.
+    DuckDB's catalog, shared by both, does not keep a Python function alive: one
+    made per call is freed with its connection and the next call crashes the
+    process, so this runs in a process of its own."""
+    database = str(tmp_path / "shared.duckdb")
+    duckdb.connect(database).close()
+    script = [sys.executable, "-c", _CALL_AFTER_THE_REGISTERING_CONNECTION_CLOSED]
+
+    run = subprocess.run(
+        [*script, database, _expressions(_ONE_CELL)], capture_output=True, text=True
+    )
+
+    assert (run.returncode, run.stdout) == (0, """[('{"a":1}', '{"a":1}')]\n"""), (
+        run.stderr
+    )
+
+
 def test_registration_raises_a_catalog_error_of_another_kind(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A name DuckDB holds as an aggregate is refused with the exception class of
     a held function; the text tells them apart, and the error is raised."""
-    monkeypatch.setattr(_sql, "_JSON_KEPT_FUNCTION", "sum")
+    monkeypatch.setattr(_sql, "_RENDER_FUNCTIONS", (("sum", lambda a, b: a, 2),))
     with duckdb.connect(":memory:") as conn:
         with pytest.raises(duckdb.CatalogException, match="sum is not an scalar"):
             register_render_functions(conn)
