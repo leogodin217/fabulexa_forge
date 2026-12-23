@@ -14,7 +14,7 @@ capabilities:
   - streaming: [typed-wire-values, typed-debezium-schema, instant-wire-form, envelope-entity, reference-pair-naming]
   - stream-playback: [typed-events, typed-seek, typed-render]
   - value-rendering-elections: [duration]
-  - dimensional: [typed-history-value, derived-duration]
+  - dimensional: [derived-duration]
   - source: [duration]
 gates:
   tests:
@@ -23,6 +23,12 @@ gates:
     - "flock -o ~/.claude/handoffs/control2/forge-suite.lock ~/.claude/handoffs/control2/gate make check"
   # Sprint end (standard tier): the example worlds whose goldens move (allowed-moves.toml) run once
   # each under `~/.claude/handoffs/control2/gate --exclusive`, one world per process, to re-baseline.
+  # Sprint end (control 2026-12-23, spec Decision 18): one Cascade stream export, before (the build's
+  # baseline) and after (the final commit), wall and peak, once each:
+  #   ~/.claude/handoffs/control2/gate --exclusive /usr/bin/time -v uv run fabulexa-forge stream \
+  #     ~/.cache/forge-control/emits/65e40fad5/cascade-coffee-supply/bundle \
+  #     docs/examples/cascade-coffee-supply/stream.yaml --fmt jsonl --sink file --out <fresh dir>
+  # record THP (/sys/kernel/mm/transparent_hugepage/enabled) and the start load with each figure.
 # No demo files (control 2026-12-22, standard tier): each phase's tests are its evidence.
 phases:
   1:
@@ -69,6 +75,8 @@ phases:
           - "tests/recipes/_harness.py"
   2:
     status: pending
+    # Waits on the owner's ruling on Decision 7 (control, 2026-12-23).
+    blocked_on: "owner: Decision 7 (an unreadable history text in a stream)"
     name: "A stream names the values it could not read"
     hours: 3
   3:
@@ -133,20 +141,10 @@ phases:
           - "tests/config/test_models.py"
           - "tests/config/test_base_config.py"
   7:
-    status: pending
-    name: "A history fact's value has its property's type"
-    hours: 5
-    steps:
-      - kind: source
-        summary: "history_interval and history_point read value through read_history_value; the grain source type for derived gates; uncastable count for the column"
-      - kind: migrate
-        tactic: fan-out
-        change: "a history grain's value has the property's declared type; regenerate the moved spanning.json entries"
-        files:
-          - "tests/exporters/dimensional/test_grains.py"
-          - "tests/exporters/dimensional/test_where_per_grain.py"
-          - "tests/exporters/test_unreadable_history_values.py"
-          - "tests/exporters/test_history_value_notice.py"
+    # Taken out (control, 2026-12-23): session typed-history builds row 6 now. Not run here.
+    status: removed
+    name: "A history fact's value has its property's type (taken out: session typed-history)"
+    hours: 0
   8:
     status: pending
     name: "Cleanup"

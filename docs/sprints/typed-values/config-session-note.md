@@ -1,60 +1,74 @@
-# For the config session: rows 6 and 7 after typed-values
+# For the config session: rows 7 and 6 after typed-values
 
-What the world configs (`docs/examples/*/`) can do once this sprint lands, and what they can do
-today. Renames are the config session's; this sprint adds no world config edit.
+What the world configs (`docs/examples/*/`) can do once this sprint lands. Renames are the config
+session's; this sprint edits no world config.
 
-## Row 6: history facts
+## Row 7: lengths of time (this sprint, phase 6)
 
-**Today** no config can type a history fact's DOUBLE `value`: `derived: decimal` sees VARCHAR and is
-refused (`DecimalSourceIsDouble`), and a float has no finite `value_map`. A two-valued BIGINT can be
-mapped (`derived: {value_map: {from: value, map: {"0": 0, "1": 1}}}`), but an unlisted value turns
-NULL silently, so do not use it as the fix.
+A nanosecond length takes `{duration: days | hours | minutes}` and a name with its unit. Pick each
+unit so every value is whole: a value that is not refuses the export, naming the table, column,
+value and unit. Check the values on the emit (its atlas, or a query) before choosing.
 
-**After phase 7** every such `value` is its property's type with no config change. The config session
-then only rewrites the descriptions that say the column is text:
+**Cascade's app database is source mode** (`docs/examples/cascade-coffee-supply/source.yaml`), and
+phase 6 covers every length in it, in its stream and in its warehouse:
 
-| World | Table.column | Config | Description to fix |
-|---|---|---|---|
-| nhs | `fact_consultant_caseload.caseload` | `docs/examples/nhs/dimensional.yaml:719` | "Exported as VARCHAR (the history value verbatim): cast it …" |
-| ride-sharing | `fact_driver_busy.busy` | `docs/examples/ride-sharing/dimensional.yaml:283` | "Exported as VARCHAR (the history value verbatim)." (the rename to a count, if wanted, is a config rename) |
-| ride-sharing-marketplace | `fact_zone_demand_pressure`, `fact_zone_supply_pressure`, `fact_zone_rider_pull`, `fact_zone_driver_pull` | `docs/examples/ride-sharing-marketplace/dimensional.yaml:384-460` | check each `value` column's description |
-| saas-billing | `fact_account_engagement.engagement_score` | `docs/examples/saas-billing/dimensional.yaml:628` | "The published score as text (cast to DOUBLE to compute)" |
+| Where | Config lines (today) | Columns |
+|---|---|---|
+| source, invoices | `source.yaml:375` | `prop__terms_applied` → `terms_ns` |
+| source, cities | `source.yaml:782` | `prop__delivery_time` → `delivery_time_ns` |
+| source, policy | `source.yaml:810-824` | `independent_terms_ns`, `partner_terms_ns`, `key_terms_ns`, `low_first_response_ns`, `normal_first_response_ns`, `priority_first_response_ns`, `low_resolution_ns`, `normal_resolution_ns`, `priority_resolution_ns`, `quote_validity_ns`, `low_arrival_window_ns`, `normal_arrival_window_ns`, `priority_arrival_window_ns` (13) |
+| source, event log | `source.yaml:1339` (invoice `terms_applied: terms_ns`), `1427-1441` (policy, the same 13 under bare names) | the event log's sources take the same `render:` entries, keyed by bare name |
+| stream | `stream.yaml:172` | `terms_applied: terms_ns` |
+| dimensional, dim_policy | `dimensional.yaml:680-740` | the same 13 policy lengths |
 
-**nhs `imd_decile` is not this mechanism.** It is a records column of a type-2 dim, and the scenario
-declares it a string category (`options: ["1".."10"]`), so text is its declared type. Two ways to make
-it a number: the scenario declares it an integer (composite's change, the clean one), or the config
-maps it today with `derived: {value_map: {from: prop__imd_decile, map: {"1": 1, "2": 2, "3": 3,
-"4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9, "10": 10}}}` (total over the declared options, so no
-value turns NULL).
-
-## Row 7: lengths of time
-
-After phase 6, a nanosecond length takes `{duration: …}` and a name with its unit:
+Only Cascade's separate base export (`base.yaml`) keeps nanoseconds: base takes no `duration` entry
+in this sprint.
 
 ```yaml
-# nhs/source.yaml, the booking-supply table (lines 289-291 today)
+# source.yaml, a declared table (keys are the table's source identities, as in its rename)
 render:
-  prop__booking__slot_interval: {duration: minutes}
-  prop__booking__horizon: {duration: days}
-  prop__booking__min_lead: {duration: minutes}
+  prop__terms_applied: {duration: days}
 rename:
-  prop__booking__slot_interval: slot_interval_minutes
-  prop__booking__horizon: booking_horizon_days
-  prop__booking__min_lead: min_lead_minutes
-```
+  prop__terms_applied: terms_days
 
-```yaml
-# cascade-coffee-supply/dimensional.yaml, dim_policy (lines 680-740 today)
+# source.yaml, the event log's policy source (bare names)
+- kind: policy
+  render:
+    low_first_response: {duration: hours}
+  rename:
+    low_first_response: low_first_response_hours
+
+# stream.yaml
+render:
+  terms_applied: {duration: days}
+rename:
+  terms_applied: terms_days
+
+# dimensional.yaml, dim_policy
 - name: independent_terms_days
   derived: {duration: {from: prop__independent_terms, unit: days}}
-- name: low_first_response_hours
-  derived: {duration: {from: prop__low_first_response, unit: hours}}
 ```
 
-Pick each unit so every value is whole: a value that is not refuses the export, naming it. Check the
-units on the emit's values (the atlas or a query) before choosing.
+**nhs:** `source.yaml:289-291` (`prop__booking__slot_interval`, `prop__booking__horizon`,
+`prop__booking__min_lead`) and `:514-516` (their event-log names), `elem__acquired_delay`
+(`source.yaml:464-485`, a junction element field: the typed forms key `elem__<f>` there), and
+dimensional `acquired_delay` (`dimensional.yaml:745`, `derived: {duration: {from:
+elem__acquired_delay, unit: …}}`).
 
-**Not covered:** Cascade's app database is base mode (`base.yaml`: `terms_ns`, `delivery_time_ns` and
-twelve more); base takes no `duration` entry in this sprint. nhs `acquired_delay` in dimensional
-(`dimensional.yaml:745`) is a membership element field: `derived: {duration: …}` covers it once its
-unit is chosen.
+## Row 6: history facts (not this sprint)
+
+Control took row 6 out of this sprint on 2026-12-23: session typed-history builds it. What this plan
+found, for that session and the config session:
+
+- **Today** no config can type a history fact's DOUBLE `value` (`derived: decimal` sees VARCHAR and
+  is refused; a float has no finite `value_map`). A two-valued BIGINT can be mapped with
+  `value_map`, but an unlisted value turns NULL silently, so it is no fix.
+- The descriptions that say the column is text (nhs `dimensional.yaml:719`, ride-sharing `:283`,
+  saas `:628`, and the four ride-sharing-marketplace pressure and pull facts at `:384-460`) need
+  rewriting once typed-history lands.
+- **nhs `imd_decile` is not this mechanism.** It is a records column, and the scenario declares it
+  a string category (`options: ["1".."10"]`), so text is its declared type. Either the scenario
+  declares it an integer (composite's change, the clean one), or the config maps it today with
+  `derived: {value_map: {from: prop__imd_decile, map: {"1": 1, "2": 2, "3": 3, "4": 4, "5": 5,
+  "6": 6, "7": 7, "8": 8, "9": 9, "10": 10}}}` (total over the declared options, so no value turns
+  NULL).

@@ -19,7 +19,6 @@ history-fact `value` column itself (consult of 2026-12-23).
 | read the JSONL envelope | § `entity` replaces `kind` |
 | keep DuckDB or Postgres targets between runs | § Re-create typed targets |
 | keep recordings | § Recordings |
-| load dimensional exports | § History facts are typed |
 | write export or stream configs | § In a config |
 
 ## Stream values are typed
@@ -38,7 +37,8 @@ history-fact `value` column itself (consult of 2026-12-23).
 - Debezium's value schema types each after-image field (`int64`, `float64`, `boolean`, `string`; a
   decimal `float64`), where every field was an optional string.
 - On a corrupted bundle a `history` text its type cannot read streams `null`, with a
-  `history-value-uncastable` notice; an unrecorded orphan id under an integer key streams `null`
+  `history-value-uncastable` notice (the owner's ruling is pending; the note is corrected if the
+  ruling keeps the text); an unrecorded orphan id under an integer key streams `null`
   with `reference-unrenderable`.
 - A library consumer of `fabulexa_forge.playback`: `StreamEvent.after` and `key_value` hold `int`,
   `float`, `bool`, `str`, `ExactNumber` (a decimal's digits) or `None`.
@@ -67,21 +67,16 @@ A republished pack has a new sha256, so earlier recordings no longer verify agai
 (`recording.py:156`). Re-record after the re-pin; the recordings hold topic, seq and time only
 (`recording.py:256`), so nothing else in them changes.
 
-## History facts are typed
-
-A dimensional history-interval or history-point fact's `value` has its property's type: nhs
-`fact_consultant_caseload.caseload` is BIGINT, saas `fact_account_engagement.engagement_score` DOUBLE,
-and so on. On a clean bundle the CSV cells are byte-identical; the DuckDB column, the manifest and
-the README change. Loom passes `fact_consultant_caseload` to CSV (`dev/demo/nhs-board.yaml:96`) and
-checks it with forge's `compare` (`test_nhs_board.py:250`), so it follows forge. complex_queries:
-drop the casts its exercises put on these columns, or keep them (a cast of a BIGINT to BIGINT is a
-no-op).
+Typed values in dimensional history facts (`value` in its property's type) come from a separate
+pin (session typed-history) with its own note.
 
 ## In a config
 
 - `{duration: days | hours | minutes}` publishes a nanosecond length as a whole number, in a source
   `render:` map, a stream `render:` map, or dimensional `derived: {duration: {from, unit}}`. A value
   that is not whole refuses the export (`DurationNotWhole`); on a corrupted bundle it is `null` with a
-  `duration-not-whole` notice. Base mode does not take it.
+  `duration-not-whole` notice. Base mode does not take it. A world whose config elects it renames
+  the column too (`terms_ns` → `terms_days`); a board that reads the old name is refused at open, as
+  any renamed column is.
 - A stream may name a reference pair's two fields: `rename: {supply: {id: book_id, kind: book_type}}`,
   or drop the kind field with `kind: false` where the reference can name one kind only.

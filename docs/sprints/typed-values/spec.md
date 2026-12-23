@@ -6,8 +6,9 @@ A stream carries real values, and a length of time and a history fact's value re
 they are. After this sprint `"retiring":"false"` streams as `"retiring":false`,
 `"price_cents":"90600"` as `"price_cents":90600`, the JSONL envelope says `entity` where it
 said `kind`, an author can name or drop a reference's kind field, a column of nanoseconds can be
-published as whole days, hours or minutes in source, dimensional and streams, and a warehouse
-history fact's `value` has its property's own type.
+published as whole days, hours or minutes in source, dimensional and streams. (Row 6, a
+warehouse history fact's `value` in its property's own type, was planned here as phase 7 and is
+taken out: session typed-history builds it now, control 2026-12-23.)
 
 The owner approved all four on 2026-12-23 (names review, rows 1, 17, 7 and 6;
 `~/.claude/handoffs/naming-review/LIST.md`, "owner, 2026-12-23: yes, all"). **Tier: standard.**
@@ -18,7 +19,7 @@ Plan only: this commit changes no source.
 | 1 | every stream value is quoted text | 1, 2, 3 |
 | 17 | envelope field `kind`; the generated `<ref>_kind` fields | 4, 5 |
 | 7 | lengths of time in raw nanoseconds | 6 |
-| 6 | numbers as text in warehouse history facts | 7 |
+| 6 | numbers as text in warehouse history facts | 7: taken out, session typed-history |
 
 ### Step 0: start after forge-perf-b lands
 
@@ -27,14 +28,17 @@ The build starts when control has landed forge-perf-2 (session forge-perf-b, bra
 first, run `uv sync --all-extras`, then create the worktree (this plan creates none: a worktree
 forked now would fork from the pre-perf tree and its baseline gate would be stale).
 
-Where the two meet, read against forge-perf-2 at `f8bda850` or later:
+Where the two meet, read against forge-perf-2 at `5f2035d6` or later (its spec says the
+streaming engine is untouched; its branch does change it, control 2026-12-23):
 
 | File | forge-perf-2 | This sprint |
 |---|---|---|
-| `exporters/streaming/`, `playback/events.py`, `playback/stream*.py` | untouched (its § What Doesn't Change) | phases 1-5 |
-| `writers/csv.py` | phase 7: streamed batches, per-type rendering | nothing: a typed history value and a length are BIGINT / DOUBLE / BOOLEAN, types the CSV writer already renders; phase 7 below changes only which type reaches it |
-| `exporters/dimensional/engine.py` | `stage_guarded_specs` before the date-range guard | nothing (phase 7 edits `grains.py` and `validation.py`) |
-| `playback/shaped.py` | stages guarded specs | nothing: drips and shaped plays compile through the dimensional and source compiles, so phases 6 and 7 reach them with no edit there |
+| `exporters/streaming/engine.py` | 8 lines: `_kind_stream_fold` and `_iter_kind_snapshot_events` ask `record_id_repeats(emit, fork_path, kind)` instead of running `build_record_id_repeat_sql` themselves | phases 1, 2, 3, 6. Phase 1 edits `_iter_kind_snapshot_events`' render wrapper, beside the changed line: merge first, then edit |
+| `playback/snapshot.py` | 7 lines: `_record_state_order` asks `record_id_repeats` | nothing (tier 1 stays text) |
+| `playback/shaped.py` | 3 lines: stages guarded specs | nothing: drips and shaped plays compile through the source and dimensional compiles, so phase 6 reaches them with no edit there |
+| other `exporters/streaming/` modules, `playback/events.py`, `playback/stream*.py` | untouched | phases 1-5 |
+| `writers/csv.py` | phase 7: streamed batches, per-type rendering | nothing: a length is a BIGINT, a type the CSV writer already renders |
+| `exporters/dimensional/engine.py` | `stage_guarded_specs` before the date-range guard | nothing (phase 6 edits `columns.py` and `validation.py`) |
 | `reader/` | conformance, staging | nothing |
 
 ## Scope
@@ -42,13 +46,15 @@ Where the two meet, read against forge-perf-2 at `f8bda850` or later:
 **Capabilities touched** (`docs/CAPABILITIES.md`): the streaming exporter (after-image, key and
 Debezium schema types; instant form; envelope; reference pair naming), stream playback (head,
 seek, render), the value-rendering elections (a new `duration` form in source, dimensional and
-streams), the dimensional history grains (typed `value`).
+streams).
 
 **Not included**
 - Base mode (the brief). `BaseRenderDecl.render` keeps today's union, so a base config with a
-  `duration` entry is refused at load by the schema. Cascade's base-mode lengths
-  (`base.yaml`: `terms_ns`, `delivery_time_ns` and twelve more) therefore stay nanoseconds; see
-  Decision 14.
+  `duration` entry is refused at load by the schema. Only Cascade's separate base export
+  (`base.yaml`) keeps its lengths in nanoseconds; its app database is source mode and phase 6
+  covers it (Decision 14).
+- Row 6, typed history-fact values (planned as phase 7): taken out, session typed-history builds
+  it now (control 2026-12-23). Decision 13 and phase 7 stay below as the record of what was planned.
 - Source's event log `changes` column: a JSON map in a table, a text place by its contract
   (`declared-types.md` § Reading a `history` value). It keeps text values (Decision 6).
 - Tier-1 playback (`events`, `snapshot`): its contract is text (`playback.md` § the
@@ -84,8 +90,9 @@ Forge is internally greenfield (Principle 9); these are consumer-visible and lis
   carries in quotes); two runs are byte-identical.
 - [ ] A seek's `r`, a closing `r`, a bounded play and `stream_export` give the same typed values for
   the same state; the mixer's released `seq` sets do not move.
-- [ ] A corrupted `history` text that its type cannot read streams `null`, and the run delivers one
-  `history-value-uncastable` notice per (stream, property) with the count of events carrying it.
+- [ ] (Decision 7, with the owner: as the owner rules.) Proposed: a corrupted `history` text that
+  its type cannot read streams `null`, and the run delivers one `history-value-uncastable` notice
+  per (stream, property) with the count of events carrying it.
 - [ ] Every instant on the stream wire reads in ISO-8601 with a `T`, in the form `ts` has.
 - [ ] The JSONL envelope field is `entity`; `envelope.entity` renames or drops it.
 - [ ] `rename: {<p>: {id: …, kind: …}}` names a reference pair's two fields; `kind: false` drops
@@ -93,15 +100,15 @@ Forge is internally greenfield (Principle 9); these are consumer-visible and lis
 - [ ] `{duration: days | hours | minutes}` renders a BIGINT-nanosecond column as a whole BIGINT in
   source tables, the source event log, dimensional columns and streams; an inexact value refuses
   an unmarked bundle and renders `null` with a notice on a marked one.
-- [ ] A dimensional history-interval or history-point fact's `value` has its property's declared
-  type; `derived: decimal` accepts a DOUBLE history value.
+- [ ] One Cascade stream export, before and after, wall and peak, once each under
+  `gate --exclusive`: within 50 %, or fixed in the sprint (Decision 18).
 - [ ] Every moved golden is in `allowed-moves.toml` under its phase's cause.
 
 ## Decisions
 
-Each records the options, why the others lost, and what would change the call. None needs
-control (RULES.md § Deciding: none contradicts a ruling, removes an ability, widens what a
-consumer reads beyond the ask, or drops scope the brief kept).
+Each records the options, why the others lost, and what would change the call. All but
+Decision 7 are the plan's (RULES.md § Deciding). **Decision 7 is with the owner** (control,
+2026-12-23).
 
 1. **Where a value gets its type: at the stream's render seam, not in the fold.** The shared folds
    (`derivations/row_state_events.py`, `state_at.py`, `membership_events.py`) cast every column to
@@ -162,7 +169,13 @@ consumer reads beyond the ask, or drops scope the brief kept).
    integer column (the Debezium schema would lie). The Kafka key bytes of an integer surface move
    (`{"record_index":3}`); a log-compacted topic keys on bytes, and every key moves together, so
    compaction stays coherent within one run. Source's event log stays text (Not included).
-7. **A text its type cannot read streams `null`, with a notice.** A stream becomes a typed place
+7. **With the owner (control, 2026-12-23); the plan's proposal follows.** Until the owner rules,
+   phase 1 builds no rule for an unreadable text and phase 2 does not start; the rest of phase 1
+   does not depend on it. If the owner keeps the text, phase 1's render seam passes an unreadable
+   value through as its own string (today's `election_or_text` rule for every typed column), the
+   Debezium schema keeps that field's type and the message disagrees with it, and phase 2 becomes
+   a notice that counts those strings. **Proposed: a text its type cannot read streams `null`,
+   with a notice.** A stream becomes a typed place
    (`declared-types.md` § Reading a `history` value): one rule for the reader, the Debezium schema
    stays true, the closing `r` still restores the cell, and the event log still shows the bad
    text. *Lost:* the stream showing `"abc"` in a numeric field (a schema-violating message, which
@@ -214,7 +227,8 @@ consumer reads beyond the ask, or drops scope the brief kept).
     notice per output column with its count, the `elected-key-duplicate` posture, because a
     `mutate_cells` on a length gives arbitrary nanoseconds and a corrupted export must not stop.
     *Lost:* rounding (fabricates), truncation (silent).
-13. **A history fact's value takes its property's type, always.** Both history grains name exactly
+13. **(Taken out with phase 7: session typed-history decides it now; kept as this plan's proposal.)
+    A history fact's value takes its property's type, always.** Both history grains name exactly
     one property (`history_interval` and `history_point` require `property`), so the type is known;
     `value` reads through `read_history_value` (NULL plus `history-value-uncastable` on an unreadable
     text, the typed-place rule) instead of `history_value_text`. No opt-in: a knob nobody would set
@@ -225,15 +239,27 @@ consumer reads beyond the ask, or drops scope the brief kept).
     grain over several properties (then text, as `elapsed` already rules).
 14. **Base mode stays out, as briefed.** The `duration` form joins source's render map, not base's
     (`BaseRenderDecl`), so a base config refuses it at load and no base code changes. Cascade's
-    published app database is base mode (`docs/examples/cascade-coffee-supply/base.yaml`), so its
-    fourteen `_ns` columns stay nanoseconds until base gets the same attach; dim_policy's thirteen
-    move with phase 6. The base attach is small (the same authority through `base/renders.py`); it
-    is for control to place, and the finding stays open for base.
+    app database is source mode (`docs/examples/cascade-coffee-supply/source.yaml`: `terms_ns`,
+    `delivery_time_ns`, the policy lengths and their event-log names), its stream carries
+    `terms_ns` (`stream.yaml`), and dim_policy's thirteen are dimensional: phase 6 covers all of
+    them (corrected by control, 2026-12-23; the plan had read `base.yaml` as the app database).
+    Only Cascade's separate base export (`base.yaml`) keeps its lengths in nanoseconds until base
+    gets the same attach, which is small (the same authority through `base/renders.py`) and for
+    control to place; the finding stays open for base alone.
 15. **No demo scripts** (standard tier, control 2026-12-22): each phase's tests are its evidence.
 16. **No worktree now** (Step 0): the build forks after forge-perf-2 lands.
-17. **Phase 7 could run beside phases 1-5** (it shares no file with them; it shares
-    `dimensional/validation.py` with phase 6). Kept in sequence after phase 6 so one session holds
-    the dimensional validation surface once; control may split it into its own worktree.
+17. **Phase 7 is taken out** (control, 2026-12-23): session typed-history builds row 6 now, in its
+    own branch. It shares `dimensional/validation.py` with phase 6 (`_resolve_grain_source_type`
+    there, the derived-column gates here); whichever lands second merges the other.
+18. **The cast's cost is measured once, at the sprint end** (control, 2026-12-23): every value of
+    every streamed event is now cast (`TRY_CAST` at the render seam, Decision 1), so one stream
+    export of Cascade runs before (the build's baseline) and after (the final commit), wall time and
+    peak memory, once each, under `~/.claude/handoffs/control2/gate --exclusive /usr/bin/time -v`
+    (forge-perf's way: wall and peak RSS from `time -v`, the THP setting and the start load
+    recorded) on the Cascade emit forge-perf measured
+    (`~/.cache/forge-control/emits/65e40fad5/cascade-coffee-supply/bundle`, read only) with
+    `docs/examples/cascade-coffee-supply/stream.yaml`, `--sink file`, `--fmt jsonl`. Over 50 % worse in either is fixed in the
+    sprint; under it lands and becomes a vault finding with the numbers (RULES.md § Deciding).
 
 ## Contracts
 
@@ -522,7 +548,8 @@ def render_duration_expr(
 ```
 
 ```python
-# exporters/dimensional/grains.py  (phase 7)
+# exporters/dimensional/grains.py  (phase 7: TAKEN OUT, session typed-history builds it; the
+# record of what this plan proposed, not a contract for this sprint)
 # _history_interval_query and _history_point_query read `value` through
 # read_history_value(<text>, history_value_type(sidecar, kind, property)).expr instead of
 # history_value_text, and register the column for the history-value-uncastable count.
@@ -538,7 +565,8 @@ the suite lock). Every phase gate: `flock -o ~/.claude/handoffs/control2/forge-s
 
 ### Phase 1: A stream value carries its column's declared type — 14 h
 **Cause:** row 1. Every after-image, identity entry, key and reference value is codec text.
-**Delivers:** Decisions 1-7 except the notice: `wire.py`; `OutputEntry.wire`; the render seam reads
+**Delivers:** Decisions 1-6, and Decision 7's rule once the owner rules (until then an unreadable
+text gets no rule of its own: build everything else and leave that test pending): `wire.py`; `OutputEntry.wire`; the render seam reads
 each typed column back to its `read_as` type (`_render_select_list`, and the seek's state-at wrapper
 that reuses it); the after-image assembly, the identity index and the message key encode through
 `encode_wire_value`; `encode_pinned` writes `ExactNumber`; the Debezium value schema types each
@@ -587,6 +615,8 @@ every world's stream export. Not the fold SQL goldens, not tier-1 playback golde
 `mixer_ticks.json` unchanged.
 
 ### Phase 2: A stream names the values it could not read — 3 h
+**Waits on the owner's ruling on Decision 7.** If the owner keeps the text, the notice counts the
+strings instead of the NULLs; same files, same hours.
 **Cause:** Decision 7's notice: phase 1 renders an unreadable `history` text `null`; a typed place
 must say how many (`declared-types.md` § The notice).
 **Delivers:** `deliver_unreadable_stream_values` in the identity pre-pass; a playback head memoizes it
@@ -716,48 +746,36 @@ add a part if none has one):**
 - A base config with a `duration` entry: refused at load.
 - A drip window and a shaped `state` at a horizon equal the full export's rendered values.
 
-### Phase 7: A history fact's value has its property's type — 5 h
-**Cause:** row 6 (Decision 13).
-**Delivers:** typed `value` in both history grains; the grain source type for derived gates; the
-uncastable count registered for the column.
-**Moves:** the DuckDB column type, manifest type and README type of every history-grain fact over a
-non-VARCHAR property; CSV cells of a clean bundle do not move. Fixture: `spanning.json`'s
-`export-dimensional-grains`, `drip-dimensional` and `shaped-dimensional` manifest and README entries
-where such a fact is declared. Published: nhs `fact_consultant_caseload`, ride-sharing
-`fact_driver_busy`, ride-sharing-marketplace `fact_zone_demand_pressure`,
-`fact_zone_supply_pressure`, `fact_zone_rider_pull`, `fact_zone_driver_pull`, saas
-`fact_account_engagement` (`engagement_score`).
-**Steps:** `source → migrate (fan-out, 4 files)`.
+### Phase 7: TAKEN OUT — a history fact's value has its property's type
+**Control, 2026-12-23: session typed-history builds row 6 now**, in its own branch; this sprint does
+not build it, and its rows are not in this sprint's allowed moves. What this plan had proposed is
+Decision 13 and the commented contract above (the grains read `value` through
+`read_history_value`; `_resolve_grain_source_type` reports the property's type; published moves in
+nhs `fact_consultant_caseload`, ride-sharing `fact_driver_busy`, ride-sharing-marketplace
+`fact_zone_demand_pressure`, `fact_zone_supply_pressure`, `fact_zone_rider_pull`,
+`fact_zone_driver_pull`, saas `fact_account_engagement`; CSV cells unchanged on a clean bundle).
+It meets phase 6 in `exporters/dimensional/validation.py`: whichever lands second merges the other.
 
-| Action | File |
-|--------|------|
-| Modify | `src/fabulexa_forge/exporters/dimensional/grains.py` |
-| Modify | `src/fabulexa_forge/exporters/dimensional/validation.py` |
-| Modify | `tests/exporters/dimensional/test_grains.py` |
-
-**Tests:**
-- A history_interval over a DOUBLE property: `value` is DOUBLE; `derived: decimal` over it passes.
-- A history_point over a BIGINT property: BIGINT; over a VARCHAR property: unchanged bytes.
-- An unreadable text: NULL plus one `history-value-uncastable` notice naming the table and column;
-  the version boundary still counts it (versions come from the text).
-- `where: {value: […]}` still selects the same rows.
-- The CSV of a clean history fact over a BIGINT, a DOUBLE and a BOOLEAN property is byte-identical
-  to before.
-
-### Phase 8: Cleanup — 7 h (16 % of 43 h)
+### Phase 8: Cleanup — 7 h (18 % of 38 h)
 The small findings of the sprint's touched code and its phase reviews, area-suite gates, no rows
 move. Also the docs commit that ships after archival (not in a Files table): `streaming.md`,
 `stream-playback.md`, `key-election.md`, `value-rendering-elections.md`, `temporal-elections.md`,
-`declared-types.md` (a stream and a history fact become typed places), `defect-visibility.md`,
+`declared-types.md` (a stream becomes a typed place), `defect-visibility.md`,
 `dimensional.md`, `recipes/README.md`, and the porter note promoted to
 `docs/migrations/stream-values-entity-and-lengths.md`.
 **Steps:** none.
 
 | Action | File |
 |--------|------|
-| Modify | files named by the findings, within phases 1-7's files |
+| Modify | files named by the findings, within phases 1-6's files |
 
-**Total: 50 h.**
+### Sprint end: the cost of the cast — 1 h
+One Cascade stream export before (the build's baseline) and after (the final commit), wall and peak,
+once each, under `gate --exclusive` (Decision 18). Under 50 % worse: lands, and the numbers become a
+vault finding if it is worse at all; over: fixed in the sprint before review closes. Also the
+example worlds whose goldens moved, one per process, to re-baseline (`allowed-moves.toml`).
+
+**Total: 46 h** (phases 1-6: 38 h; cleanup 7 h; sprint-end measurement 1 h).
 
 ## What Doesn't Change
 
@@ -789,8 +807,7 @@ move. Also the docs commit that ships after archival (not in a Files table): `st
 | `src/fabulexa_forge/errors.py` | `StreamKindFieldRequired` (5); `DurationSourceIsInteger`, `DurationNotWhole` (6) |
 | `src/fabulexa_forge/exporters/source/renders.py`, `events.py` | duration attach (6) |
 | `src/fabulexa_forge/exporters/dimensional/columns.py` | `derived: duration` (6) |
-| `src/fabulexa_forge/exporters/dimensional/validation.py` | duration gate (6); grain value type (7) |
-| `src/fabulexa_forge/exporters/dimensional/grains.py` | typed history value (7) |
+| `src/fabulexa_forge/exporters/dimensional/validation.py` | duration gate (6) |
 | tests | `test_wire_types.py`, `test_duration_election.py` new; the migrations in `state.yaml` |
 
 ## Risks
@@ -800,9 +817,15 @@ move. Also the docs commit that ships after archival (not in a Files table): `st
 - **The identity index becomes typed.** It is built in Python from text today
   (`build_stream_identity`); a missed site would stream a string key beside a numeric reference.
   The join test (a reference value equals the target's key value, same JSON type) guards it.
-- **Performance:** one `TRY_CAST` per streamed column per event inside the existing SELECT, and
-  ints instead of strs in Python. No new query shape over the large tables; no real-emit timing
-  predicted. Phase 2's count runs only for properties holding an unreadable text.
+- **Performance:** every value of every streamed event is now cast (one `TRY_CAST` per streamed
+  column per event inside the existing SELECT), and Python builds ints, floats and Decimals instead
+  of strs. No new query shape over the large tables, but the cast is per value: measured once at
+  the sprint end on Cascade's stream (Decision 18, control 2026-12-23). Phase 2's count runs only
+  for properties holding an unreadable text.
+- **Decision 7 is with the owner.** Phase 1 builds around it and phase 2 waits; a ruling to keep the
+  text changes one rule at the render seam and the notice's count, not the plan's shape.
+- **Phase 6 and session typed-history both edit `exporters/dimensional/validation.py`.** Different
+  functions; the second to land merges.
 - **The duration check reads the elected columns' history** at the stream pre-pass: one aggregate per
   elected property; small.
 - **Recipe harness** (`tests/recipes/_harness.py`) compares expectation values to event fields; typed
@@ -819,8 +842,9 @@ move. Also the docs commit that ships after archival (not in a Files table): `st
   or `string` (today all strings); a decimal is `float64`.
 - **Instants on streams** read `2026-01-05T08:00:00` (today `2026-01-05 08:00:00`); a `timestamptz`
   reads as `ts` does.
-- **Corrupted streams:** a `history` text its type cannot read streams `null` (today the text), with a
-  new `history-value-uncastable` notice per stream and property; an unrecorded orphan id under an
+- **Corrupted streams:** (with the owner, Decision 7) proposed: a `history` text its type cannot read
+  streams `null` (today the text), with a new `history-value-uncastable` notice per stream and
+  property. An unrecorded orphan id under an
   integer surface streams `null` with a `reference-unrenderable` notice (today the raw id).
 - **JSONL envelope:** `entity` replaces `kind`; new optional `envelope: {entity: <name> | false}`.
 - **Stream `rename`:** new object form `{id: …, kind: … | false}` for a reference pair; new refusal
@@ -828,10 +852,11 @@ move. Also the docs commit that ships after archival (not in a Files table): `st
 - **New election `{duration: days | hours | minutes}`** in source `render:`, stream `render:`, and
   `derived: {duration: {from, unit}}` in dimensional; new refusals `DurationSourceIsInteger`,
   `DurationNotWhole`; new notice `duration-not-whole`; a base config naming it is refused at load.
-- **Dimensional history facts:** `value` has the property's type (DuckDB column, manifest, README);
-  CSV unchanged on a clean bundle; an unreadable text renders NULL with `history-value-uncastable`
-  (today the text).
+- **Dimensional history facts:** not in this sprint (session typed-history).
 - **Library (`fabulexa_forge.playback`):** `StreamEvent.after` / `key_value` are typed;
   `render_bytes`, `render_key_bytes` and `value_schema_for` change as above.
+- **Cascade's app database (source mode) and its stream** can publish their lengths as whole units
+  once the config elects `duration` (the config session's edit); only the separate base export
+  stays nanoseconds.
 - Not changed: `ts`, `seq`, topics, the event set, tier-1 playback, source's event log `changes`,
-  base mode, `defects.json`, CLI flags.
+  base mode, `defects.json`, CLI flags, dimensional history facts (another session's).

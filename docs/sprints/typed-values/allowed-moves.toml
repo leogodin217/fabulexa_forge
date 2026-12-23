@@ -1,5 +1,5 @@
 # Allowed golden moves for typed-values (plan finish E4, names review rows 1, 17, 7, 6), branch typed-values,
-# planned from forge main d2e8d682. Phases 2, 5 and 6 are opt-in or corrupted-bundle-only and move nothing;
+# planned from forge main d2e8d682; amended 2026-12-23 (phase 7 taken out). Phases 2, 5 and 6 are opt-in or corrupted-bundle-only and move nothing;
 # phase 8 (cleanup) moves nothing. Each move below is re-baselined once, in its phase, under its cause.
 sprint = "typed-values"
 repo = "forge"
@@ -47,19 +47,11 @@ paths = [
 ]
 # published: every world's JSONL stream export; not its Debezium export
 
-[[move]]
-cause = "phase 7: a history fact's value has its property's declared type; CSV cells of a clean bundle do not move, only the DuckDB column type, the manifest's type and the README's type"
-paths = [
-  "tests/integration/golden/clean_identity/spanning.json",
-  "tests/integration/golden/clean_identity/spanning-rejoin.json",
-]
-# entries: export-dimensional-grains, drip-dimensional, shaped-dimensional; their manifest and README
-# files only, and only where a history-grain fact over a non-VARCHAR property is declared
-# published: nhs fact_consultant_caseload; ride-sharing fact_driver_busy; ride-sharing-marketplace
-# fact_zone_demand_pressure, fact_zone_supply_pressure, fact_zone_rider_pull, fact_zone_driver_pull;
-# saas-billing fact_account_engagement (DuckDB type, manifest, README; no CSV cell)
+# Phase 7 (a history fact's value has its property's type) is TAKEN OUT (control, 2026-12-23): session
+# typed-history builds it and carries its own allowed moves. No phase 7 move is allowed here.
 
 # NOT allowed: any fold SQL golden (tests/derivations/golden), any tier-1 playback golden
 # (tests/playback/golden), tests/exporters/streaming/golden/mixer_ticks.json, any corrupter golden,
-# defects.json, any source, base or dimensional CSV cell of a clean bundle, any Debezium golden in
+# defects.json, any source, base or dimensional CSV cell of a clean bundle, any dimensional manifest,
+# README or DuckDB type of a history-grain fact (session typed-history's), any Debezium golden in
 # phase 4, any export of a config that uses none of the new grammar in phases 2, 5 and 6.
