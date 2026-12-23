@@ -164,7 +164,8 @@ source:
           trip_id.
         prop__rider: The rider who requested the trip; join to riders.id.
         created_sim_time: When the rider requested the trip.
-        deactivated_at: When the trip completed or was cancelled.
+        deactivated_at: >-
+          When the trip completed or was cancelled; NULL on a trip still under way.
         prop__state__trip: >-
           The trip's status: requested, matching (waiting for a driver),
           en_route, on_trip, then completed or cancelled (a rider no-show).
@@ -270,7 +271,9 @@ source:
         join_index: The assignment's order among this driver's, from 0.
         member__subject__id: The trip carried; join to trips.id.
         joined_sim_time: When the driver was matched to the trip.
-        left_sim_time: When the trip ended and freed the driver.
+        left_sim_time: >-
+          When the trip ended and freed the driver; NULL on a trip still under
+          way.
 
     # ---- the dispatch queue ------------------------------------------------
     - name: dispatch_queues
