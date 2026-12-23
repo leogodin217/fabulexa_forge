@@ -399,7 +399,7 @@ dimensional:
           description: "The zone; joins dim_zone.zone_id."
         - name: demand_pressure
           from: value
-          description: "The zone's pending-rider count through the transfer curve (1.0 neutral, higher is more demand). A DOUBLE (the property's declared type)."
+          description: "The zone's count of riders still looking for a driver, through the transfer curve, updated hourly (1.0 when none is, higher the more are; a rider with a driver on the way no longer counts). A DOUBLE (the property's declared type)."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the zone's demand pressure took this value."
@@ -421,7 +421,7 @@ dimensional:
           description: "The zone; joins dim_zone.zone_id."
         - name: supply_pressure
           from: value
-          description: "The zone's available-driver count through the transfer curve (1.0 neutral, higher is more supply). A DOUBLE (the property's declared type)."
+          description: "The zone's available-driver count through the transfer curve, updated hourly (1.0 when no driver is available, higher the more are). A DOUBLE (the property's declared type)."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the zone's supply pressure took this value."
