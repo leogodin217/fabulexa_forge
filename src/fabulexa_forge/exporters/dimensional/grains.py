@@ -10,7 +10,7 @@ All functions are module-level for independent testability.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.exporters.query_spec import ColumnProvenance
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
-from fabulexa_forge.derivations.properties import history_value_text
+from fabulexa_forge.derivations.properties import read_history_value
 from fabulexa_forge.derivations.row_state_events import (
     ROW_ORDINAL_COLUMN,
     TIE_ORDINAL_COLUMN,
@@ -59,6 +59,11 @@ from fabulexa_forge.reader.relations import (
     build_history_relation_sql,
     build_membership_relation_sql,
 )
+
+HISTORY_TEXT_COLUMN: Final[str] = "value_text"
+"""A history grain's `history` text behind its typed `value`, never an output
+column: the `history-value-uncastable` count reads it to tell an unreadable
+text from a NULL one."""
 
 
 def _collect_column_exprs_and_joins(
@@ -252,12 +257,14 @@ def _trailing_order_keys(
 def _history_point_order_by() -> str:
     """The history-point grain's total ORDER BY list.
 
-    `record_id`, `sim_time`, the value as VARCHAR DESC NULLS FIRST (the
-    same-instant tie order: NULL first, then values descending). The history
-    relation's other three columns (`fork_path`, `kind`, `property`) are
-    constant within the grain, so rows that tie on every sort key are
-    identical in every column. `(record_id, sim_time)` is unique within the
-    grain's one property on a conformant emit.
+    `record_id`, `sim_time`, the value's `history` text
+    (`HISTORY_TEXT_COLUMN`) DESC NULLS FIRST (the same-instant tie order: NULL
+    first, then texts descending; two unreadable texts, both NULL as the
+    type, keep their own order). The history relation's other three columns
+    (`fork_path`, `kind`, `property`) are constant within the grain, so rows
+    that tie on every sort key are identical in every column.
+    `(record_id, sim_time)` is unique within the grain's one property on a
+    conformant emit.
 
     Returns:
         The ORDER BY expression list, qualified against "_grain".
@@ -266,7 +273,7 @@ def _history_point_order_by() -> str:
         (
             '"_grain"."record_id"',
             '"_grain"."sim_time"',
-            'CAST("_grain"."value" AS VARCHAR) DESC NULLS FIRST',
+            f'"_grain"."{HISTORY_TEXT_COLUMN}" DESC NULLS FIRST',
         )
     )
 
@@ -322,10 +329,13 @@ def _history_point_query(
         property_name=property_name,
         value_condition=history_value_condition(source, sidecar, '"value"'),
     )
-    value_text = history_value_text(
+    value = read_history_value(
         '"value"', history_value_type(sidecar, source.kind, property_name)
+    ).expr
+    grain_inner = (
+        f'SELECT * REPLACE ({value} AS "value"), "value" AS "{HISTORY_TEXT_COLUMN}"'
+        f" FROM ({reader_sql})"
     )
-    grain_inner = f'SELECT * REPLACE ({value_text} AS "value") FROM ({reader_sql})'
     return _GrainQuery(
         col_exprs,
         f'FROM ({grain_inner}) AS "_grain"{_join_sql(join_clauses)}',
@@ -345,8 +355,9 @@ def build_history_point_sql(
     """Build the SELECT SQL for a history_point grain.
 
     Composes the reader history relation as a subquery aliased as "_grain",
-    its `value` as an output prints it (`history_value_text`).
-    The format authors no base-table SQL.
+    its `value` read as the property's declared type (`read_history_value`:
+    a text the type cannot hold is NULL) beside the text itself
+    (`HISTORY_TEXT_COLUMN`). The format authors no base-table SQL.
 
     Filters history by kind and property, and by `where: {value}`, over the
     typed value, when set. Rows are ordered by `_history_point_order_by`, total
@@ -388,7 +399,8 @@ def _grain_sql_literal(value: str) -> str:
 
 def _build_history_interval_grain_inner(
     derivation_sql: str,
-    value_text: str,
+    text_column: str,
+    value_expr: str,
     kind: str,
     property_name: str,
     fork_path: str,
@@ -398,7 +410,8 @@ def _build_history_interval_grain_inner(
 
     Maps versioned-interval derivation columns to the history-grain projectable
     surface (sim_time, lead_sim_time, value, kind, property, fork_path), and
-    passes tie_ordinal through for the grain's order (never an output column).
+    passes tie_ordinal through for the grain's order and the text behind
+    `value` as `HISTORY_TEXT_COLUMN` (never output columns).
     A `value_condition` keeps the intervals whose value it selects, applied
     over the derivation's output: the intervals are formed over the whole
     series first, so a kept interval ends at the series' next change whatever
@@ -406,8 +419,9 @@ def _build_history_interval_grain_inner(
 
     Args:
         derivation_sql: The versioned-intervals derivation SELECT.
-        value_text: SQL of the derivation's prop__<p> column as an output
-            prints it (`history_value_text`).
+        text_column: The derivation's quoted prop__<p> column (its text).
+        value_expr: SQL of that column read as the property's declared type
+            (`read_history_value`).
         kind: The source kind (projected as a SQL constant).
         property_name: The sole tracked property (projected as a SQL constant).
         fork_path: The sole branch fork_path (projected as a SQL constant).
@@ -428,7 +442,8 @@ def _build_history_interval_grain_inner(
         f' "version_start" AS "sim_time",'
         f' "version_end" AS "lead_sim_time",'
         f' "{TIE_ORDINAL_COLUMN}",'
-        f' {value_text} AS "value",'
+        f' {value_expr} AS "value",'
+        f' {text_column} AS "{HISTORY_TEXT_COLUMN}",'
         f' {k_lit} AS "kind",'
         f' {p_lit} AS "property",'
         f' {fp_lit} AS "fork_path"'
@@ -450,7 +465,8 @@ def build_history_interval_sql(
     Composes the versioned-intervals derivation as a subquery aliased as "_grain",
     mapping derivation columns to the history-grain projectable surface:
     version_start → sim_time, version_end → lead_sim_time, prop__<p> → value,
-    as an output prints it (`history_value_text`).
+    read as the property's declared type (`read_history_value`: a text the
+    type cannot hold is NULL), its text kept as `HISTORY_TEXT_COLUMN`.
     The format authors no base-table SQL.
 
     Row order is (record_id, version_start, tie_ordinal) — the grain's true
@@ -513,17 +529,18 @@ def _history_interval_query(
         reconcile_at=None,
     )
 
-    prop_col = f"prop__{property_name}"
+    text_column = f'"prop__{property_name}"'
 
     grain_inner = _build_history_interval_grain_inner(
         derivation_sql=derivation_sql,
-        value_text=history_value_text(
-            f'"{prop_col}"', history_value_type(sidecar, kind, property_name)
-        ),
+        text_column=text_column,
+        value_expr=read_history_value(
+            text_column, history_value_type(sidecar, kind, property_name)
+        ).expr,
         kind=kind,
         property_name=property_name,
         fork_path=fork_path,
-        value_condition=history_value_condition(source, sidecar, f'"{prop_col}"'),
+        value_condition=history_value_condition(source, sidecar, text_column),
     )
 
     col_exprs, join_clauses = _collect_column_exprs_and_joins(

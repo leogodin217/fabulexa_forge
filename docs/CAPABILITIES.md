@@ -186,8 +186,8 @@ Each mode reads the same emit and writes a different target shape.
 - ✓ **dimensional** *(Stage 2)* — star schema over the contract's declared record
   types. `records__<kind>` → `dim_*` (SCD-2 wide via `LEAD`, or Type-1; one type
   splits into several dims by a `where` on any column, `origin` included, or by a `state`
-  on its lifecycle); `history` point/interval, membership-binding and **journey** grains →
-  `fact_*`; typed
+  on its lifecycle); `history` point/interval (a `value` of its property's declared type),
+  membership-binding and **journey** grains → `fact_*`; typed
   `prop__` columns read directly (no JSON expansion). FK labeled-edge pathfind over
   reference, membership and history-value edges, **any-kind references included** — an `engine__decision`
   fact reaches the dimension of the record it decided about, a `{column, kind}` path
@@ -429,8 +429,8 @@ Each mode reads the same emit and writes a different target shape.
   `corrupt` keep the type in DuckDB output and in the manifest, `where` and `value_map` work
   over it, and a zoned value prints in the anchor's zone in every mode. A `history` value its
   property's type cannot read is NULL with a `history-value-uncastable` notice in a typed
-  column and the text itself in the event log, a stream or a history fact; it never stops an
-  export. See [`architecture/declared-types.md`](architecture/declared-types.md).
+  column, a history fact's `value` included, and the text itself in the event log or a
+  stream; it never stops an export. See [`architecture/declared-types.md`](architecture/declared-types.md).
 - ✓ **One selection grammar** *(dimensional, source, streaming, `corrupt`)* — every declared unit
   selects rows with `where`, keyed on its own columns, and a unit over records with
   `state`, keyed on a lifecycle. A predicate value is a value, a list (which may name
