@@ -411,20 +411,21 @@ def build_source_horizon_specs(
     against the tape's sidecar view (`Emit.with_sidecar`), so its plan notices
     reach `notice_sink` once per call; the plan is the mode's unit of
     validation, and `tables` decides only which units' specs are returned.
+    Registers the tape's staged relations on `emit` (`Emit.register_staged`)
+    before any statement runs, so each relation a statement reads is derived
+    once per horizon.
     Compiles the plan (`build_source_query_specs(plan, cell_sites=...)`: a
     state table's references are cell sites when the tape reaches the
     emit's own tape's end (`TruncatedTape.tape_end` set: `at_sim_time` at or
     past `slice_at`, design doc § Mechanism 3), translated sites below it)
     with every base read shadowed by the tape's relations
-    (`shadow_base_relations`):
+    (`shadow_base_relations`, which binds only the relations a query reads):
     - a `state` or `junction` unit's spec is its full-export render under the
-      plain wrap, which derives only the relations the unit reads;
+      wrap;
     - the event log's spec is `build_event_log_window_sql(...,
       log_from_sim_time)`: the log numbered over every row the tape at
       `at_sim_time` gives and kept from `log_from_sim_time`, each kept row
-      with its whole-tape `id`, under the materialized wrap (its arms read a
-      source kind's truncated records relation at many sites; a plain CTE
-      would re-derive it at each).
+      with its whole-tape `id`, under the same wrap.
     Then runs the elected-key check (`check_source_elected_keys`) once over
     the plan's selected units against the tape's `base_relations`, so its
     `elected-key-duplicate` notices follow the plan notices; then counts the
@@ -478,6 +479,7 @@ def build_source_horizon_specs(
     """
     fork_path = require_single_branch(emit.sidecar)
     tape = open_truncated_tape(emit.sidecar, fork_path, at_sim_time)
+    emit.register_staged(tape.staged)
     cell_sites = tape.tape_end is not None
     plan = build_source_plan(
         emit.with_sidecar(tape.sidecar), config, anchor, election, notice_sink
@@ -504,7 +506,6 @@ def build_source_horizon_specs(
                 shadow_base_relations(
                     log_sql if _is_log(spec) and log_sql is not None else spec.sql,
                     tape.base_relations,
-                    materialized=_is_log(spec),
                 ),
             ),
         )

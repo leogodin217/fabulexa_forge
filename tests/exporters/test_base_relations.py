@@ -151,16 +151,17 @@ def test_source_query_specs_matches_render_function_directly(tmp_path: Path) -> 
 
 
 def test_shadow_wraps_one_cte_per_mapped_name() -> None:
-    """One CTE per mapped name; a plain (non-WITH) query is wrapped, not prefixed."""
+    """One CTE per mapped name the query reads (none for an unread name); a
+    plain (non-WITH) query is wrapped, not prefixed."""
     con = duckdb.connect(":memory:")
     wrapped = shadow_base_relations(
         'SELECT * FROM "history"',
         {"history": "SELECT 1 AS sim_time", "records__widget": "SELECT 2 AS x"},
     )
     assert wrapped.startswith(
-        'WITH "history" AS (SELECT 1 AS sim_time), "records__widget" AS (SELECT 2 AS x)'
-        " SELECT * FROM (\n"
+        'WITH "history" AS (SELECT 1 AS sim_time) SELECT * FROM (\n'
     )
+    assert '"records__widget"' not in wrapped
     rows = con.execute(wrapped).fetchall()
     assert rows == [(1,)]
 
@@ -169,24 +170,24 @@ def test_shadow_wraps_a_query_that_already_opens_with_with() -> None:
     """A compiled query that already opens with its own WITH still wraps correctly
     (never a textual prefix that would produce two consecutive WITH keywords)."""
     con = duckdb.connect(":memory:")
-    inner = 'WITH "t" AS (SELECT 1 AS x) SELECT x FROM "t"'
-    wrapped = shadow_base_relations(inner, {"history": "SELECT 99 AS unused"})
+    inner = 'WITH "t" AS (SELECT x FROM "history") SELECT x FROM "t"'
+    wrapped = shadow_base_relations(inner, {"history": "SELECT 1 AS x"})
     rows = con.execute(wrapped).fetchall()
     assert rows == [(1,)]
 
 
-def test_shadow_materialized_declares_every_cte_materialized() -> None:
-    """`materialized=True` declares each replacing relation AS MATERIALIZED and
-    returns the rows the inlined wrap returns."""
+def test_shadow_declares_no_cte_materialized() -> None:
+    """No replacing relation is declared AS MATERIALIZED (staging derives it
+    once per horizon); a name read twice still resolves through its one CTE."""
     con = duckdb.connect(":memory:")
     sql = 'SELECT h.sim_time FROM "history" AS h, "history" AS g ORDER BY 1'
     mapping = {"history": "SELECT * FROM range(3) AS r(sim_time)"}
-    wrapped = shadow_base_relations(sql, mapping, materialized=True)
+    wrapped = shadow_base_relations(sql, mapping)
     assert wrapped.startswith(
-        'WITH "history" AS MATERIALIZED (SELECT * FROM range(3) AS r(sim_time))'
+        'WITH "history" AS (SELECT * FROM range(3) AS r(sim_time))'
     )
-    inlined = shadow_base_relations(sql, mapping)
-    assert con.execute(wrapped).fetchall() == con.execute(inlined).fetchall()
+    assert "MATERIALIZED" not in wrapped
+    assert con.execute(wrapped).fetchall() == [(i,) for i in range(3) for _ in range(3)]
 
 
 def test_apply_base_relations_none_is_identity() -> None:
@@ -265,17 +266,15 @@ def test_replacing_relations_cross_read_binds_physical(tmp_path: Path) -> None:
             ),
         }
 
-    wrapped = shadow_base_relations(
+    both = (
         'SELECT record_id FROM "records__actor"'
-        ' UNION ALL SELECT record_id FROM "records__entity" ORDER BY record_id',
-        mapping(qualify="main."),
+        ' UNION ALL SELECT record_id FROM "records__entity" ORDER BY record_id'
     )
+    wrapped = shadow_base_relations(both, mapping(qualify="main."))
     rows = con.execute(wrapped).fetchall()
     assert rows == [("a1",), ("e1",)]
 
-    unqualified = shadow_base_relations(
-        'SELECT record_id FROM "records__actor"', mapping(qualify="")
-    )
+    unqualified = shadow_base_relations(both, mapping(qualify=""))
     with pytest.raises(duckdb.BinderException, match="Circular reference to CTE"):
         con.execute(unqualified)
 

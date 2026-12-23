@@ -739,6 +739,7 @@ def _shadowed_rows(
     projection = ", ".join(f'"{c}"' for c in columns)
     with open_emit(emit_dir) as emit:
         tape = open_truncated_tape(emit.sidecar, FORK_PATH, AT_SIM_TIME)
+        emit.register_staged(tape.staged)
         sql = shadow_base_relations(
             f'SELECT {projection} FROM "{table}" ORDER BY "record_id"',
             tape.base_relations,

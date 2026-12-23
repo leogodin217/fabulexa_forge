@@ -374,6 +374,7 @@ def test_uncastable_non_latest_value_closes_nothing_below_slice_at(
     with open_emit(bundles["o03_run_uncastable"]) as emit:
         for end in range(_PERIOD_NS, SLICE_AT + 1, _PERIOD_NS):
             tape = open_truncated_tape(emit.sidecar, "trunk", end - 1)
+            emit.register_staged(tape.staged)
             assert tape.tape_end is None
             assert o03_closing_versions(emit, tape, tape.tape_end) == []
             presented = branch_slice_at(tape.sidecar, "trunk")

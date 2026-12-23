@@ -29,6 +29,7 @@ sibling derivations residents, and stdlib. Never imports exporters.* or config.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -52,6 +53,11 @@ from fabulexa_forge.derivations.translated_order import (
 from fabulexa_forge.reader.records_columns import REF_KIND_PREFIX
 from fabulexa_forge.reader.sidecar import Sidecar
 from fabulexa_forge.reader.slice_only import is_slice_only
+from fabulexa_forge.reader.staging import (
+    StagedRelation,
+    staged_reference,
+    staged_relation,
+)
 
 #: records__<kind> identity columns projected verbatim by
 #: build_truncated_records_sql — record_index included (slice-stable by
@@ -575,11 +581,19 @@ class TruncatedTape:
 
     sidecar: the truncated sidecar view (`build_truncated_sidecar`), the
         column list every compile against the tape enumerates from.
-    base_relations: physical base-table name -> replacing relation SELECT,
-        one entry per base table the physical sidecar declares — history,
-        every records__<kind>, every membership__<K>__<p> — so any compiled
-        read of any base table resolves truncated (an fk hop, lookup, or
-        elapsed correlation outside a shape's declared sources included).
+    base_relations: physical base-table name -> `staged_reference(...)` of
+        that table's truncated relation, one entry per base table the
+        physical sidecar declares — history, every records__<kind>, every
+        membership__<K>__<p> — so any compiled read of any base table
+        resolves truncated (an fk hop, lookup, or elapsed correlation outside
+        a shape's declared sources included).
+    staged: one StagedRelation per base table, in sidecar table order
+        (horizon = at_sim_time, single_read False), whose single statement
+        creates it from the table's recipe (build_truncated_history_sql,
+        build_truncated_records_sql, build_truncated_membership_sql).
+        Whoever compiles against the tape registers `staged` on the emit
+        that will run the compile (`Emit.register_staged`) before running
+        any statement of it.
     at_sim_time: the inclusive truncation position T (ns).
     tape_end: the sole branch's slice_at when at_sim_time >= it (the
         presentation is the identity: a compile under it reads the bundle's
@@ -590,12 +604,14 @@ class TruncatedTape:
         presented sidecar (the stated invariant).
 
     Pure data: the holder of the physical connection presents `sidecar` over
-    it (the reader's `Emit` composition) and wraps each compiled query with
-    `base_relations` (`exporters.base_relations.shadow_base_relations`).
+    it (the reader's `Emit` composition), registers `staged` on it, and wraps
+    each compiled query with `base_relations`
+    (`exporters.base_relations.shadow_base_relations`).
     """
 
     sidecar: Sidecar
     base_relations: Mapping[str, str]
+    staged: tuple[StagedRelation, ...]
     at_sim_time: int
     tape_end: int | None
 
@@ -613,6 +629,10 @@ def open_truncated_tape(
     data instant (a negative T included) is the empty tape: every replacing
     relation is empty.
 
+    Still pure (no connection): the same (sidecar, fork_path, T) gives the
+    same staged names, so two compiles at one horizon share every relation
+    they both read.
+
     Args:
         sidecar: The physical sidecar.
         fork_path: The sole branch (`require_single_branch`).
@@ -622,24 +642,47 @@ def open_truncated_tape(
         The TruncatedTape.
     """
     mapping: dict[str, str] = {}
+    staged: list[StagedRelation] = []
     for table in sidecar.tables():
-        if table.category == "fixed":
-            mapping[table.name] = build_truncated_history_sql(fork_path, at_sim_time)
-        elif table.category == "records":
-            assert table.record_kind is not None  # C1: schema-required for records
-            mapping[table.name] = build_truncated_records_sql(
-                sidecar, fork_path, table.record_kind, at_sim_time
-            )
-        else:  # "membership"
-            assert table.record_kind is not None  # C1: schema-required
-            assert table.property is not None  # C1: schema-required
-            mapping[table.name] = build_truncated_membership_sql(
-                sidecar, fork_path, table.record_kind, table.property, at_sim_time
-            )
+        relation = staged_relation(
+            partial(
+                _create_from,
+                _truncated_relation_sql(sidecar, fork_path, table, at_sim_time),
+            ),
+            at_sim_time,
+            False,
+        )
+        staged.append(relation)
+        mapping[table.name] = staged_reference(relation)
     slice_at = branch_slice_at(sidecar, fork_path)
     return TruncatedTape(
         sidecar=build_truncated_sidecar(sidecar),
         base_relations=mapping,
+        staged=tuple(staged),
         at_sim_time=at_sim_time,
         tape_end=slice_at if at_sim_time >= slice_at else None,
     )
+
+
+def _truncated_relation_sql(
+    sidecar: Sidecar, fork_path: str, table: TableSpec, at_sim_time: int
+) -> str:
+    """One base table's truncated-at-T recipe, by its category."""
+    if table.category == "fixed":
+        return build_truncated_history_sql(fork_path, at_sim_time)
+    if table.category == "records":
+        assert table.record_kind is not None  # C1: schema-required for records
+        return build_truncated_records_sql(
+            sidecar, fork_path, table.record_kind, at_sim_time
+        )
+    # "membership"
+    assert table.record_kind is not None  # C1: schema-required
+    assert table.property is not None  # C1: schema-required
+    return build_truncated_membership_sql(
+        sidecar, fork_path, table.record_kind, table.property, at_sim_time
+    )
+
+
+def _create_from(recipe: str, quoted_name: str) -> tuple[str, ...]:
+    """The one statement staging `recipe` as the temp table `quoted_name`."""
+    return (f"CREATE TEMP TABLE {quoted_name} AS {recipe}",)

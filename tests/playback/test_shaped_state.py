@@ -858,8 +858,8 @@ _WIDE_CONFIG = ExportConfig.model_validate(
 )
 _WIDE_STATE_AT = 199
 _WIDE_ANCHOR = resolve_effective_anchor(None, None, datetime(2026, 1, 1), "UTC")
-#: The windowed log test's limit (`test_windowed_event_log.py`): between the
-#: measured before and after ratios (test docstring).
+#: The windowed log test's limit (`test_windowed_event_log.py`), 2.17x above
+#: the shipped ratio (test docstring).
 _PEAK_RATIO_LIMIT = 7.5
 
 
@@ -921,13 +921,11 @@ def test_state_log_peak_stays_near_its_one_shot(
     thread, at most `_PEAK_RATIO_LIMIT` times the one-shot log spec's.
 
     40 records of one kind, 12 tracked properties, 20 changes each in
-    (0, 200), seed 7 (the windowed log test's emit). Measured before the
-    horizon compile (the plain full-export compile over the truncated tape,
-    every relation re-derived at each read site): 1,424,130,048 / 21,889,024
-    bytes = 65.06, where this test failed with `AssertionError: (1424130048,
-    21889024)`. On the horizon compile (the log under the materialized wrap):
-    115,408,896 / 21,889,024 = 5.27, the windowed log test's figure. Mutant
-    (killed): the horizon compile's log under the plain wrap.
+    (0, 200), seed 7 (the windowed log test's emit). Guards the horizon
+    compile's peak (the log under the plain wrap, its base relations read
+    from the truncated tape's staged relations, each built once before the
+    log runs) staying within the limit of its one-shot. Shipped:
+    112,197,632 / 32,505,856 bytes = 3.45, the windowed log test's figure.
     """
     emit_dir = tmp_path / "wide_emit"
     emit_dir.mkdir()
@@ -939,11 +937,17 @@ def test_state_log_peak_stays_near_its_one_shot(
         changes_per_property=20,
         seed=7,
     )
+    with open_emit(emit_dir) as emit:
+        sidecar = emit.sidecar
+    tape = open_truncated_tape(sidecar, require_single_branch(sidecar), _WIDE_STATE_AT)
     state, delivered = measure_query_peak(
-        emit_dir, (_state_log_sql(emit_dir, monkeypatch),), tmp_path / "s.json"
+        emit_dir,
+        (_state_log_sql(emit_dir, monkeypatch),),
+        tape.staged,
+        tmp_path / "s.json",
     )
     one_shot, _ = measure_query_peak(
-        emit_dir, (_one_shot_log_sql(emit_dir),), tmp_path / "o.json"
+        emit_dir, (_one_shot_log_sql(emit_dir),), (), tmp_path / "o.json"
     )
     assert delivered
     assert state / one_shot <= _PEAK_RATIO_LIMIT, (state, one_shot)

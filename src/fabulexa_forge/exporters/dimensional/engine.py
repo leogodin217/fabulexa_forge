@@ -50,7 +50,6 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
 
-from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.config.models import DimensionalConfig, scd_window_bound
 from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
 from fabulexa_forge.derivations.guard import branch_slice_at
@@ -58,7 +57,6 @@ from fabulexa_forge.derivations.properties import read_history_value
 from fabulexa_forge.derivations.unreadable_history import typed_tracked_columns
 from fabulexa_forge.exporters.base_relations import (
     apply_base_relations,
-    shadow_base_relations,
     wrap_site_counts,
 )
 from fabulexa_forge.exporters.companion import (
@@ -997,51 +995,6 @@ def _with_references(
     ]
 
 
-def _wrap_horizon_sql(
-    sql: str,
-    base_relations: "Mapping[str, str]",
-    presenters: "Collection[str]",
-) -> str:
-    """Wrap one horizon's compiled query with the tape's replacing relations.
-
-    A records presenter (`build_truncated_records_sql`: one as-of rank over
-    history per tracked property) the query reads at more than one site is
-    bound ``AS MATERIALIZED`` — derived once per query instead of once per
-    read, as DuckDB derives an inlined CTE at each reference; every other
-    replacing relation keeps the inlined binding, so a single read still
-    takes the predicates pushed into it and an unread one is never derived.
-    The two bindings are two `shadow_base_relations` wraps, the materialized
-    one outermost; each name is bound in exactly one, and every replacing
-    relation's own reads bind physical (`main.<table>`), so the query reads
-    the same relations as under one inlined wrap — the same rows. A read
-    site is an occurrence of the relation's quoted name in `sql`; a
-    miscount moves only memory, never a row.
-
-    Args:
-        sql: One compiled query over the tape (unwrapped).
-        base_relations: The tape's physical base-table name -> replacing
-            relation SELECT.
-        presenters: The records-category names among `base_relations`.
-
-    Returns:
-        The wrapped SELECT.
-    """
-    shared = {
-        name: base_relations[name]
-        for name in presenters
-        if sql.count(quote_identifier(name)) > 1
-    }
-    inlined = {
-        name: relation
-        for name, relation in base_relations.items()
-        if name not in shared
-    }
-    wrapped = shadow_base_relations(sql, inlined)
-    if not shared:
-        return wrapped
-    return shadow_base_relations(wrapped, shared, materialized=True)
-
-
 def _compile_horizon(
     emit: "Emit",
     config: DimensionalConfig,
@@ -1053,14 +1006,12 @@ def _compile_horizon(
 ) -> "list[_CompiledTable]":
     """The full-export compile over the truncated tape at one horizon.
 
-    Opens the tape at `at_sim_time`, runs the full-export compile
-    (`_compile_tables`, no `base_relations`, SCD-2 closing versions at
-    `tape.tape_end`: None below `slice_at`, so a window ending at or before
-    it carries none) over its sidecar view, and wraps
-    each compiled query and each site's count with the tape's relations
-    (`_wrap_horizon_sql`) — the query `build_query_specs(...,
-    tape.base_relations, ...)` compiles, with the records presenters it
-    reads more than once bound materialized.
+    Opens the tape at `at_sim_time`, registers its staged relations on `emit`
+    (`Emit.register_staged`), and runs the full-export compile
+    (`_compile_tables`, every base read through `tape.base_relations`, SCD-2
+    closing versions at `tape.tape_end`: None below `slice_at`, so a window
+    ending at or before it carries none) over its sidecar view — the query
+    `build_query_specs(..., tape.base_relations, ...)` compiles.
 
     Args:
         emit: The open physical emit.
@@ -1077,33 +1028,19 @@ def _compile_horizon(
     """
     sidecar = emit.sidecar
     tape = open_truncated_tape(sidecar, require_single_branch(sidecar), at_sim_time)
-    presenters = [
-        table.name for table in sidecar.tables() if table.category == "records"
-    ]
-    compiled = _compile_tables(
+    emit.register_staged(tape.staged)
+    return _compile_tables(
         emit.with_sidecar(tape.sidecar),
         config,
         anchor,
         notice_sink,
-        None,
+        tape.base_relations,
         require_single_branch(tape.sidecar),
         tape.tape_end,
         _reconstructed_at(tape),
         election,
         tables,
     )
-    wrap = partial(
-        _wrap_horizon_sql, base_relations=tape.base_relations, presenters=presenters
-    )
-    return [
-        _CompiledTable(
-            table.resolution,
-            replace(table.spec, parts=tuple(map(wrap, table.spec.parts))),
-            wrap_site_counts(table.sites, wrap),
-            wrap_site_counts(table.uncastable_sites, wrap),
-        )
-        for table in compiled
-    ]
 
 
 def _build_windowed_query_specs(
@@ -1121,7 +1058,7 @@ def _build_windowed_query_specs(
     refuses an invalid one under its own rule before any compile runs). Opens
     the end horizon (`window.end_ns - 1`) always, through
     `_compile_horizon` (the full-export compile over the truncated tape,
-    each query wrapped by `_wrap_horizon_sql`), and classifies the tables it
+    each query read through its staged relations), and classifies the tables it
     compiled (`window_delivery_class` over each resolved declaration, so a
     marked bundle's omitted columns and tables are absent from the delta too)
     after reporting its sites to `notice_sink` (`_report_sites`; the start

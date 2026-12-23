@@ -996,10 +996,13 @@ def test_journey_peak_stays_near_one_lifecycles(tmp_path: Path) -> None:
     widen_nhs_pathway_world(emit_dir, 2000)
 
     nine, nine_rows = measure_query_peak(
-        emit_dir, _journey_parts(emit_dir, NHS_LIFECYCLES), tmp_path / "nine.json"
+        emit_dir, _journey_parts(emit_dir, NHS_LIFECYCLES), (), tmp_path / "nine.json"
     )
     one, one_rows = measure_query_peak(
-        emit_dir, _journey_parts(emit_dir, NHS_LIFECYCLES[:1]), tmp_path / "one.json"
+        emit_dir,
+        _journey_parts(emit_dir, NHS_LIFECYCLES[:1]),
+        (),
+        tmp_path / "one.json",
     )
 
     assert nine_rows > 8 * one_rows

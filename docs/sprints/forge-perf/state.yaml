@@ -5,7 +5,7 @@ sprint: forge-perf
 parent_branch: forge-perf
 baseline_sha: b0b1992a
 started: 2026-12-22
-current_phase: 1
+current_phase: 2
 tier: standard
 capabilities:
   - reader: [staged-relations]
@@ -29,7 +29,7 @@ phases:
     status: complete
     name: "The cost kit in forge"
   1:
-    status: pending
+    status: complete
     name: "The horizon store"
     steps:
       - kind: source

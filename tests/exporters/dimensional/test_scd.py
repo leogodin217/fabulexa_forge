@@ -1941,6 +1941,7 @@ def _scd2_versions_at(
             tape = open_truncated_tape(
                 emit.sidecar, require_single_branch(emit.sidecar), at
             )
+            emit.register_staged(tape.staged)
             compiled_emit = emit.with_sidecar(tape.sidecar)
             base_relations = tape.base_relations
         (spec,) = build_query_specs(

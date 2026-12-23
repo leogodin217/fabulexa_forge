@@ -391,7 +391,8 @@ def _compile_dimensional_state_specs(
 ) -> "list[QuerySpec]":
     """A dimensional shape's state(T) compile, over a selection.
 
-    Opens the truncated tape at `at_sim_time` and runs the mode's full-export
+    Opens the truncated tape at `at_sim_time`, registers its staged relations
+    on `emit` (`Emit.register_staged`), and runs the mode's full-export
     compile over it (`build_tape_query_specs` — write_mode='create' on every
     spec) against the truncated emit view, every sidecar base table read
     through its truncated-at-T replacement (§ The compile indirection — the
@@ -423,6 +424,7 @@ def _compile_dimensional_state_specs(
     """
     sidecar = emit.sidecar
     tape = open_truncated_tape(sidecar, require_single_branch(sidecar), at_sim_time)
+    emit.register_staged(tape.staged)
     return build_tape_query_specs(
         emit, config, anchor, tape, notice_sink, election=election, tables=tables
     )
