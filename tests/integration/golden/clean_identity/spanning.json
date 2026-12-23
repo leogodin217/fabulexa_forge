@@ -242,7 +242,7 @@
   "init-source": {
     "exit": 0,
     "files": {
-      "source.yaml": "18d1e44c5a2cae79c364cd29d943a5416e143cf2f198a90cc379a28742fbe085"
+      "source.yaml": "549fc99bd572ad003b897228b79e50957a95d6b75a707dc28d0067cd5b8fa19d"
     },
     "notices": [
       "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source init proposal",
