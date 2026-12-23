@@ -539,10 +539,11 @@ def build_elapsed_expr(
     µs-precision INTERVAL (`as: interval`) — sign-preserving, equal to the
     numeric rendering at µs.
 
-    Each bound is cast to BIGINT. Over a history grain's `value` the text is
-    read in its property's declared type first (`elapsed_value_types`): the
-    grain's property at the end bound, the one `other_where` leaves at the
-    start and in a condition over `value`. Rows of no one property have no
+    Each bound is cast to BIGINT. Over `history.value` a bound is read in its
+    property's declared type first (`elapsed_value_types`): at the end bound
+    the grain's own `value`, already that type (the grain reads it so); at
+    the start and in a condition over `value`, the `history` text of the one
+    property `other_where` leaves. Rows of no one property have no
     declared type: a bound over them is refused at load
     (`check_elapsed_bounds_are_numeric`), the condition compares the text. An
     unreadable end renders NULL; an unreadable start is skipped by the MIN;

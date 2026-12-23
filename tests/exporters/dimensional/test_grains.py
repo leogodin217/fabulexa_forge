@@ -45,6 +45,7 @@ from fabulexa_forge.config.models import (
     TimestampSpec,
     ValueMapSpec,
 )
+from fabulexa_forge.errors import DateParseSourceColumn
 from fabulexa_forge.exporters.dimensional.engine import (
     build_query_specs,
     export_dimensional,
@@ -1074,3 +1075,45 @@ def test_csv_of_a_clean_history_fact_is_its_text(
     changed = cells("fact_ok", "ok")[1::2]
     assert changed == [ok_cells[gadget] for gadget in GADGET_IDS]
     assert cells("fact_ok", "ok") == [text.capitalize() for _, _, text in _series("ok")]
+
+
+def test_value_map_keys_over_a_typed_value_are_typed(
+    typed_world: Path, tmp_path: Path
+) -> None:
+    """A `value_map`'s keys over a BIGINT `value` are BIGINT literals, so the
+    key `"05"` maps the value 5."""
+    mapped = {
+        "name": "band",
+        "derived": {"value_map": {"from": "value", "map": {"05": 1, "15": 2}}},
+    }
+    out = tmp_path / "out.duckdb"
+    _export_typed(
+        typed_world,
+        [_gadget_fact("fact_qty", "history_point", "qty", [mapped])],
+        out,
+        "duckdb",
+    )
+
+    _, rows = _duckdb_rows(out, "fact_qty")
+    assert [row for row in rows if row[2] is not None] == [
+        ("g0", 0, 1),
+        ("g0", CHANGED_AT, 2),
+    ]
+
+
+def test_date_parse_over_a_typed_value_is_refused(
+    typed_world: Path, tmp_path: Path
+) -> None:
+    """`date_parse` reads a VARCHAR source; a BIGINT property's `value` is
+    none, so the config is refused at load."""
+    parsed = {
+        "name": "on",
+        "derived": {"date_parse": {"from": "value", "format": "%Y%m%d"}},
+    }
+    with pytest.raises(DateParseSourceColumn, match="got BIGINT"):
+        _export_typed(
+            typed_world,
+            [_gadget_fact("fact_qty", "history_point", "qty", [parsed])],
+            tmp_path / "out.duckdb",
+            "duckdb",
+        )

@@ -235,3 +235,4 @@ offset (a `where` element, a sentinel, a retype) is UTC.
 | [`corrupters.md`](corrupters.md) | The working set that holds them |
 | [`notices.md`](notices.md) | `history-value-uncastable` |
 | [`../migrations/typed-values-and-defects-json-4.md`](../migrations/typed-values-and-defects-json-4.md) | What a consumer reads |
+| [`../migrations/typed-history-facts.md`](../migrations/typed-history-facts.md) | What a consumer reads once a history fact's `value` is typed |
