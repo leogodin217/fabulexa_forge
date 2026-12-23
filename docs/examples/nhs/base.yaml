@@ -10,7 +10,7 @@
 # Written from the nhs emit built at composite 4a284c048 (base format 19):
 # its sidecar, its ATLAS.md and the export-config skill. Every count below was
 # queried on that emit (row_census, or run.duckdb opened read-only).
-# Counts checked on composite 65e40fad5 (base format 20): no row moved.
+# Counts checked on composite fdd34de09 (base format 20): rows moved (composite #221: the maternity stream, three obstetric consultants, one survey invitation per patient); the counts below are of that emit.
 #
 # Base mode reconstructs one flat table per records kind at the tape's end:
 # every tracked property carries its LATEST history value. No row filtering, no
@@ -28,9 +28,11 @@
 # student's answer against it row by row.
 #
 # Census (trunk, row_census):
-#   records__patient             15,481  84 deactivated (died in hospital)
-#   records__consultant              30  5 per specialty; each references its
-#                                        specialty's consultant queue
+#   records__patient             15,359  76 deactivated (died in hospital)
+#   records__consultant              33  5 in each of 110, 180, 300, 301, 320
+#                                        and 340, 3 in obstetrics and
+#                                        gynaecology (501); each references
+#                                        its specialty's consultant queue
 #   records__ward                    10  2 per ward specialty (110, 300, 301,
 #                                        320, 340), 75 beds; capacity equals
 #                                        total_beds on every ward; each
@@ -42,32 +44,32 @@
 #   records__outpatient_clinic        5
 #   records__cancer_clinic            5
 #   records__operating_list           5
-#   records__engine__decision   119,968  every subject a patient
-#   records__engine__booking      9,668  outpatient_clinic 5,414, cancer_clinic
-#                                        2,375, operating_list 1,879;
+#   records__engine__decision   119,757  every subject a patient
+#   records__engine__booking      9,580  outpatient_clinic 5,364, cancer_clinic
+#                                        2,346, operating_list 1,870;
 #                                        rebooked_from / rebooked_to NULL on
 #                                        every row (no diary cut its supply)
-#   records__engine__queue           11  one per consultant specialty (110,
-#                                        180, 300, 301, 320, 340) and one per
-#                                        ward specialty (110, 300, 301, 320,
-#                                        340): discipline priority, on_full
-#                                        queue
+#   records__engine__queue           12  one per consultant specialty (110,
+#                                        180, 300, 301, 320, 340, 501) and
+#                                        one per ward specialty (110, 300,
+#                                        301, 320, 340): discipline priority,
+#                                        on_full queue
 #   records__engine__pairing          0  the world declares no match
 #   records__engine__waiter           0  no booking demand ever went unmet
-#   history                     757,011  the tracked series base reads
-#   membership__* (13 tables)            7 of them 0 rows; base writes none
+#   history                     750,644  the tracked series base reads
+#   membership__* (13 tables)            4 of them 0 rows; base writes none
 #
 # Author decisions
 # ----------------
 #   EXCLUDE  nothing, so every kind ships, the engine kinds included.
-#            engine__queue (11 rows) ships as specialty_queues, the name
+#            engine__queue (12 rows) ships as specialty_queues, the name
 #            source.yaml gives the same rows; consultants and wards key into
 #            it. engine__pairing and engine__waiter ship empty: that they are
 #            empty is a fact of this world (nothing is matched; no booking
 #            request ever waited unmet), and expected-empty.yaml allowlists
 #            both with their census lines. Base writes no
 #            membership-category table at all (a flat projection has no
-#            junctions), so the seven empty collections reach no output and
+#            junctions), so the four empty collections reach no output and
 #            need no allowlist entry.
 #   KEYS     the same election as source.yaml and the warehouse. The seven
 #            types that mint a presentation_id elect it, so patients.patient_id
@@ -115,7 +117,7 @@
 #            engine__waiter's requested_at and deadline stay raw BIGINT: the
 #            table is empty, so there is no row to check their meaning on.
 #            patients.birth_date stays the VARCHAR the emit carries (%Y-%m-%d
-#            on all 15,481 rows), as in the extract.
+#            on all 15,359 rows), as in the extract.
 #
 # Columns dropped, but not by us: a `temporal_class: slice_only` column is
 # always omitted with a notice: the patient's nine entered__<pathway> instants

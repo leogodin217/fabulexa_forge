@@ -13,9 +13,10 @@
 # at composite 4a284c048 (base format 19), its ATLAS.md and the export-config
 # skill. Every count below was queried on that emit (row_census, or run.duckdb
 # opened read-only).
-# Counts checked on composite 65e40fad5 (base format 20): no row moved.
+# Counts checked on composite fdd34de09 (base format 20): rows moved (composite #221: the maternity stream, three obstetric consultants, one survey invitation per patient); the counts below are of that emit.
 #
-# The world (ATLAS.md): patients arrive in one stream, are routed by
+# The world (ATLAS.md): patients arrive in two streams (maternity patients on
+# one of their own), are routed by
 # patient_intake, and run up to nine lifecycles on the patient (A&E, inpatient
 # spell, outpatient, diagnostics, cancer, surgery, post-discharge follow-up, the
 # Friends and Family Test). They compete for consultants and ward beds (unit
@@ -35,46 +36,49 @@
 #   reads PAT_0000001 and a ward WARD_002. The three clinic books and the
 #   queues mint none and elect record_index. Every fact reaches a dim through
 #   `fk`; fact ids (event_id, booking_id) are the engine's record_id.
-# - dim_patient (records__patient 15,481 rows) is the one Type 2 dimension,
-#   because its attributes change during a patient's care: status (46,325
-#   history rows, 3.0x), hai_status (19,914, 1.3x), admission_count (18,345,
-#   1.2x), surgical_referred and cancer_referred (17,360 and 17,856, 1.1x and
-#   1.2x) are attributes a query asks "as of when". The routing pre-rolls
+# - dim_patient (records__patient 15,359 rows) is the one Type 2 dimension,
+#   because its attributes change during a patient's care: status (46,614
+#   history rows, 3.0x), hai_status (15,445, 1.0x: 654 patients arrive
+#   colonized and 86 more pick it up, each while in a ward bed),
+#   admission_count (18,202, 1.2x), surgical_referred and cancer_referred
+#   (17,229 and 17,705, 1.1x and 1.2x) are attributes a query asks "as of when". The routing pre-rolls
 #   (admission_disposition, diagnostic_required, suspicious_finding, ...) are
 #   the simulation's dice, not trust records: left off.
-# - Catalogue dims (consultant 30, ward 10, theatre 5, diagnostic 12,
+# - Catalogue dims (consultant 33, ward 10, theatre 5, diagnostic 12,
 #   procedure 30, medication 10) are Type 1: their only tracked columns are a
 #   once-written `name` and, on consultant and ward, the capacity timeline.
-#   consultant.capacity__allocated (25,808 rows, 860.3x) is a timeline:
-#   fact_consultant_caseload, not a dim column. ward.capacity__allocated (5,390
-#   rows, 539.0x) is the count of fact_ward_stay rows open at an instant: the
+#   consultant.capacity__allocated (26,047 rows, 789.3x) is a timeline:
+#   fact_consultant_caseload, not a dim column. ward.capacity__allocated (5,327
+#   rows, 532.7x) is the count of fact_ward_stay rows open at an instant: the
 #   stays carry it, so it ships as no table of its own. A ward's capacity is its
 #   total_beds (the same number on every ward), so dim_ward ships total_beds
 #   alone.
-# - Queues: engine__queue holds 11 queues, one per consultant specialty (6) and
-#   one per ward specialty (5), each `priority` discipline. dim_specialty_queue
+# - Queues: engine__queue holds 12 queues, one per consultant specialty (7,
+#   obstetrics and gynaecology's 501 among them) and one per ward specialty (5), each `priority` discipline. dim_specialty_queue
 #   names them by what they serve and the specialty that shares them. The
 #   capacity__queue reference on consultant and ward is stamped once at
 #   creation and adds nothing main_specialty does not say: left off the dims.
-# - Waits: engine__queue.waiters (52 rows) is fact_specialty_queue_wait, one row
+# - Waits: engine__queue.waiters (42 rows) is fact_specialty_queue_wait, one row
 #   per patient who found every consultant or bed of a specialty taken. It is
-#   thin and it is the real winter pressure: 45 waits for a consultant (all
-#   on specialty 300: 32 at admission, 13 on the day of surgery) and 7 for a
-#   bed (all on specialty 340), every one in February to June 2024, January,
-#   March, October or December 2025, and none still waiting at the horizon.
+#   thin, and only half of it is winter pressure (21 waits start in November
+#   to March): 33 waits for a consultant (all on specialty 300: 23 at
+#   admission, 10 on the day of surgery), in January and April to July 2024
+#   and February, March, June, August, October and November 2025, and 9 for a
+#   bed (all on specialty 340), all in December 2025; none still waiting at
+#   the horizon.
 #   acquired_delay ships as BIGINT nanoseconds (the mode renders no interval
-#   on an element column; the column's description names the unit): 32 waits
+#   on an element column; the column's description names the unit): 23 waits
 #   carry a delay, the rest 0. elem__eligible is NULL on every row (any server
 #   of the queue): left off.
-# - Ward stays: ward.capacity__holders (2,864 rows) is fact_ward_stay, one row
+# - Ward stays: ward.capacity__holders (2,843 rows) is fact_ward_stay, one row
 #   per bed held, from the bed taken (assigned_at) to discharge or death
-#   (left_at; 19 stays still open at the horizon). It mirrors
+#   (left_at; 31 stays still open at the horizon). It mirrors
 #   fact_consultant_allocation, the same engine fact on the consultant. A hold
 #   names no decision, so the stay carries no event_id; it joins its spell's
 #   ward_assignment milestone in fact_admitted_care on patient_id and
-#   assigned_at = occurred_at (2,864 milestones, 2,864 stays, one each).
+#   assigned_at = occurred_at (2,843 milestones, 2,843 stays, one each).
 # - Care facts: one records-grain table per clinical process over
-#   engine__decision (119,968 rows, 30 decision types; waiting_list_deterioration
+#   engine__decision (119,757 rows, 30 decision types; waiting_list_deterioration
 #   fires in three lifecycles), each a list `where` on
 #   prop__decision_type. Columns: event_id, patient_id (any-kind `subject`),
 #   episode_number (the lifecycle's run: patient_id + episode_number is one
@@ -82,47 +86,50 @@
 #   fact_surgical_pathway adds theatre_id and procedure_id, membership fks
 #   by elem__role_name (a left join: NULL where the decision binds no such
 #   role). An operation is two surgery_performed decisions at one instant,
-#   one binding the theatre (1,486), one the procedure (1,486); a pre-op
-#   assessment two pre_op_assessment decisions, the procedure pick (1,885)
-#   and the assessment itself, binding nothing (1,885). The filled key tells
+#   one binding the theatre (1,747), one the procedure (1,747); a pre-op
+#   assessment two pre_op_assessment decisions, the procedure pick (1,876)
+#   and the assessment itself, binding nothing (1,876). The filled key tells
 #   the pair apart; surgeon_assigned and recovery_started fill neither.
 #   prop__context is dropped: on every row it holds only {"stage": ...}, the
 #   lifecycle state fact_pathway_state already carries.
-# - Catalogue bridges: engine__decision.bindings (21,342 rows over four roles:
-#   admitted_meds 5,844, dx_test 10,641, surgery_procedure 3,371,
-#   surgery_theatre 1,486), one membership table per elem__role_name, keyed
+# - Catalogue bridges: engine__decision.bindings (21,844 rows over four roles:
+#   admitted_meds 5,889, dx_test 10,585, surgery_procedure 3,623,
+#   surgery_theatre 1,747), one membership table per elem__role_name, keyed
 #   (event_id, join_index); event_id joins the care fact of the same decision.
 #   The ward decision binds nothing: the bed is the ward's capacity hold above.
-# - Bookings: engine__booking (9,668) is fact_booking. Its any-kind `supply`
+# - Bookings: engine__booking (9,580) is fact_booking. Its any-kind `supply`
 #   becomes one fk per book type, so each row fills exactly one of the three.
-#   status is the value at the horizon (history: 16,765 rows, 1.7x).
+#   status is the value at the horizon (history: 17,344 rows, 1.8x).
 #   attended_at is slice_only (refused here); rebooked_from is NULL on every
-#   row: neither ships. opening_at has no date key: 949 bookings still
-#   confirmed at the horizon open after it, up to 2028-10-31.
+#   row: neither ships. opening_at has no date key: 179 bookings still
+#   confirmed at the horizon open after it, up to 2026-07-07.
 # - The three clinic books (outpatient_clinic, cancer_clinic, operating_list,
 #   5 rows each) are Type 1 dims of their specialty. Their tracked
-#   booking__next_opening (1,083.8x, 476.0x, 376.8x) is the diary's booking
+#   booking__next_opening (1,074.0x, 470.4x, 375.2x) is the diary's booking
 #   cursor, a timeline of engine state: left out of the dims and not shipped.
-#   Their free_list and supply_modulations collections are all 0 rows.
+#   Their free_list collections are 0 rows; supply_modulations holds 1 row on
+#   each book, respiratory medicine's (340) extra sessions (cancer clinic and
+#   operating list from 2023-04-01, outpatient clinic from 2023-08-01), not
+#   shipped.
 # - date_dimension: 2023-01-01 .. 2025-12-31. runtime.start_datetime is
 #   2023-01-01T00:00:00+00:00 and the horizon (slice_at 94,608,000,000,000,000
 #   ns) is 1,095 days later, 2025-12-31T00:00, so dim_date holds 1,096 dates
 #   (2024 is a leap year).
 # - Not shipped: engine__pairing and engine__waiter (0 rows each),
-#   patient.roles__bound (38,562) and roles__output (1,486): their rows repeat
-#   the decision bindings, the consultant holds (12,979), the bed holds (2,864)
-#   and the bookings (9,668) that fact_* tables above already carry.
+#   patient.roles__bound (38,613) and roles__output (1,747): their rows repeat
+#   the decision bindings, the consultant holds (13,130), the bed holds (2,843)
+#   and the bookings (9,580) that fact_* tables above already carry.
 #
 # Names: complex_queries' vendored nhs warehouse (format 12, 31 tables)
 # ----------------------------------------------------------------------
 # Rule: a name is kept when the table's grain and
 # meaning hold on this emit; a name that no longer fits is renamed, and its
-# replacements are listed. Count = this config's rows on the 4a284c048 emit.
+# replacements are listed. Count = this config's rows on the fdd34de09 emit.
 #
 # | old name                        | verdict | count  | reason |
 # |---------------------------------|---------|--------|--------|
-# | dim_patient                     | kept    | 55,298 | one row per patient version (55,298 versions of 15,481 patients) |
-# | dim_consultant                  | kept    | 30     | one row per consultant |
+# | dim_patient                     | kept    | 51,209 | one row per patient version (51,209 versions of 15,359 patients) |
+# | dim_consultant                  | kept    | 33     | one row per consultant |
 # | dim_ward                        | kept    | 10     | one row per ward |
 # | dim_theatre                     | kept    | 5      | one row per theatre |
 # | dim_diagnostic_test             | kept    | 12     | one row per catalogue test (type `diagnostic`) |
@@ -130,46 +137,46 @@
 # | dim_medication                  | kept    | 10     | one row per formulary medication |
 # | dim_appointment_book            | renamed | 15     | one dim over three books cannot hold three types: dim_outpatient_clinic (5), dim_cancer_clinic (5), dim_operating_list (5) |
 # | dim_date                        | kept    | 1,096  | generated calendar over the emit's span |
-# | fact_patient_intake             | kept    | 17,496 | intake decisions |
-# | fact_emergency_care             | kept    | 34,513 | ed_arrival 8,629, triage 8,629, ed_assessment 8,628, ed_diagnosis 8,627 |
-# | fact_admitted_care              | kept    | 16,716 | the eight inpatient_spell decision types |
-# | fact_outpatient                 | kept    | 10,626 | referral_created, appointment_attended, appointment_dna |
-# | fact_diagnostics                | kept    | 15,959 | diagnostic_ordered, diagnostic_performed, diagnostic_result_communicated |
-# | fact_cancer_pathway             | kept    | 8,337  | cancer_referral, cancer_first_seen, cancer_diagnosis_confirmed, cancer_treatment_decision |
-# | fact_surgical_pathway           | kept    | 10,112 | pre_op_assessment, surgeon_assigned, surgery_performed, recovery_started; theatre_id / procedure_id tell an operation's and a pre-op's two rows apart |
-# | fact_post_discharge             | kept    | 2,760  | post_discharge_check decisions |
-# | fact_fft                        | kept    | 2,338  | fft_invited decisions |
-# | fact_fft_response               | kept    | 2,208  | patient.fft_outcome changes to a score or no_response |
-# | fact_waiting_list_deterioration | kept    | 1,111  | the decision type in three lifecycles; `pathway` names which |
-# | fact_ward_stay                  | kept, re-sourced | 2,864 | ward.capacity__holders: one row per bed held; left_at added; event_id gone (a hold names no decision, and the ward decision binds nothing): join fact_admitted_care on patient_id and assigned_at = occurred_at |
-# | fact_medication_administration  | kept    | 5,844  | admitted_meds bindings, up to several per decision |
-# | fact_diagnostic_test            | kept    | 10,641 | dx_test bindings on order (5,322) and test (5,319) |
-# | fact_procedure                  | kept    | 3,371  | surgery_procedure bindings on pre-op (1,885) and operation (1,486) |
-# | fact_theatre_session            | kept    | 1,486  | surgery_theatre bindings |
-# | fact_booking                    | kept    | 9,668  | one row per booking; book_id becomes three fks, one per book type |
-# | fact_consultant_allocation      | kept    | 12,979 | consultant.capacity__holders: one row per hold |
-# | fact_consultant_caseload        | kept    | 25,808 | consultant.capacity__allocated intervals |
-# | fact_hai_status                 | kept    | 19,914 | patient.hai_status intervals |
-# | fact_patient_status             | kept    | 46,325 | patient.status intervals |
-# | fact_pathway_state              | kept    | 187,301 | the journey grain over the nine lifecycles; episode_id becomes (patient_id, pathway_type, episode_number) |
+# | fact_patient_intake             | kept    | 17,333 | intake decisions |
+# | fact_emergency_care             | kept    | 34,159 | ed_arrival 8,540, triage 8,540, ed_assessment 8,540, ed_diagnosis 8,539 |
+# | fact_admitted_care              | kept    | 16,622 | the eight inpatient_spell decision types |
+# | fact_outpatient                 | kept    | 10,699 | referral_created, appointment_attended, appointment_dna |
+# | fact_diagnostics                | kept    | 15,872 | diagnostic_ordered, diagnostic_performed, diagnostic_result_communicated |
+# | fact_cancer_pathway             | kept    | 9,186  | cancer_referral, cancer_first_seen, cancer_diagnosis_confirmed, cancer_treatment_decision |
+# | fact_surgical_pathway           | kept    | 10,869 | pre_op_assessment, surgeon_assigned, surgery_performed, recovery_started; theatre_id / procedure_id tell an operation's and a pre-op's two rows apart |
+# | fact_post_discharge             | kept    | 2,735  | post_discharge_check decisions |
+# | fact_fft                        | kept    | 1,866  | fft_invited decisions (one per invited patient) |
+# | fact_fft_response               | kept    | 1,861  | patient.fft_outcome changes to a score or no_response |
+# | fact_waiting_list_deterioration | kept    | 416    | the decision type in three lifecycles; `pathway` names which |
+# | fact_ward_stay                  | kept, re-sourced | 2,843 | ward.capacity__holders: one row per bed held; left_at added; event_id gone (a hold names no decision, and the ward decision binds nothing): join fact_admitted_care on patient_id and assigned_at = occurred_at |
+# | fact_medication_administration  | kept    | 5,889  | admitted_meds bindings, up to several per decision |
+# | fact_diagnostic_test            | kept    | 10,585 | dx_test bindings on order (5,295) and test (5,290) |
+# | fact_procedure                  | kept    | 3,623  | surgery_procedure bindings on pre-op (1,876) and operation (1,747) |
+# | fact_theatre_session            | kept    | 1,747  | surgery_theatre bindings |
+# | fact_booking                    | kept    | 9,580  | one row per booking; book_id becomes three fks, one per book type |
+# | fact_consultant_allocation      | kept    | 13,130 | consultant.capacity__holders: one row per hold |
+# | fact_consultant_caseload        | kept    | 26,047 | consultant.capacity__allocated intervals |
+# | fact_hai_status                 | kept    | 15,445 | patient.hai_status intervals |
+# | fact_patient_status             | kept    | 46,614 | patient.status intervals |
+# | fact_pathway_state              | kept    | 187,135 | the journey grain over the nine lifecycles; episode_id becomes (patient_id, pathway_type, episode_number) |
 #
 # Kept 30, renamed 1, dropped 0. New, with no old name: dim_specialty_queue
-# (11) and fact_specialty_queue_wait (52), the queues and the waits.
+# (12) and fact_specialty_queue_wait (42), the queues and the waits.
 #
 # fact_pathway_state (journey grain): one row per interval a patient holds one
 # (state, run) of one lifecycle, run >= 1, so every row has a state: a patient
 # who never starts a lifecycle has no rows for it. pathway_type names the
 # lifecycle, episode_number its run. Rows per pathway_type:
-#   patient_intake           34,992
-#   ed_attendance            43,140
-#   inpatient_spell          16,031
-#   outpatient_pathway       25,262
-#   diagnostic_request       27,246
-#   cancer_pathway           17,493
-#   surgical_pathway         10,074
-#   post_discharge_followup   8,412
-#   fft_survey                4,651
-#   total                   187,301
+#   patient_intake           34,666
+#   ed_attendance            42,698
+#   inpatient_spell          15,928
+#   outpatient_pathway       25,331
+#   diagnostic_request       27,070
+#   cancer_pathway           18,536
+#   surgical_pathway         10,839
+#   post_discharge_followup   8,340
+#   fft_survey                3,727
+#   total                   187,135
 # The key is [patient_id, pathway_type, episode_number, entered_sim_time]: the
 # raw instant, not entered_at, which a rendered wall clock can repeat.
 #
@@ -660,7 +667,7 @@ dimensional:
         - {name: requested_date_key, date_ref: {source: prop__requested_at}}
         - name: opening_at
           derived: {timestamp: {source: prop__opening_at}}
-          description: "The appointment slot assigned. 949 bookings still confirmed at the end of the data open after it (up to 2028), so this column has no dim_date key."
+          description: "The appointment slot assigned. 179 bookings still confirmed at the end of the data open after it (up to July 2026), so this column has no dim_date key."
         - name: status
           from: prop__status
           description: "The booking's status at the end of the data (attended, no_show or still confirmed); the earlier statuses it passed through are not in this table."
