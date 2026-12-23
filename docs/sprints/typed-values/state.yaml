@@ -1,0 +1,153 @@
+sprint: typed-values
+# Plan finish E4, from the names review (rows 1, 17, 7, 6; owner yes, 2026-12-23). Planned by
+# session typed-values-plan on branch typed-values (cut from forge main d2e8d682). The build
+# starts after forge-perf-2 lands: merge main into typed-values first (spec § Step 0), then
+# create the worktree; this plan created none.
+parent_branch: typed-values
+baseline_sha: d2e8d682ada4b280c10da7086bd557854491191b
+# baseline_sha is the plan's cut; the build's baseline is typed-values after the merge of main
+# that carries forge-perf-2 (record it then).
+started: null
+current_phase: 1
+tier: standard
+capabilities:
+  - streaming: [typed-wire-values, typed-debezium-schema, instant-wire-form, envelope-entity, reference-pair-naming]
+  - stream-playback: [typed-events, typed-seek, typed-render]
+  - value-rendering-elections: [duration]
+  - dimensional: [typed-history-value, derived-duration]
+  - source: [duration]
+gates:
+  tests:
+    # Control 2026-12-22: every forge make check takes the suite lock first, outside the gate;
+    # queue for it, never drop to 6 workers.
+    - "flock -o ~/.claude/handoffs/control2/forge-suite.lock ~/.claude/handoffs/control2/gate make check"
+  # Sprint end (standard tier): the example worlds whose goldens move (allowed-moves.toml) run once
+  # each under `~/.claude/handoffs/control2/gate --exclusive`, one world per process, to re-baseline.
+# No demo files (control 2026-12-22, standard tier): each phase's tests are its evidence.
+phases:
+  1:
+    status: pending
+    name: "A stream value carries its column's declared type"
+    hours: 14
+    steps:
+      - kind: source
+        summary: "wire.py; OutputEntry.wire; typed render seam, identity index, key and after-image; ExactNumber; typed Debezium schema; typed StreamEvent"
+      - kind: migrate
+        tactic: fan-out
+        change: "stream after-image, key and reference values are JSON numbers/booleans by declared type; Debezium fields typed; build_debezium_value_schema takes (key, Connect type) pairs"
+        files:
+          - "tests/exporters/streaming/test_any_kind_pair.py"
+          - "tests/exporters/streaming/test_bounded_engine.py"
+          - "tests/exporters/streaming/test_capacity_and_origin_columns.py"
+          - "tests/exporters/streaming/test_corrupted_bundle.py"
+          - "tests/exporters/streaming/test_debezium.py"
+          - "tests/exporters/streaming/test_election_stream.py"
+          - "tests/exporters/streaming/test_engine.py"
+          - "tests/exporters/streaming/test_engine_written_columns.py"
+          - "tests/exporters/streaming/test_jsonl.py"
+          - "tests/exporters/streaming/test_kafka_sink.py"
+          - "tests/exporters/streaming/test_membership_join_index.py"
+          - "tests/exporters/streaming/test_membership_where.py"
+          - "tests/exporters/streaming/test_reconciliation.py"
+          - "tests/exporters/streaming/test_same_instant_ties.py"
+          - "tests/exporters/streaming/test_selection.py"
+          - "tests/exporters/streaming/test_unresolved_references.py"
+          - "tests/exporters/streaming/test_value_election_stream.py"
+          - "tests/playback/test_stream_render.py"
+          - "tests/playback/test_stream_seek.py"
+          - "tests/playback/test_stream_seek_state.py"
+          - "tests/playback/test_identity_surfaces.py"
+          - "tests/playback/test_join_index.py"
+          - "tests/exporters/test_declared_types.py"
+          - "tests/exporters/test_elected_key_guard.py"
+          - "tests/exporters/test_mistyped_references.py"
+          - "tests/integration/kafka/_envelopes.py"
+      - kind: author
+        summary: "new wire-type tests; encoder tests; regenerate the stream goldens and spanning.json (FORGE_REGENERATE_GOLDENS=1); typed values in the recipe harness and the stream recipes' expectations"
+        files:
+          - "tests/exporters/streaming/test_encoding.py"
+          - "tests/recipes/_harness.py"
+  2:
+    status: pending
+    name: "A stream names the values it could not read"
+    hours: 3
+  3:
+    status: pending
+    name: "Instants on the stream wire take ts's form"
+    hours: 4
+    steps:
+      - kind: source
+        summary: "render_wire_instant_expr; instant elections, created_sim_time and declared temporal columns on a stream render through it"
+      - kind: migrate
+        tactic: fan-out
+        change: "a streamed instant reads YYYY-MM-DDTHH:MM:SS[.ffffff][±HH:MM]; regenerate the moved goldens"
+        files:
+          - "tests/exporters/streaming/test_created_instant.py"
+          - "tests/exporters/test_zoned_values.py"
+          - "tests/exporters/test_json_keys_modes.py"
+          - "tests/exporters/test_edge_render.py"
+          - "tests/test_cli_stream.py"
+  4:
+    status: pending
+    name: "The envelope field is entity, and the author names or drops it"
+    hours: 4
+    steps:
+      - kind: source
+        summary: "StreamEnvelope; StreamConfig.envelope; render_jsonl_object(event, entity_field); StreamRender resolves the field"
+      - kind: migrate
+        tactic: codemod
+        change: "expectation key `kind:` becomes `entity:` (one sed over the event-level key)"
+        files:
+          - "examples/recipes/streaming/change-scope/expect.yaml"
+          - "examples/recipes/streaming/custom-stream-name/expect.yaml"
+          - "examples/recipes/streaming/kind-vocabulary/expect.yaml"
+          - "examples/recipes/streaming/membership-events/expect.yaml"
+          - "examples/recipes/streaming/membership-identity-only/expect.yaml"
+          - "examples/recipes/streaming/membership-owner-where/expect.yaml"
+          - "examples/recipes/streaming/multi-membership-streams/expect.yaml"
+      - kind: migrate
+        tactic: fan-out
+        change: "the JSONL envelope field is `entity`; render_jsonl_object takes entity_field; regenerate the JSONL goldens"
+        files:
+          - "tests/exporters/streaming/test_jsonl.py"
+          - "tests/exporters/streaming/test_kafka_sink.py"
+          - "tests/playback/test_stream_render.py"
+          - "tests/recipes/_harness.py"
+          - "tests/integration/kafka/_envelopes.py"
+          - "tests/test_cli_mixer.py"
+  5:
+    status: pending
+    name: "An author names or drops a reference's kind field"
+    hours: 4
+  6:
+    status: pending
+    name: "A length of time renders as whole days, hours or minutes"
+    hours: 9
+    steps:
+      - kind: source
+        summary: "DurationElection, DurationSpec, render_duration_expr; attach in source tables and events, dimensional derived, streams; DurationSourceIsInteger, DurationNotWhole, duration-not-whole notice; stream pre-pass check"
+      - kind: author
+        summary: "the cross-mode duration tests (one fixture world), config model and base-refusal tests"
+        files:
+          - "tests/exporters/test_duration_election.py"
+          - "tests/config/test_models.py"
+          - "tests/config/test_base_config.py"
+  7:
+    status: pending
+    name: "A history fact's value has its property's type"
+    hours: 5
+    steps:
+      - kind: source
+        summary: "history_interval and history_point read value through read_history_value; the grain source type for derived gates; uncastable count for the column"
+      - kind: migrate
+        tactic: fan-out
+        change: "a history grain's value has the property's declared type; regenerate the moved spanning.json entries"
+        files:
+          - "tests/exporters/dimensional/test_grains.py"
+          - "tests/exporters/dimensional/test_where_per_grain.py"
+          - "tests/exporters/test_unreadable_history_values.py"
+          - "tests/exporters/test_history_value_notice.py"
+  8:
+    status: pending
+    name: "Cleanup"
+    hours: 7
