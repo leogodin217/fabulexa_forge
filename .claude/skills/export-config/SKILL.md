@@ -490,7 +490,9 @@ keys (§ Per mode, Dimensional).
    Fix and re-run from step 4. The config is done when it exits 0 **and** this profile
    holds no surprise you cannot justify from the atlas.
 
-6. **Publish only through the gates** (§ Publishing an example).
+6. **Have the names read** (§ The names review): a scan for engine words, then
+   one fresh reviewer who sees the names without their descriptions.
+7. **Publish only through the gates** (§ Publishing an example).
 
 ## Decision rules
 
@@ -1403,6 +1405,41 @@ stream per state split one `state` per stream; a `MembershipStream` takes no
   write no `joins:` key, pin `[]`, and say why in its header. Never add a join
   for the demo's sake.
 
+## The names review
+
+Table names, column names and types are what a consumer of an export or a stream
+meets first, and the author is the last to see that one is wrong: they know what it
+means. So once a dimensional, source or stream config runs clean and is profiled, and
+before it is published, its names are read twice. Again after any later change of names.
+A `base` config is left out: it is shaped by kind.
+
+1. **The scan.** Every name holding a word of the engine (`run`, `kind`,
+   `lifecycle`, `sim_time`, ...) and every description using one:
+
+   ```bash
+   uv run python tools/qa/naming_review.py scan --world <world> \
+       --export source=<out>.duckdb --export dimensional=<out>.duckdb --stream <dir>
+   ```
+
+   The manifest is read from beside each file. Rename each hit in the config, or, where the
+   word is the domain's own (a patient's `queue`, a US `state`), add it to
+   `docs/qa/naming/approved.txt` with the reason. An engine word in a description is
+   rewritten; it has no approval. Ship at exit 0.
+2. **One fresh reviewer.** The same command with `pages` for `scan` and `--out DIR` writes
+   `<world>-names.md` (names, types, joins, a few values; the settled names) and
+   `<world>-described.md`. Start one agent that has seen neither the config nor this
+   session, with [`names-reviewer.md`](names-reviewer.md) as its brief, the industry of
+   the world filled in. It reads the first page whole before it opens the second.
+   - Say with `--note` what is so on purpose (a labelled tier that names the attackers):
+     untold, the reviewer reports it as the worst fault.
+   - Stream values stand as the message carries them, in JSON, since a number
+     sent as text shows only by its quotes.
+3. **Settle each row.** Check the type or value it cites on the export first. Then rename,
+   or keep the name and add it to the approved list with the reason, so that the next
+   review does not raise it. A rename in a published world changes what consumers read:
+   it is the owner's to approve, and so is a new table shape. Carry one word through every mode
+   (§ Naming), the README's prose and SQL, and the stream.
+
 ## Publishing an example
 
 A dataset is published only through the five QA gates
@@ -1528,8 +1565,12 @@ or a percent sign never equals a number; text, dates, `true` / `false` and `NULL
 match exactly. What the query returns on the export of the corrupted emit stands
 in a second table under `Result on the corrupted extract:`, checked with
 `--corrupted CONFIG=DATASET`. Put a remark in the sentence beside the table, not
-in a `--` comment. A number in a sentence is not checked: give one a lesson rests
-on a query with its result.
+in a `--` comment. A number in a sentence is checked by its own query: `docs/qa/page-numbers/<world>.sql`
+holds one entry for each figure on the world's pages and in its configs'
+descriptions, and `tools/qa/page_numbers.py` (its docstring gives the form) fails on a
+figure that differs, a sentence that no longer holds and a figure with no entry. Write
+the entry with the sentence, from what the sentence says; `--words` lists the claims
+with no figure ("never", "the longest") that still have none.
 
 Open every block with the export it runs on, the line
 the reader needs anyway: `-- on the dimensional.yaml export` (a `: note` may
