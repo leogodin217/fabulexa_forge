@@ -9,7 +9,8 @@ re-registered and rebuilt when run. Over `build_shaped_test_emit` (a dimensional
 windowed compile) and `build_state_test_emit` (a source horizon compile with
 an event log, and the shaped heads), each held spec's rows are compared with
 the same spec run straight after compiling and with a fresh compile on a fresh
-emit; two heads interleaved on one emit with each head alone on its own.
+emit; two held specs run interleaved with a fresh compile's rows; two heads
+interleaved on one emit with each head alone on its own.
 Registered and built counts stay bounded while a windowed event log is
 compiled and run window after window.
 """
@@ -189,14 +190,44 @@ def _alone(
         return [_as_rows(head.state(at)) for at in positions]
 
 
+def test_two_held_specs_interleaved_answer_as_fresh(tmp_path: Path) -> None:
+    """A dimensional windowed spec and a source horizon spec, both compiled up
+    front on one emit, then each run in turn with another horizon's compile
+    and run between every two runs (sixty rounds), return every time the rows
+    a fresh compile returns on a fresh emit.
+
+    Guards against: a held spec's registration lost when the other spec's run
+    or the asks between evict its horizon, so that it fails or answers from
+    another horizon.
+    """
+    emit_dir = build_shaped_test_emit(tmp_path)
+    src_at = _HELD_AT + 20
+    with open_emit(emit_dir) as fresh:
+        dim_fresh = _rows(fresh, _dimensional_window(fresh, _HELD_AT))
+    with open_emit(emit_dir) as fresh:
+        src_fresh = _rows(fresh, _source_horizon(fresh, src_at))
+    with open_emit(emit_dir) as emit:
+        dim_held = _dimensional_window(emit, _HELD_AT)
+        src_held = _source_horizon(emit, src_at)
+        for at in _OTHER_HORIZONS:
+            _rows(emit, _dimensional_window(emit, at + 1))
+            assert _rows(emit, src_held) == src_fresh
+            _rows(emit, _source_horizon(emit, at))
+            assert _rows(emit, dim_held) == dim_fresh
+
+
 def test_two_heads_interleaved_answer_as_each_alone(tmp_path: Path) -> None:
     """A dimensional head and a source head on one emit, asked in turn at
     sixty positions each (the source head's running backwards, so every ask
     is at a horizon the other head's last ask did not hold), answer each ask
     as each head alone on its own emit.
 
-    Guards against: one head's asks evicting the other's horizon so that its
-    next ask fails or reads the wrong horizon.
+    Each `state` call compiles afresh, so this decides cross-head answers, not
+    held registrations (`test_two_held_specs_interleaved_answer_as_fresh`).
+
+    Guards against: one head's ask answering from the other head's horizon,
+    or failing because the other head's asks evicted the staged relations
+    it compiled against.
     """
     emit_dir = build_state_test_emit(tmp_path)
     dimensional = state_dimensional_shape_config()

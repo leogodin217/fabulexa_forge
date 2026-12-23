@@ -1154,7 +1154,7 @@ def _build_windowed_query_specs(
         end_spec = end_table.spec
         if delivery == "upsert":
             delivery = resolve_upsert_delivery(
-                emit, table_decl, end_spec.parts, window, notice_sink
+                emit, table_decl, end_spec, window, notice_sink
             )
         if delivery == "snapshot":
             specs.append(replace(end_spec, write_mode="replace"))
