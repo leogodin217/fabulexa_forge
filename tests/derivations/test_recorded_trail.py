@@ -60,6 +60,7 @@ def _end_over_truncated(
 ) -> list[tuple[object, ...]]:
     """The end entry point composed over the truncated tape at T, sorted."""
     tape = open_truncated_tape(emit.sidecar, FORK_PATH, at_sim_time)
+    emit.register_staged(tape.staged)
     sql = shadow_base_relations(
         build_recorded_trail_end_sql(FORK_PATH, kind), tape.base_relations
     )
@@ -71,6 +72,7 @@ def _truncated_last_mutation(
 ) -> list[tuple[object, ...]]:
     """(record_id, last_mutation_sim_time) of the truncated records__<kind> at T."""
     tape = open_truncated_tape(emit.sidecar, FORK_PATH, at_sim_time)
+    emit.register_staged(tape.staged)
     sql = shadow_base_relations(
         f'SELECT "record_id", "last_mutation_sim_time" FROM "records__{kind}"',
         tape.base_relations,

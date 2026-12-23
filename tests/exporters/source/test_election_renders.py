@@ -221,8 +221,9 @@ def test_event_log_item_id_renders_elected_presentation_id(tmp_path: Path) -> No
         plan = build_source_plan(emit, config, anchor, election, discard_notice_sink)
         assert plan.events is not None
         assert plan.events.item_id_type == "VARCHAR"
-        sql = build_event_log_sql(plan.sidecar, fork_path, plan.events, plan.anchor)
-        rows = emit.query(sql, ())
+        log = build_event_log_sql(plan.sidecar, fork_path, plan.events, plan.anchor)
+        emit.register_staged((log.staged,))
+        rows = emit.query(log.sql, ())
     item_ids = {row[2] for row in rows}
     assert item_ids == {"DAY_001", "NIGHT_001"}
 
@@ -245,8 +246,9 @@ def test_event_log_item_id_renders_elected_record_index_cast(tmp_path: Path) -> 
         plan = build_source_plan(emit, config, anchor, election, discard_notice_sink)
         assert plan.events is not None
         assert plan.events.item_id_type == "BIGINT"
-        sql = build_event_log_sql(plan.sidecar, fork_path, plan.events, plan.anchor)
-        rows = emit.query(sql, ())
+        log = build_event_log_sql(plan.sidecar, fork_path, plan.events, plan.anchor)
+        emit.register_staged((log.staged,))
+        rows = emit.query(log.sql, ())
     item_ids = {row[2] for row in rows}
     assert item_ids == {0, 1}
     assert all(isinstance(v, int) for v in item_ids)

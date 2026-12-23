@@ -9,9 +9,9 @@ rows are checked against an independent oracle: the one-shot log of the emit
 sliced (`slice_emit`) at the window's end cutoff minus the one-shot log sliced
 at its start cutoff, `id` included, in order. The windowed compile opens the
 end horizon only, so the plan notice arrives once per window; an
-out-of-domain `where` value is refused at the first window; the compile is
-checked to materialize the event log's tape relations, once, and no other
-unit's.
+out-of-domain `where` value is refused at the first window; each unit's
+compile is checked to bind the end horizon's staged relations it reads, and
+only those, with no `MATERIALIZED`.
 
 The one-horizon log (`build_event_log_window_sql`, the end horizon narrowed to
 the window): its rows equal the two-horizon composition `end EXCEPT ALL start`
@@ -40,7 +40,6 @@ from fabulexa_forge.compare.render import render_comparison_text
 from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
 from fabulexa_forge.errors import PredicateValueOutsideDomain
-from fabulexa_forge.exporters.base_relations import shadow_base_relations
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.horizon import compose_window_delta_sql
 from fabulexa_forge.exporters.source import engine as source_engine
@@ -61,9 +60,10 @@ from fabulexa_forge.notices import COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
 
     from fabulexa_forge.anchor import EffectiveAnchor
+    from fabulexa_forge.exporters.query_spec import QuerySpec
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
@@ -271,12 +271,23 @@ def test_drained_warehouse_equals_the_one_shot_export(
     assert result.equal, render_comparison_text(result)
 
 
-def test_only_the_event_log_materializes_its_tape_relations(emit_dir: Path) -> None:
-    """The log's one horizon wrap declares the tape relations AS MATERIALIZED
-    (one derivation per query, source.md § Incremental composition); the state
-    table's wrap inlines."""
+def _binding(staged: Mapping[str, str], name: str) -> str:
+    """The horizon wrap's CTE binding of base relation `name` to its staged
+    read."""
+    return f'"{name}" AS ({staged[name]})'
+
+
+def test_each_unit_binds_the_staged_relations_it_reads(emit_dir: Path) -> None:
+    """Each unit's horizon wrap binds the end horizon's staged relations — the
+    log's records arm `history` once, its membership arm none — and only the
+    base tables the unit reads; none is
+    declared MATERIALIZED (a relation is derived once per horizon by staging,
+    source.md § Incremental composition)."""
     window = Window(index=None, start_ns=DAY, end_ns=2 * DAY, label="")
     with open_emit(emit_dir) as emit:
+        staged = open_truncated_tape(
+            emit.sidecar, require_single_branch(emit.sidecar), window.end_ns - 1
+        ).base_relations
         specs = build_windowed_source_query_specs(
             emit,
             _CONFIG,
@@ -286,9 +297,23 @@ def test_only_the_event_log_materializes_its_tape_relations(emit_dir: Path) -> N
             discard_notice_sink,
             tables=None,
         )
-    by_name = {spec.table_name: spec.sql for spec in specs}
-    assert by_name[_LOG].count('"history" AS MATERIALIZED (') == 1
-    assert "AS MATERIALIZED" not in by_name["queues"]
+    by_name = {spec.table_name: spec for spec in specs}
+    (log_arms,) = [r for r in by_name[_LOG].staged if r.single_read]
+    log_text = "\n".join(log_arms.statements)
+    queues = by_name["queues"].sql
+
+    assert [s.count(_binding(staged, "history")) for s in log_arms.statements] == [
+        1,
+        0,
+    ]
+    assert _binding(staged, "records__patient") in log_text
+    assert _binding(staged, "records__engine__queue") not in log_text
+    assert _binding(staged, "records__engine__queue") in queues
+    assert _binding(staged, "records__patient") not in queues
+    assert all(
+        "MATERIALIZED" not in sql
+        for sql in (by_name[_LOG].sql, queues, *log_arms.statements)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -313,14 +338,14 @@ def _windows(emit: Emit) -> list[Window]:
     return [derive_window(k, incremental, _anchor(emit)) for k in range(_WINDOWS)]
 
 
-def _windowed_log_sql(
+def _windowed_log_spec(
     emit: Emit,
     config: ExportConfig,
     anchor: EffectiveAnchor,
     window: Window,
     notice_sink: NoticeSink,
-) -> str:
-    """The windowed compile's event-log spec SQL, the log alone selected."""
+) -> QuerySpec:
+    """The windowed compile's event-log spec, the log alone selected."""
     assert config.source is not None and config.source.events is not None
     (spec,) = build_windowed_source_query_specs(
         emit,
@@ -331,22 +356,24 @@ def _windowed_log_sql(
         notice_sink,
         tables=[config.source.events.name],
     )
-    return spec.sql
+    return spec
 
 
 def _window_log_rows(emit: Emit, start_ns: int, end_ns: int) -> list[LogRow]:
     """The recipe drip config's windowed log rows over [start_ns, end_ns)."""
     window = Window(index=None, start_ns=start_ns, end_ns=end_ns, label="")
-    sql = _windowed_log_sql(emit, _CONFIG, _anchor(emit), window, discard_notice_sink)
-    return emit.query(sql, ())
+    spec = _windowed_log_spec(emit, _CONFIG, _anchor(emit), window, discard_notice_sink)
+    return emit.query(spec.sql, ())
 
 
 def _horizon_log_sql(emit: Emit, at_sim_time: int) -> str:
-    """The full-export log over the truncated tape at one horizon, its tape
-    relations materialized — one operand of the two-horizon composition."""
+    """The full log over the truncated tape at one horizon (the windowed render
+    from instant 0), its tape relations and its staged arms registered on
+    `emit` — one operand of the two-horizon composition."""
     tape = open_truncated_tape(
         emit.sidecar, require_single_branch(emit.sidecar), at_sim_time
     )
+    emit.register_staged(tape.staged)
     plan = build_source_plan(
         emit.with_sidecar(tape.sidecar),
         _CONFIG,
@@ -354,12 +381,12 @@ def _horizon_log_sql(emit: Emit, at_sim_time: int) -> str:
         resolve_election(emit.sidecar, _CONFIG.keys),
         discard_notice_sink,
     )
-    (log_spec,) = [
-        spec
-        for spec in build_source_query_specs(plan)
-        if spec.shape.form == "change_log"
-    ]
-    return shadow_base_relations(log_spec.sql, tape.base_relations, materialized=True)
+    assert plan.events is not None
+    log = build_event_log_window_sql(
+        plan.sidecar, plan.fork_path, plan.events, plan.anchor, 0, tape.base_relations
+    )
+    emit.register_staged((log.staged,))
+    return log.sql
 
 
 def _two_horizon_delta_sql(emit: Emit, window: Window) -> str:
@@ -429,11 +456,13 @@ def test_from_sim_time_zero_is_the_whole_log(emit: Emit) -> None:
     assert plan.events is not None
     whole = build_event_log_sql(plan.sidecar, plan.fork_path, plan.events, plan.anchor)
     windowed = build_event_log_window_sql(
-        plan.sidecar, plan.fork_path, plan.events, plan.anchor, 0
+        plan.sidecar, plan.fork_path, plan.events, plan.anchor, 0, None
     )
-    rows = emit.query(whole, ())
+    emit.register_staged((whole.staged,))
+    rows = emit.query(whole.sql, ())
     assert rows
-    assert emit.query(windowed, ()) == rows
+    emit.register_staged((windowed.staged,))
+    assert emit.query(windowed.sql, ()) == rows
 
 
 class _CountingTapeOpener:
@@ -483,8 +512,7 @@ _WIDE_CONFIG = ExportConfig.model_validate(
 )
 _WIDE_WINDOW = Window(index=None, start_ns=180, end_ns=400, label="")
 _WIDE_ANCHOR = resolve_effective_anchor(None, None, datetime(2026, 1, 1), "UTC")
-#: Between the measured before and after ratios, with at least 25 % margin to
-#: each (test docstring).
+#: 2.17x above the shipped ratio (test docstring).
 _PEAK_RATIO_LIMIT = 7.5
 
 
@@ -503,12 +531,12 @@ def wide_emit_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return dest
 
 
-def _wide_log_sql(emit_dir: Path, window: Window | None) -> str:
+def _wide_log_spec(emit_dir: Path, window: Window | None) -> QuerySpec:
     """The wide log's compiled spec: windowed, or the one-shot when None."""
     assert _WIDE_ANCHOR is not None
     with open_emit(emit_dir) as emit:
         if window is not None:
-            return _windowed_log_sql(
+            return _windowed_log_spec(
                 emit, _WIDE_CONFIG, _WIDE_ANCHOR, window, discard_notice_sink
             )
         plan = build_source_plan(
@@ -523,7 +551,7 @@ def _wide_log_sql(emit_dir: Path, window: Window | None) -> str:
         for spec in build_source_query_specs(plan)
         if spec.shape.form == "change_log"
     ]
-    return log_spec.sql
+    return log_spec
 
 
 def test_windowed_log_peak_stays_near_its_one_shot(
@@ -532,21 +560,29 @@ def test_windowed_log_peak_stays_near_its_one_shot(
     """The last window's log spec's DuckDB peak buffer memory, on one thread,
     is at most `_PEAK_RATIO_LIMIT` times the one-shot log spec's.
 
-    Measured at 42c7cc6 (`end EXCEPT ALL start`, two log builds):
-    229,965,824 / 21,889,024 bytes = 10.51, where this test failed with
-    `AssertionError: (229965824, 21889024)` / `assert (229965824 / 21889024)
-    <= 7.5`. With the end horizon's log narrowed to the window:
-    115,408,896 / 21,889,024 = 5.27 — one log build over the truncated
-    tape's materialized relations. The limit sits 1.40x below the first and
-    1.42x above the second; both numbers were identical across three runs.
+    The log reads the end horizon's staged relations, each built once before
+    the log runs, the build statements counted in the peak. Shipped:
+    112,197,632 / 32,509,952 bytes = 3.45; the limit sits 2.17x above it.
+    That the compile opens one horizon only is guarded by
+    `test_windowed_compile_opens_the_end_horizon_only`, not by peak.
+
+    Guards against: the windowed log peaking past the limit of its one-shot.
     """
+    with open_emit(wide_emit_dir) as emit:
+        sidecar = emit.sidecar
+    end_tape = open_truncated_tape(
+        sidecar, require_single_branch(sidecar), _WIDE_WINDOW.end_ns - 1
+    )
+    windowed_spec = _wide_log_spec(wide_emit_dir, _WIDE_WINDOW)
     windowed, delivered = measure_query_peak(
         wide_emit_dir,
-        (_wide_log_sql(wide_emit_dir, _WIDE_WINDOW),),
+        windowed_spec.parts,
+        (*end_tape.staged, *windowed_spec.staged),
         tmp_path / "w.json",
     )
+    one_shot_spec = _wide_log_spec(wide_emit_dir, None)
     one_shot, _ = measure_query_peak(
-        wide_emit_dir, (_wide_log_sql(wide_emit_dir, None),), tmp_path / "o.json"
+        wide_emit_dir, one_shot_spec.parts, one_shot_spec.staged, tmp_path / "o.json"
     )
     assert delivered
     assert windowed / one_shot <= _PEAK_RATIO_LIMIT, (windowed, one_shot)

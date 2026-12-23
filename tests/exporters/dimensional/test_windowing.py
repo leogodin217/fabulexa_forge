@@ -35,6 +35,7 @@ from _support.sidecar_builder import (
     reference_columns,
     write_emit,
 )
+from _support.table_shapes import bare_shape
 
 from exporters.dimensional._spanning import spanning_dimensional_config
 from fabulexa_forge.anchor import EffectiveAnchor
@@ -59,7 +60,7 @@ from fabulexa_forge.exporters.dimensional.windowing import (
     window_delivery_class,
 )
 from fabulexa_forge.exporters.horizon import compose_window_delta_sql
-from fabulexa_forge.exporters.query_spec import ColumnReference
+from fabulexa_forge.exporters.query_spec import ColumnReference, QuerySpec
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.sidecar import Sidecar
@@ -1013,6 +1014,16 @@ def _literal(rows: str, cols: str) -> str:
     return f"SELECT * FROM (VALUES {rows}) AS t({cols})"
 
 
+def _end_spec(rows: str, cols: str) -> QuerySpec:
+    """A one-part end-horizon spec over literal rows, reading no staged relation."""
+    return QuerySpec(
+        table_name="fact",
+        parts=(_literal(rows, cols),),
+        write_mode="upsert",
+        shape=bare_shape("fact"),
+    )
+
+
 _KEY_WINDOW = Window(index=0, start_ns=0, end_ns=60, label="w0")
 
 
@@ -1026,7 +1037,7 @@ def test_duplicate_key_at_horizon_refused(emit: Emit) -> None:
         resolve_upsert_delivery(
             emit,
             table,
-            (_literal("('a'), ('a'), ('b')", "id"),),
+            _end_spec("('a'), ('a'), ('b')", "id"),
             _KEY_WINDOW,
             discard_notice_sink,
         )
@@ -1038,7 +1049,7 @@ def test_null_keys_count_as_equal(emit: Emit) -> None:
         resolve_upsert_delivery(
             emit,
             table,
-            (_literal("(NULL), (NULL)", "id"),),
+            _end_spec("(NULL), (NULL)", "id"),
             _KEY_WINDOW,
             discard_notice_sink,
         )
@@ -1048,7 +1059,7 @@ def test_unique_key_passes(emit: Emit) -> None:
     """A unique key keeps 'upsert' delivery and draws no notice."""
     sink = RecordingNoticeSink()
     delivery = resolve_upsert_delivery(
-        emit, _records_fact(), (_literal("('a'), ('b')", "id"),), _KEY_WINDOW, sink
+        emit, _records_fact(), _end_spec("('a'), ('b')", "id"), _KEY_WINDOW, sink
     )
     assert delivery == "upsert"
     assert sink.notices == []

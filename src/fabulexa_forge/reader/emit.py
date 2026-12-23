@@ -2,8 +2,8 @@
 
 Provides open_emit (file-location, JSON-parse, Sidecar.from_raw delegation,
 read-only DuckDB open), the Emit handle (query, query_typed, query_batches,
-close, context manager), and connect_configured (any other DuckDB database
-under the emit connection's resource settings).
+register_staged, close, context manager), and connect_configured (any other
+DuckDB database under the emit connection's resource settings).
 """
 
 from __future__ import annotations
@@ -21,11 +21,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Iterable
 
     import duckdb as _duckdb
 
     from fabulexa_forge.anchor import EffectiveAnchor
+    from fabulexa_forge.reader.staging import StagedRelation
 
 from fabulexa_forge._sql import register_render_functions
 from fabulexa_forge.errors import ExportRuntimeError
@@ -37,6 +38,7 @@ from fabulexa_forge.reader.errors import (
     SidecarParseError,
 )
 from fabulexa_forge.reader.sidecar import Sidecar
+from fabulexa_forge.reader.staging import STAGED_SCHEMA_PREFIX, StagingStore
 
 _BASE_JSON = "base.json"
 _RUN_DUCKDB = "run.duckdb"
@@ -496,6 +498,7 @@ class Emit:
         self._emit_dir = emit_dir
         self._conn = conn
         self._closed = False
+        self._staging = StagingStore()
 
     @property
     def sidecar(self) -> Sidecar:
@@ -529,11 +532,12 @@ class Emit:
                 The connection is read-only, so a non-read statement (DML/DDL) is
                 rejected by DuckDB and surfaces here. DuckDB's out-of-memory
                 error carries one appended sentence naming
-                FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT.
+                FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT. Refused before it runs when
+                it names a staged relation not registered (`register_staged`).
         """
         try:
-            result = self._conn.execute(sql, list(parameters))
-            rows = result.fetchall()
+            with self._staging.reading(self._conn, sql):
+                rows = self._conn.execute(sql, list(parameters)).fetchall()
         except Exception as exc:
             raise run_database_error("query failed", exc) from exc
         return cast(list[tuple[object, ...]], rows)
@@ -561,10 +565,13 @@ class Emit:
             RunDatabaseError: The statement fails, DuckDB refuses to describe
                 it, or a column's type cannot be carried (`survives_arrow`).
                 DuckDB's out-of-memory error carries one appended sentence
-                naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT.
+                naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT. Refused before it
+                runs when it names a staged relation not registered
+                (`register_staged`).
         """
         try:
-            return carry_query(self._conn, sql, parameters)
+            with self._staging.reading(self._conn, sql):
+                return carry_query(self._conn, sql, parameters)
         except Exception as exc:
             raise run_database_error("query_typed failed", exc) from exc
 
@@ -608,7 +615,16 @@ class Emit:
                 (raised from the pull that failed), or the emit was closed
                 before that pull. DuckDB's out-of-memory error carries one
                 appended sentence naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT.
+                Refused before it runs, at this call, when `sql` names a staged
+                relation: a batched cursor is its own connection and cannot see
+                the emit connection's temporary tables (no shipped caller does;
+                the streaming engine and tier-1 playback read physical tables).
         """
+        if STAGED_SCHEMA_PREFIX in sql:
+            raise RunDatabaseError(
+                f"{_QUERY_BATCHES_FAILED}: a batched read cannot see a staged "
+                "relation (a temporary table of the emit's own connection)"
+            )
         return _iter_batches(self._conn, sql, parameters, batch_rows)
 
     def with_sidecar(self, sidecar: Sidecar) -> "Emit":
@@ -616,7 +632,9 @@ class Emit:
 
         The reader's one composition for a derived sidecar view (the
         derivations layer's truncated tape): the view shares this emit's
-        connection and lifetime — read from, never closed by its holder.
+        connection and lifetime — read from, never closed by its holder —
+        and its staged relations (`register_staged`): a relation registered or
+        built through either is so for both.
 
         Args:
             sidecar: The sidecar the view presents.
@@ -624,7 +642,52 @@ class Emit:
         Returns:
             An Emit over the same connection with `sidecar` as its sidecar.
         """
-        return Emit(sidecar=sidecar, emit_dir=self._emit_dir, conn=self._conn)
+        view = Emit(sidecar=sidecar, emit_dir=self._emit_dir, conn=self._conn)
+        view._staging = self._staging
+        return view
+
+    def register_staged(self, relations: "Iterable[StagedRelation]") -> None:
+        """Make relations stageable on this emit's connection; build none of them yet.
+
+        A registered relation is built (its statements run, in order) the first time a
+        statement run through `query` or `query_typed` names it, and only then: a
+        compile that wraps every base table names only those its query reads, so an ask
+        builds only what it reads. A relation whose statements name other registered
+        relations (the event log's arms over a horizon's) is built after them.
+        Registration is shared with every `with_sidecar` view of this emit. Registering
+        a name already registered with the same statements does nothing but use its
+        horizon.
+
+        Registrations live and die with their horizon. Registering or reading a horizon
+        relation uses its horizon (the most recently used). A registration holds the
+        two most recently used horizons besides every horizon it names, evicting the
+        others; a statement evicts nothing, so it never loses a horizon it reads.
+        Evicting a horizon drops its built tables and forgets its registrations (and
+        every registered relation whose statements read one). A single-read relation
+        is dropped and forgotten once the first statement that reads it has completed
+        (DESCRIBE excluded). So what is registered and built is bounded by the held
+        horizons, never by the number of asks. Every staged table is temporary to this
+        connection and goes with it at `close`. No setting changes what a statement
+        returns: a statement over staged relations returns exactly the rows, in exactly
+        the order, of the same statement over their recipes.
+
+        Held SQL: a statement naming a staged relation that is not registered now (its
+        horizon evicted, or a single-read relation already read) is refused by `query`
+        and `query_typed` before it runs, with RunDatabaseError naming the relation. A
+        held compiled spec is answered by running it, since every site that runs a
+        spec's statements registers the relations they read first (`QuerySpec.staged`);
+        raw held SQL is answered by registering its relations again first.
+
+        Args:
+            relations: The relations to register.
+
+        Raises:
+            RunDatabaseError: A relation's build statement fails (raised from the
+                `query` or `query_typed` that needed it); DuckDB's out-of-memory error
+                carries the FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT sentence as every query's
+                does.
+        """
+        self._staging.register(self._conn, relations)
 
     def close(self) -> None:
         """Close the DuckDB connection. Idempotent."""

@@ -39,6 +39,7 @@ from fabulexa_forge.exporters.election import (
     ELECTED_KEY_DUPLICATE_CODE,
     resolve_election,
 )
+from fabulexa_forge.exporters.query_spec import register_spec_staging
 from fabulexa_forge.exporters.source import engine as source_engine
 from fabulexa_forge.exporters.source.engine import (
     build_source_horizon_specs,
@@ -226,7 +227,8 @@ def _windowed(
 
 
 def _full_specs(emit: Emit, config: ExportConfig) -> tuple[QuerySpec, ...]:
-    """The full-export compile of `config` over the open emit."""
+    """The full-export compile of `config` over the open emit, its staged
+    relations registered on it."""
     plan = build_source_plan(
         emit,
         config,
@@ -234,7 +236,9 @@ def _full_specs(emit: Emit, config: ExportConfig) -> tuple[QuerySpec, ...]:
         resolve_election(emit.sidecar, config.keys),
         discard_notice_sink,
     )
-    return build_source_query_specs(plan)
+    specs = build_source_query_specs(plan)
+    register_spec_staging(emit, specs)
+    return specs
 
 
 def _log_of(emit: Emit, specs: Collection[QuerySpec]) -> list[LogRow]:
@@ -365,8 +369,8 @@ def test_before_the_first_event_every_table_is_empty_and_typed(
         spec.table_name for spec in full_specs
     ]
     for spec, full in zip(specs, full_specs, strict=True):
-        assert emit.query(spec.sql, ()) == [], spec.table_name
         assert _described(emit, spec.sql) == _described(emit, full.sql)
+        assert emit.query(spec.sql, ()) == [], spec.table_name
     assert sink.notices == _plan_notices(emit, config, at_sim_time)
     later = _horizon(emit, config, _RECIPE_FIRST_EVENT, 0, discard_notice_sink)
     assert any(emit.query(spec.sql, ()) for spec in later)

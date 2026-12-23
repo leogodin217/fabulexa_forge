@@ -51,8 +51,9 @@ from fabulexa_forge.exporters.source.plan import SourceEdgeSurface, build_source
 from fabulexa_forge.reader.emit import open_emit
 
 from ._event_log_helpers import changes_of as _changes
-from ._event_log_helpers import event_log_rows as _rows
+from ._event_log_helpers import log_text
 from ._event_log_helpers import row_for as _row_for
+from ._event_log_helpers import staged_log_rows as _staged_rows
 from ._source_emits import (
     GAUGE_KIND,
     MEMBERS_PROPERTY,
@@ -220,7 +221,7 @@ class TestRecordsSourceCreateUpdateDeactivation:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, self._log(), anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
 
         t001_create = _row_for(rows, "t001", "create")
         assert t001_create["item_type"] == "ticket"
@@ -249,7 +250,7 @@ class TestRecordsSourceCreateUpdateDeactivation:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, self._log(), anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
 
         updates = [r for r in rows if r["item_id"] == "t001" and r["event"] == "update"]
         assert len(updates) == 2
@@ -273,7 +274,7 @@ class TestRecordsSourceCreateUpdateDeactivation:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, self._log(), anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
 
         assert not [r for r in rows if r["event"] == "destroy"]
         t002_deactivation = _row_for(rows, "t002", "update")
@@ -318,7 +319,7 @@ class TestWhereNarrowedRecordsSource:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
 
         assert {r["item_id"] for r in rows} == {"t002"}
         assert {r["event"] for r in rows} == {"create", "update"}
@@ -345,7 +346,7 @@ class TestWhereNarrowedRecordsSource:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
 
         assert {r["item_id"] for r in rows} == {"t001"}
         for row in rows:
@@ -373,7 +374,7 @@ class TestWhereNarrowedRecordsSource:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
 
         ids = [r["id"] for r in rows]
         assert ids == list(range(1, len(rows) + 1))
@@ -408,7 +409,7 @@ class TestWhereNarrowedMembershipSource:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
 
         assert {r["item_id"] for r in rows} == {"w1"}
         assert {r["event"] for r in rows} == {"create", "destroy"}
@@ -432,7 +433,7 @@ class TestEmptyAuditedSet:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
         assert not [r for r in rows if r["event"] == "destroy"]
         t002_create = _row_for(rows, "t002", "create")
         t002_deactivation = _row_for(rows, "t002", "update")
@@ -455,7 +456,7 @@ class TestItemIdTypeRule:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
         t001_create = _row_for(rows, 0, "create")
         assert isinstance(t001_create["item_id"], int)
 
@@ -481,7 +482,7 @@ class TestMembershipSource:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, self._log(), anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
 
         assert {r["item_type"] for r in rows} == {"ticket.watchers"}
         assert {r["item_id"] for r in rows} == {"t001"}
@@ -541,7 +542,7 @@ class TestTotalOrderTieFree:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
 
         t002_deactivation_idx = next(
             i
@@ -609,7 +610,7 @@ class TestEventLogId:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
 
         ids = [r["id"] for r in rows]
         assert ids == list(range(1, len(rows) + 1))
@@ -633,7 +634,7 @@ class TestEventLogId:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
 
         # Doc Decision 13 (spec decision 7): the no-op update is no longer
         # suppressed; it renders as `changes = {}` between the payload update
@@ -689,9 +690,10 @@ class TestCoincidentUpdateAndDeactivation:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, self._log(), anchor)
-        assert 'ORDER BY "_valued"."event_sim_time", "_valued"."event_class"' in sql, (
-            "the before-image LAG must carry a total order within a record"
-        )
+        assert (
+            'ORDER BY "_valued"."event_sim_time", "_valued"."event_class"'
+            in log_text(sql)
+        ), "the before-image LAG must carry a total order within a record"
 
     @staticmethod
     def _t900_updates(rows: list[dict[str, object]]) -> list[dict[str, object]]:
@@ -710,7 +712,7 @@ class TestCoincidentUpdateAndDeactivation:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, self._log(), anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
 
         assert _changes(_row_for(rows, "t900", "create")) == {"status": [None, "open"]}
         payload_update, deactivation = self._t900_updates(rows)
@@ -730,7 +732,7 @@ class TestCoincidentUpdateAndDeactivation:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, self._log(), anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
 
         payload_update, deactivation = self._t900_updates(rows)
         assert payload_update["occurred_at"] == deactivation["occurred_at"]
@@ -764,7 +766,7 @@ class TestRenamedRecordsProperty:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
 
         t001_create = _row_for(rows, "t001", "create")
         raw = t001_create["changes"]
@@ -811,7 +813,7 @@ class TestRenamedMembershipField:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
 
         creates = [r for r in rows if r["event"] == "create"]
         urgent_create = next(
@@ -847,7 +849,7 @@ class TestMembershipKindLabeling:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-            return _rows(emit, sql)
+            return _staged_rows(emit, sql)
 
     def test_labeled_kind_renders_label_in_old_and_new_halves(
         self, tmp_path: Path
@@ -900,7 +902,7 @@ class TestMembershipKindLabeling:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
 
         urgent_create = next(
             r
@@ -926,7 +928,7 @@ class TestNoLabelsByteIdenticalToday:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-        assert 'WHEN "_fold"."member__party__kind" = ' not in sql
+        assert 'WHEN "_fold"."member__party__kind" = ' not in log_text(sql)
 
 
 # ---------------------------------------------------------------------------
@@ -950,7 +952,7 @@ class TestResolvedItemTypeOrdering:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
         assert {r["item_type"] for r in rows} == {"issue"}
 
     def test_aliased_split_orders_by_resolved_names_not_natural_kind(
@@ -973,7 +975,7 @@ class TestResolvedItemTypeOrdering:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
 
         t002_deactivation_idx = next(
             i
@@ -1024,7 +1026,7 @@ class TestEventLogRender:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             assert anchor is not None
             sql = build_event_log_sql(emit.sidecar, fork_path, self._log(), anchor)
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
         t001_create = _row_for(rows, "t001", "create")
         assert type(t001_create["occurred_at"]) is datetime
 
@@ -1042,7 +1044,7 @@ class TestEventLogRender:
             sql = build_event_log_sql(
                 emit.sidecar, fork_path, self._log("date"), anchor
             )
-            rows = _rows(emit, sql)
+            rows = _staged_rows(emit, sql)
         t001_create = _row_for(rows, "t001", "create")
         assert isinstance(t001_create["occurred_at"], date)
 
@@ -1087,7 +1089,7 @@ def _planned_config_rows(
         sql = build_event_log_sql(
             emit.sidecar, plan.fork_path, plan.events, plan.anchor
         )
-        return _rows(emit, sql)
+        return _staged_rows(emit, sql)
 
 
 def _changes_keys(rows: list[dict[str, object]]) -> set[str]:

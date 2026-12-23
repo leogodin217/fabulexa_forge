@@ -38,6 +38,7 @@ from fabulexa_forge.config.models import (
     SourceTableDecl,
 )
 from fabulexa_forge.exporters.election import resolve_election
+from fabulexa_forge.exporters.query_spec import register_spec_staging
 from fabulexa_forge.exporters.source.engine import (
     build_source_query_specs,
     build_windowed_source_query_specs,
@@ -125,10 +126,13 @@ def run_table(emit: Emit, sql: str) -> RenderedTable:
 def full_specs(
     emit: Emit, config: ExportConfig, notice_sink: NoticeSink
 ) -> tuple[QuerySpec, ...]:
-    """The full-export compile of `config` over the open emit."""
+    """The full-export compile of `config` over the open emit, its staged
+    relations registered on it."""
     election = resolve_election(emit.sidecar, config.keys)
     plan = build_source_plan(emit, config, resolved_anchor(emit), election, notice_sink)
-    return build_source_query_specs(plan)
+    specs = build_source_query_specs(plan)
+    register_spec_staging(emit, specs)
+    return specs
 
 
 def windowed_specs(emit: Emit, config: ExportConfig, window: Window) -> list[QuerySpec]:

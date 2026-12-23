@@ -4,13 +4,14 @@ Identity: a day drip of the recipe emit (bounded with `slice_emit` at the end
 of day 4: four day-windows) under a config holding type-1 dims (`snapshot`), a
 type-2 dim and records facts (`upsert`) and a history fact (`append`);
 `fact_patient_care` reads the `patient` presenter at several sites (its
-row-ordinal grain and each fk's per-row reference path), so its horizon
-queries take the materialized binding. Every window's specs from
+row-ordinal grain and each fk's per-row reference path), each read resolving
+to the horizon's staged relation. Every window's specs from
 `build_query_specs(..., window=w)` are checked against the composition the
 windowed compile used before this change, rebuilt here from public pieces: the
 full-export compile over the truncated tape at each horizon with the tape's
-`base_relations` (the inlined wrap), and `compose_window_delta_sql` over the
-declared columns for every delta-bearing table.
+`base_relations` (its staged relations registered on the emit), and
+`compose_window_delta_sql` over the declared columns for every delta-bearing
+table.
 
 Memory: a wide builder emit whose history fact reads one presenter at three
 sites; its windowed spec's DuckDB peak buffer memory against its one-shot's.
@@ -38,6 +39,7 @@ from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.horizon import compose_window_delta_sql
 from fabulexa_forge.incremental.windows import Window, derive_window
 from fabulexa_forge.reader.emit import open_emit
+from fabulexa_forge.reader.staging import STAGED_SCHEMA_PREFIX
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -191,10 +193,12 @@ def _windows(emit: Emit) -> list[Window]:
 
 
 def _horizon_specs(emit: Emit, election: Election, at_sim_time: int) -> list[QuerySpec]:
-    """The full-export compile over the truncated tape at one horizon."""
+    """The full-export compile over the truncated tape at one horizon, its
+    staged relations registered on `emit` (the emit that runs the specs)."""
     tape = open_truncated_tape(
         emit.sidecar, require_single_branch(emit.sidecar), at_sim_time
     )
+    emit.register_staged(tape.staged)
     return build_query_specs(
         emit.with_sidecar(tape.sidecar),
         _dimensional(_CONFIG),
@@ -276,22 +280,33 @@ def test_every_window_delivers_the_pre_change_rows(emit: Emit) -> None:
     assert delivered_any
 
 
-def test_fixture_reaches_the_materialized_binding(emit: Emit) -> None:
+def test_fixture_reaches_the_staged_binding(emit: Emit) -> None:
     """`fact_patient_care` reads the patient presenter at several sites, so
-    the identity test covers the materialized binding, not only the inlined
-    one (the history fact `fact_status_event`, one read of each presenter).
+    the identity test covers a multi-read query over the staged relation, not
+    only a single-read one (the history fact `fact_status_event`, one read of
+    each presenter). Every read resolves to the end horizon's staged relation
+    (`staged_reference`), not a recipe re-derived per statement, and no CTE
+    is declared ``MATERIALIZED``: staging replaced that binding.
 
-    The type-2 `dim_patient` takes the materialized binding too: its static
+    The type-2 `dim_patient` reads it at several sites too: its static
     columns join the records rows numbered by the fold spine
     (`build_records_row_ordinal_sql`, four reads of `records__patient`)
     where they joined the one-read reader relation before closing versions
     (Decision 23)."""
     window = _windows(emit)[1]
+    end_tape = open_truncated_tape(
+        emit.sidecar, require_single_branch(emit.sidecar), window.end_ns - 1
+    )
+    staged_patient = (
+        f'"records__patient" AS ({end_tape.base_relations["records__patient"]})'
+    )
+    assert end_tape.base_relations["records__patient"].startswith(
+        f"SELECT * FROM {STAGED_SCHEMA_PREFIX}"
+    )
     by_name = {spec.table_name: spec.sql for spec in _windowed_specs(emit, window)}
-    assert '"records__patient" AS MATERIALIZED (' in by_name["fact_patient_care"]
-    assert '"records__patient" AS MATERIALIZED (' in by_name["dim_patient"]
-    assert '"records__patient" AS (' in by_name["fact_status_event"]
-    assert "AS MATERIALIZED" not in by_name["fact_status_event"]
+    for name in ("fact_patient_care", "dim_patient", "fact_status_event"):
+        assert staged_patient in by_name[name], name
+        assert "AS MATERIALIZED" not in by_name[name], name
 
 
 def test_every_window_keeps_the_pre_change_write_metadata(emit: Emit) -> None:
@@ -317,8 +332,7 @@ def test_every_window_keeps_the_pre_change_write_metadata(emit: Emit) -> None:
 _WIDE_KIND = "host"
 _WIDE_WINDOW = Window(index=None, start_ns=60, end_ns=80, label="")
 _WIDE_FACT = "fact_p00"
-#: Between the measured before (23.42) and after (8.25) ratios, with at least
-#: 25 % margin to each (test docstring).
+#: 4.87x above the shipped ratio (test docstring).
 _PEAK_RATIO_LIMIT = 15.0
 
 
@@ -401,17 +415,29 @@ def test_windowed_fact_peak_stays_near_its_one_shot(
     """The windowed fact's DuckDB peak buffer memory, on one thread, is at most
     `_PEAK_RATIO_LIMIT` times its one-shot spec's.
 
-    The fact reads the wide presenter at three sites per horizon. Measured at
-    9ddf028 (inlined at every read): 297,795,584 / 12,713,984 bytes = 23.42.
-    With the presenters a horizon query reads more than once materialized
-    (this test's change, on 9ddf028): 104,857,600 / 12,713,984 = 8.25. The
-    limit sits 1.56x below the first and 1.82x above the second; both numbers
-    held across three runs.
+    The fact reads the wide presenter at three sites per horizon; each
+    horizon's base relations are read from its truncated tape's staged
+    relations, each built once before the parts run, the build statements
+    counted in the peak. Shipped: 50,094,080 / 16,252,928 bytes = 3.08; the
+    limit sits 4.87x above it.
+
+    Guards against: the windowed fact peaking past the limit of its one-shot.
     """
+    with open_emit(wide_emit_dir) as emit:
+        sidecar = emit.sidecar
+    fork_path = require_single_branch(sidecar)
+    staged = [
+        relation
+        for horizon in (_WIDE_WINDOW.end_ns - 1, _WIDE_WINDOW.start_ns - 1)
+        for relation in open_truncated_tape(sidecar, fork_path, horizon).staged
+    ]
     windowed, _ = measure_query_peak(
-        wide_emit_dir, _fact_parts(wide_emit_dir, _WIDE_WINDOW), tmp_path / "w.json"
+        wide_emit_dir,
+        _fact_parts(wide_emit_dir, _WIDE_WINDOW),
+        staged,
+        tmp_path / "w.json",
     )
     one_shot, _ = measure_query_peak(
-        wide_emit_dir, _fact_parts(wide_emit_dir, None), tmp_path / "o.json"
+        wide_emit_dir, _fact_parts(wide_emit_dir, None), (), tmp_path / "o.json"
     )
     assert windowed / one_shot <= _PEAK_RATIO_LIMIT, (windowed, one_shot)

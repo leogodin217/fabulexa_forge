@@ -16,7 +16,11 @@ from typing import TYPE_CHECKING, Final, Literal, cast
 
 from fabulexa_forge._sql import date_key_expr
 from fabulexa_forge.errors import DateRefOutOfRange
-from fabulexa_forge.exporters.query_spec import QuerySpec, TableShape
+from fabulexa_forge.exporters.query_spec import (
+    QuerySpec,
+    TableShape,
+    register_spec_staging,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -217,7 +221,8 @@ def check_date_refs_in_range(
     `dim_date` column is not probed. Reads only `spec.parts`,
     `spec.references`, and the block — never a sidecar, never a tape of
     its own: the compiled SQL is self-contained (the truncated-tape CTEs
-    are inlined), so it runs on the entry point's own `emit`.
+    are inlined), so it runs on the entry point's own `emit`, each probed
+    spec's staged relations registered first (`register_spec_staging`).
 
     Args:
         emit: The open emit whose session evaluates each relation.
@@ -233,6 +238,7 @@ def check_date_refs_in_range(
         columns = _date_ref_columns(spec)
         if not columns:
             continue
+        register_spec_staging(emit, (spec,))
         rows = [
             emit.query(_range_guard_sql(columns, part, config.from_, config.to), ())[0]
             for part in spec.parts

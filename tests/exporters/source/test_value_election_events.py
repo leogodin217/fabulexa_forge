@@ -52,7 +52,7 @@ from fabulexa_forge.exporters.source.renders import build_state_render_sql
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import RunDatabaseError
 
-from ._event_log_helpers import changes_of, event_log_rows, row_for
+from ._event_log_helpers import changes_of, row_for, staged_log_rows
 from ._source_emits import MEMBERS_PROPERTY, build_value_election_events_emit
 
 if TYPE_CHECKING:
@@ -93,7 +93,7 @@ def _rows_over(emit_dir: Path, config: ExportConfig) -> list[dict[str, object]]:
         sql = build_event_log_sql(
             emit.sidecar, plan.fork_path, plan.events, plan.anchor
         )
-        return event_log_rows(emit, sql)
+        return staged_log_rows(emit, sql)
 
 
 @contextmanager
@@ -398,7 +398,7 @@ class TestElectedRendering:
             log_sql = build_event_log_sql(
                 plan.sidecar, plan.fork_path, plan.events, plan.anchor
             )
-            log_rows = event_log_rows(emit, log_sql)
+            log_rows = staged_log_rows(emit, log_sql)
 
         table_amount_text = str(table_row["amount"])
         last_update = [

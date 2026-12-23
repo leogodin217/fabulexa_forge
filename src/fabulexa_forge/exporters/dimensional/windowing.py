@@ -38,6 +38,7 @@ if TYPE_CHECKING:
         TableDecl,
     )
     from fabulexa_forge.derivations.reference_resolution import ReferenceHop
+    from fabulexa_forge.exporters.query_spec import QuerySpec
     from fabulexa_forge.incremental.windows import Window
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
@@ -61,7 +62,10 @@ from fabulexa_forge.exporters.dimensional.populations import (
 )
 from fabulexa_forge.exporters.dimensional.validation import check_source_table_exists
 from fabulexa_forge.exporters.horizon import WindowDelivery
-from fabulexa_forge.exporters.query_spec import query_parts_arrow
+from fabulexa_forge.exporters.query_spec import (
+    query_parts_arrow,
+    register_spec_staging,
+)
 from fabulexa_forge.notices import WINDOW_KEY_DUPLICATE, Notice
 from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.records_columns import (
@@ -519,14 +523,15 @@ def _duplicate_key_count(
 def resolve_upsert_delivery(
     emit: "Emit",
     table_decl: "TableDecl",
-    end_parts: tuple[str, ...],
+    end_spec: "QuerySpec",
     window: "Window",
     notice_sink: "NoticeSink",
 ) -> Literal["upsert", "snapshot"]:
     """WindowKeyDuplicate, with the marked-bundle fallback (doc Decision 20).
 
-    Counts the key values occurring more than once in the end-horizon
-    relation — across all its parts, each run on its own
+    Registers the end-horizon spec's staged relations
+    (`register_spec_staging`), then counts the key values occurring more than
+    once in its relation — across all its parts, each run on its own
     (`_duplicate_key_count`) — under distinct semantics (NULL equals NULL),
     agreeing with the writer's IS NOT DISTINCT FROM delete. Executed at
     compile, before any write. None: 'upsert'. Some, on an unmarked bundle
@@ -540,7 +545,8 @@ def resolve_upsert_delivery(
     Args:
         emit: The open physical emit.
         table_decl: The output table declaration (its key).
-        end_parts: The end-horizon compiled, wrapped parts.
+        end_spec: The end-horizon compiled spec (its wrapped parts and
+            `staged`).
         window: The window being compiled.
         notice_sink: The compile's notice sink.
 
@@ -550,7 +556,8 @@ def resolve_upsert_delivery(
     Raises:
         ExportError: The key repeats and the bundle is unmarked.
     """
-    duplicates = _duplicate_key_count(emit, tuple(table_decl.key), end_parts)
+    register_spec_staging(emit, (end_spec,))
+    duplicates = _duplicate_key_count(emit, tuple(table_decl.key), end_spec.parts)
     if duplicates == 0:
         return "upsert"
     if not emit.sidecar.forge_corruption:

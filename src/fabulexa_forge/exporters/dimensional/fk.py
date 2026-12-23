@@ -384,8 +384,8 @@ def _fk_value(
 def _at_emit_end_sql(sidecar: "Sidecar", sql: str) -> str:
     """`sql` read at the emit's own tape's end, beneath any truncation shadow.
 
-    Rebinds every base table the sidecar declares to its schema-qualified
-    physical table (`main."<table>"`, sprint decision 8) in a WITH of its
+    Rebinds each base table `sql` reads to its schema-qualified physical
+    table (`main."<table>"`, sprint decision 8) in a WITH of its
     own, which binds closer than a shadow wrapping the enclosing query. With
     no shadow it reads what `sql` reads.
 

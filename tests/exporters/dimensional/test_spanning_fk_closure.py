@@ -158,6 +158,7 @@ def _compile_at(emit_dir: Path, config: ExportConfig, at: int | None) -> _Tables
         tape = open_truncated_tape(
             emit.sidecar, require_single_branch(emit.sidecar), horizon
         )
+        emit.register_staged(tape.staged)
         tape_emit = emit.with_sidecar(tape.sidecar)
         specs = build_query_specs(
             tape_emit,
@@ -260,6 +261,7 @@ def _subject_kinds_at(emit: Emit, at: int) -> tuple[list[str], list[object]]:
     """The engine kind's truncated relation at `at`: its sidecar column names
     and the `ref_kind__subject` values the relation itself yields."""
     tape = open_truncated_tape(emit.sidecar, require_single_branch(emit.sidecar), at)
+    emit.register_staged(tape.staged)
     columns = [column.name for column in tape.sidecar.columns(_ENGINE_TABLE)]
     relation = tape.base_relations[_ENGINE_TABLE]
     kinds = emit.query_typed(

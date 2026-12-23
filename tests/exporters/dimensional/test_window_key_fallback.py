@@ -32,6 +32,7 @@ from _support.corrupt_runs import SPANNING_TIE_BUNDLES, run_corrupt
 from _support.duckdb_introspect import canonical_tables
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.spanning import write_spanning, write_spanning_rejoin
+from _support.table_shapes import bare_shape
 from derivations._tape_end_bundles import SLICE_AT, TAPE_END_BUNDLES
 
 from exporters._corrupted_bundles import unmarked_copy
@@ -49,6 +50,7 @@ from fabulexa_forge.exporters.dimensional.windowing import (
     resolve_upsert_delivery,
     window_delivery_class,
 )
+from fabulexa_forge.exporters.query_spec import QuerySpec
 from fabulexa_forge.incremental.driver import export_incremental_next
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.notices import WINDOW_KEY_DUPLICATE
@@ -310,6 +312,17 @@ def test_marked_drip_equals_the_one_shot(
     assert order_ids.count("o02") == 2
 
 
+def _end_spec(sql: str) -> QuerySpec:
+    """A one-part end-horizon `fact_order` spec over `sql`, reading no staged
+    relation."""
+    return QuerySpec(
+        table_name="fact_order",
+        parts=(sql,),
+        write_mode="upsert",
+        shape=bare_shape("fact"),
+    )
+
+
 def test_next_window_classifies_afresh(bundles: dict[str, Path]) -> None:
     """The fallback carries no state: after a repeating window answers
     'snapshot', a window whose state is unique answers 'upsert' again."""
@@ -320,10 +333,18 @@ def test_next_window_classifies_afresh(bundles: dict[str, Path]) -> None:
     sink = RecordingNoticeSink()
     with open_emit(bundles["marked"]) as emit:
         first = resolve_upsert_delivery(
-            emit, fact, ("SELECT 'a' AS order_id UNION ALL SELECT 'a'",), window, sink
+            emit,
+            fact,
+            _end_spec("SELECT 'a' AS order_id UNION ALL SELECT 'a'"),
+            window,
+            sink,
         )
         then = resolve_upsert_delivery(
-            emit, fact, ("SELECT 'a' AS order_id UNION ALL SELECT 'b'",), window, sink
+            emit,
+            fact,
+            _end_spec("SELECT 'a' AS order_id UNION ALL SELECT 'b'"),
+            window,
+            sink,
         )
 
     assert (first, then) == ("snapshot", "upsert")

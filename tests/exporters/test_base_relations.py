@@ -13,18 +13,32 @@ parameter) and a source change-log read (history + records spine, each
 compiled spec wrapped by `shadow_base_relations` — the source engine itself
 carries no `base_relations` parameter, per § 2 of the source-declared-tables
 design doc), with an unmapped name falling back physical; and a dimensional
-FK's `record_id` terminal, which reads no target row.
+FK's `record_id` terminal, which reads no target row; and the wrap's
+detection precondition: every compile over the spanning fixture (dimensional
+over every grain and both SCD types, and source; unwrapped and under a
+truncated tape) names each base table it reads by its quoted identifier only,
+never bare — every compiled part and staged statement, every SQL text
+handed to `shadow_base_relations` (the elected-key relation included), and
+every notice count each engine's `wrap_site_counts` call returns (source and
+dimensional, unrenderable and uncastable, each asserted reached).
 """
 
 from __future__ import annotations
 
+import re
+import sys
+from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING, TypeVar
 
 import duckdb
 import pytest
+from _support.dimensional_export import order_customer_config
 from _support.notices import discard_notice_sink
+from _support.spanning import write_spanning, write_spanning_presentation_typed
 
 from exporters._emit_fixtures import build_test_emit
+from exporters.dimensional._spanning import spanning_dimensional_config
 from exporters.dimensional.test_fk import (
     _dim,
     _fact,
@@ -32,11 +46,23 @@ from exporters.dimensional.test_fk import (
     _from_col,
     build_reference_chain_emit,
 )
+from exporters.dimensional.test_same_instant_ties import (
+    _DIM_CUSTOMER,
+    _DIM_ORDER,
+    _FACT_FULFILMENT,
+)
 from exporters.source._source_emits import build_source_test_emit
+from exporters.source._spanning_helpers import (
+    final_window,
+    resolved_anchor,
+    source_config,
+    window_from_zero,
+)
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import (
     DimensionalConfig,
     ExportConfig,
+    MembershipRef,
     SourceConfig,
     SourceDecl,
     SourceEventsDecl,
@@ -44,19 +70,35 @@ from fabulexa_forge.config.models import (
     SourceTableDecl,
     TableDecl,
 )
-from fabulexa_forge.derivations import require_single_branch
+from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
+from fabulexa_forge.exporters import base_relations as base_relations_module
 from fabulexa_forge.exporters.base_relations import (
     apply_base_relations,
     shadow_base_relations,
+    wrap_site_counts,
 )
+from fabulexa_forge.exporters.dimensional import engine as dimensional_engine_module
+from fabulexa_forge.exporters.dimensional import fk as fk_module
 from fabulexa_forge.exporters.dimensional.engine import build_query_specs
 from fabulexa_forge.exporters.dimensional.grains import build_grain_sql
 from fabulexa_forge.exporters.dimensional.validation import resolve_table
 from fabulexa_forge.exporters.election import resolve_election
-from fabulexa_forge.exporters.source.engine import build_source_query_specs
+from fabulexa_forge.exporters.source import elected_keys as elected_keys_module
+from fabulexa_forge.exporters.source import engine as source_engine_module
+from fabulexa_forge.exporters.source.engine import (
+    build_source_query_specs,
+    build_windowed_source_query_specs,
+)
+from fabulexa_forge.exporters.source.events import build_event_log_window_sql
 from fabulexa_forge.exporters.source.plan import build_source_plan
 from fabulexa_forge.exporters.source.renders import build_state_render_sql
 from fabulexa_forge.reader.emit import open_emit
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+
+    from fabulexa_forge.exporters.edge_render import UnrenderableSite
+    from fabulexa_forge.exporters.history_notice import UncastableSite
 
 _MS = 1_000_000
 
@@ -151,16 +193,17 @@ def test_source_query_specs_matches_render_function_directly(tmp_path: Path) -> 
 
 
 def test_shadow_wraps_one_cte_per_mapped_name() -> None:
-    """One CTE per mapped name; a plain (non-WITH) query is wrapped, not prefixed."""
+    """One CTE per mapped name the query reads (none for an unread name); a
+    plain (non-WITH) query is wrapped, not prefixed."""
     con = duckdb.connect(":memory:")
     wrapped = shadow_base_relations(
         'SELECT * FROM "history"',
         {"history": "SELECT 1 AS sim_time", "records__widget": "SELECT 2 AS x"},
     )
     assert wrapped.startswith(
-        'WITH "history" AS (SELECT 1 AS sim_time), "records__widget" AS (SELECT 2 AS x)'
-        " SELECT * FROM (\n"
+        'WITH "history" AS (SELECT 1 AS sim_time) SELECT * FROM (\n'
     )
+    assert '"records__widget"' not in wrapped
     rows = con.execute(wrapped).fetchall()
     assert rows == [(1,)]
 
@@ -169,24 +212,24 @@ def test_shadow_wraps_a_query_that_already_opens_with_with() -> None:
     """A compiled query that already opens with its own WITH still wraps correctly
     (never a textual prefix that would produce two consecutive WITH keywords)."""
     con = duckdb.connect(":memory:")
-    inner = 'WITH "t" AS (SELECT 1 AS x) SELECT x FROM "t"'
-    wrapped = shadow_base_relations(inner, {"history": "SELECT 99 AS unused"})
+    inner = 'WITH "t" AS (SELECT x FROM "history") SELECT x FROM "t"'
+    wrapped = shadow_base_relations(inner, {"history": "SELECT 1 AS x"})
     rows = con.execute(wrapped).fetchall()
     assert rows == [(1,)]
 
 
-def test_shadow_materialized_declares_every_cte_materialized() -> None:
-    """`materialized=True` declares each replacing relation AS MATERIALIZED and
-    returns the rows the inlined wrap returns."""
+def test_shadow_declares_no_cte_materialized() -> None:
+    """No replacing relation is declared AS MATERIALIZED (staging derives it
+    once per horizon); a name read twice still resolves through its one CTE."""
     con = duckdb.connect(":memory:")
     sql = 'SELECT h.sim_time FROM "history" AS h, "history" AS g ORDER BY 1'
     mapping = {"history": "SELECT * FROM range(3) AS r(sim_time)"}
-    wrapped = shadow_base_relations(sql, mapping, materialized=True)
+    wrapped = shadow_base_relations(sql, mapping)
     assert wrapped.startswith(
-        'WITH "history" AS MATERIALIZED (SELECT * FROM range(3) AS r(sim_time))'
+        'WITH "history" AS (SELECT * FROM range(3) AS r(sim_time))'
     )
-    inlined = shadow_base_relations(sql, mapping)
-    assert con.execute(wrapped).fetchall() == con.execute(inlined).fetchall()
+    assert "MATERIALIZED" not in wrapped
+    assert con.execute(wrapped).fetchall() == [(i,) for i in range(3) for _ in range(3)]
 
 
 def test_apply_base_relations_none_is_identity() -> None:
@@ -265,17 +308,15 @@ def test_replacing_relations_cross_read_binds_physical(tmp_path: Path) -> None:
             ),
         }
 
-    wrapped = shadow_base_relations(
+    both = (
         'SELECT record_id FROM "records__actor"'
-        ' UNION ALL SELECT record_id FROM "records__entity" ORDER BY record_id',
-        mapping(qualify="main."),
+        ' UNION ALL SELECT record_id FROM "records__entity" ORDER BY record_id'
     )
+    wrapped = shadow_base_relations(both, mapping(qualify="main."))
     rows = con.execute(wrapped).fetchall()
     assert rows == [("a1",), ("e1",)]
 
-    unqualified = shadow_base_relations(
-        'SELECT record_id FROM "records__actor"', mapping(qualify="")
-    )
+    unqualified = shadow_base_relations(both, mapping(qualify=""))
     with pytest.raises(duckdb.BinderException, match="Circular reference to CTE"):
         con.execute(unqualified)
 
@@ -388,10 +429,10 @@ def test_dimensional_fk_record_id_terminal_reads_no_target(tmp_path: Path) -> No
 
 
 def test_source_changelog_read_shadowed_total(tmp_path: Path) -> None:
-    """The event log's history read resolves through the mapping (each
-    compiled spec wrapped by `shadow_base_relations`, § 2 — the source
-    engine itself carries no `base_relations` parameter); the unmapped
-    records spine (identity/lifecycle) falls back physical."""
+    """The event log's history read resolves through the mapping (each of
+    the log's staged arms wrapped by `shadow_base_relations`, the
+    `base_relations` of `build_event_log_window_sql`); the unmapped records
+    spine (identity/lifecycle) falls back physical."""
     emit_dir = build_source_test_emit(tmp_path)
     config = ExportConfig(
         title="Test export",
@@ -409,11 +450,12 @@ def test_source_changelog_read_shadowed_total(tmp_path: Path) -> None:
         election = resolve_election(emit.sidecar, config.keys)
         plan = build_source_plan(emit, config, anchor, election, discard_notice_sink)
 
-        specs_physical = build_source_query_specs(plan)
-        visit_physical = next(
-            s for s in specs_physical if s.table_name == "visit_events"
+        assert plan.events is not None
+        physical = build_event_log_window_sql(
+            plan.sidecar, plan.fork_path, plan.events, plan.anchor, 0, None
         )
-        rows_physical = emit.query_typed(visit_physical.sql, ()).data.to_pydict()
+        emit.register_staged((physical.staged,))
+        rows_physical = emit.query_typed(physical.sql, ()).data.to_pydict()
 
         # v002's coincident status+priority change at 150ms coalesces into one
         # 'update' event; excluding those two history rows removes that event.
@@ -426,13 +468,11 @@ def test_source_changelog_read_shadowed_total(tmp_path: Path) -> None:
                 f"{150 * _MS})"
             )
         }
-        sql_shadowed = {
-            s.table_name: shadow_base_relations(s.sql, base_relations)
-            for s in build_source_query_specs(plan)
-        }
-        rows_shadowed = emit.query_typed(
-            sql_shadowed["visit_events"], ()
-        ).data.to_pydict()
+        shadowed = build_event_log_window_sql(
+            plan.sidecar, plan.fork_path, plan.events, plan.anchor, 0, base_relations
+        )
+        emit.register_staged((shadowed.staged,))
+        rows_shadowed = emit.query_typed(shadowed.sql, ()).data.to_pydict()
 
     # Physical: v001 create; v002 create, update; v003 create, delete -> 5 rows.
     assert len(rows_physical["item_id"]) == 5
@@ -442,6 +482,293 @@ def test_source_changelog_read_shadowed_total(tmp_path: Path) -> None:
     # The (unmapped) records spine is unaffected: every record's identity
     # still surfaces, physical.
     assert set(rows_shadowed["item_id"]) == {"v001", "v002", "v003"}
+
+
+# ---------------------------------------------------------------------------
+# Detection precondition: every base-table read is quoted
+# ---------------------------------------------------------------------------
+
+_QUOTED_OR_LITERAL = re.compile(r'"(?:[^"]|"")*"|\'(?:[^\']|\'\')*\'')
+"""A double-quoted identifier or a single-quoted string literal."""
+
+_HOLDERS = MembershipRef(kind="courier", property="capacity__holders")
+_SPANNING_SOURCE = source_config(
+    *(
+        SourceTableDecl(name=kind, kind=kind)
+        for kind in (
+            "customer",
+            "courier",
+            "order",
+            "engine__decision",
+            "engine__queue",
+        )
+    ),
+    SourceTableDecl(name="holders", membership=_HOLDERS),
+    keys={"customer": "record_index", "courier": "record_index"},
+    events=SourceEventsDecl(
+        name="log",
+        sources=(
+            SourceEventSourceDecl(kind="customer"),
+            SourceEventSourceDecl(kind="order"),
+            SourceEventSourceDecl(kind="engine__queue"),
+            SourceEventSourceDecl(membership=_HOLDERS),
+        ),
+    ),
+)
+"""A source config over the spanning fixture: records state tables, a
+membership junction, and an event log with records and membership arms;
+`customer` and `courier` elect `record_index` (so the windowed compile checks
+an elected-key relation)."""
+
+_GRAINS_DIMENSIONAL = ExportConfig.model_validate(
+    {
+        "title": "Test export",
+        "mode": "dimensional",
+        "dimensional": {
+            "tables": [
+                _DIM_CUSTOMER,
+                _DIM_ORDER,
+                _FACT_FULFILMENT,
+                {
+                    "name": "fact_loyalty_change",
+                    "role": "fact",
+                    "source": {
+                        "grain": "history_point",
+                        "kind": "customer",
+                        "property": "state__loyalty",
+                    },
+                    "key": ["id", "at"],
+                    "columns": [
+                        {"name": "id", "from": "record_id"},
+                        {"name": "at", "from": "sim_time"},
+                        {"name": "loyalty", "from": "value"},
+                    ],
+                },
+                {
+                    "name": "fact_fulfilment_journey",
+                    "role": "fact",
+                    "source": {
+                        "grain": "journey",
+                        "kind": "order",
+                        "lifecycles": ["fulfilment"],
+                    },
+                    "key": ["id", "at"],
+                    "columns": [
+                        {"name": "id", "from": "record_id"},
+                        {"name": "at", "from": "sim_time"},
+                    ],
+                },
+                {
+                    "name": "fact_holders",
+                    "role": "fact",
+                    "source": {
+                        "grain": "membership",
+                        "kind": "courier",
+                        "property": "capacity__holders",
+                    },
+                    "key": ["id", "join_index"],
+                    "columns": [
+                        {"name": "id", "from": "record_id"},
+                        {"name": "join_index", "from": "join_index"},
+                    ],
+                },
+            ]
+        },
+    }
+).dimensional
+"""A dimensional config over the spanning fixture covering the grains and SCD
+type the spanning dimensional config (all `records`, type1) does not:
+`scd: type2` dims, and `history_interval`, `history_point`, `journey` and
+`membership` facts."""
+
+_WRAP_SITES = (
+    base_relations_module,
+    source_engine_module,
+    elected_keys_module,
+    fk_module,
+)
+"""Every module that calls `shadow_base_relations` (`apply_base_relations`
+calls it through `base_relations_module`)."""
+
+_SiteT = TypeVar("_SiteT", "UnrenderableSite", "UncastableSite")
+
+_NOTICE_SITES = {
+    (source_engine_module.__name__, "build_source_horizon_specs", "UnrenderableSite"),
+    (source_engine_module.__name__, "build_source_horizon_specs", "UncastableSite"),
+    (dimensional_engine_module.__name__, "_compile_tables", "UnrenderableSite"),
+    (dimensional_engine_module.__name__, "_compile_tables", "UncastableSite"),
+}
+"""Every `wrap_site_counts` call site, as (module, calling function, site
+type): the source horizon compile's and the dimensional compile's, each over
+`reference-unrenderable` and `history-value-uncastable` sites."""
+
+_COURIER_ALLOCATION = {
+    "name": "dim_courier_allocation",
+    "role": "dim",
+    "scd": "type2",
+    "source": {"grain": "records", "kind": "courier"},
+    "key": ["courier_id", "valid_from"],
+    "columns": [
+        {"name": "courier_id", "from": "record_id"},
+        {"name": "allocated", "from": "prop__capacity__allocated"},
+        {"name": "valid_from", "derived": {"scd_window": "valid_from"}},
+        {"name": "valid_to", "derived": {"scd_window": "valid_to"}},
+    ],
+}
+"""An SCD-2 courier dimension carrying the typed tracked
+`capacity__allocated` (BIGINT): one `history-value-uncastable` site."""
+
+
+def test_every_compile_reads_base_tables_quoted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`shadow_base_relations` binds a mapped name only by its quoted identifier,
+    so a bare (unquoted) base-table read would silently read the physical,
+    untruncated table. Pins that no compiled statement carries one: with every
+    quoted identifier and string literal masked, no sidecar base-table name is
+    left as a bare word in any dimensional (every grain, both SCD types) or
+    source part, staged event-log statement or truncated-tape build statement,
+    unwrapped or compiled under a truncated tape, nor in any SQL text handed
+    to `shadow_base_relations` — a spy at each of its call sites records the
+    `sql` argument, so notice counts (unrenderable and uncastable sites) and
+    the source elected-key relation are scanned too. A second spy at each
+    engine's `wrap_site_counts` call records the caller and the returned
+    counts, so each notice-count site — source (a horizon below the tape's
+    end) and dimensional (a `presentation_id` fk and a typed SCD-2 column,
+    unwrapped and truncated), unrenderable and uncastable — is asserted
+    reached and its counts scanned, wrapped or not."""
+    wrapped: dict[str, list[str]] = {}
+    reached: set[tuple[str, str, str]] = set()
+    counts: list[str] = []
+
+    def spy(module_name: str, sql: str, base_relations: dict[str, str]) -> str:
+        wrapped.setdefault(module_name, []).append(sql)
+        return shadow_base_relations(sql, base_relations)
+
+    def site_spy(
+        sites: Iterable[_SiteT], wrap: Callable[[str], str]
+    ) -> tuple[_SiteT, ...]:
+        caller = sys._getframe(1)
+        result = wrap_site_counts(sites, wrap)
+        reached.update(
+            (caller.f_globals["__name__"], caller.f_code.co_name, type(s).__name__)
+            for s in result
+        )
+        counts.extend(part for site in result for part in site.count_parts)
+        return result
+
+    for module in _WRAP_SITES:
+        monkeypatch.setattr(
+            module, "shadow_base_relations", partial(spy, module.__name__)
+        )
+    for module in (source_engine_module, dimensional_engine_module):
+        monkeypatch.setattr(module, "wrap_site_counts", site_spy)
+
+    write_spanning(tmp_path, None)
+    presentation_dir = tmp_path / "presentation"
+    presentation_dir.mkdir()
+    write_spanning_presentation_typed(presentation_dir, "UBIGINT")
+    notice_config = order_customer_config("presentation_id")
+    notice_tables = notice_config["dimensional"]
+    assert isinstance(notice_tables, dict)
+    notice_tables["tables"].append(_COURIER_ALLOCATION)
+    notice_dimensional = ExportConfig.model_validate(notice_config)
+    assert notice_dimensional.dimensional is not None
+    with open_emit(presentation_dir) as presentation:
+        presentation_tape = open_truncated_tape(
+            presentation.sidecar, require_single_branch(presentation.sidecar), 50
+        )
+        presentation.register_staged(presentation_tape.staged)
+        notice_specs = [
+            spec
+            for compile_emit, base_relations in (
+                (presentation, None),
+                (
+                    presentation.with_sidecar(presentation_tape.sidecar),
+                    presentation_tape.base_relations,
+                ),
+            )
+            for spec in build_query_specs(
+                compile_emit,
+                notice_dimensional.dimensional,
+                None,
+                None,
+                notice_sink=discard_notice_sink,
+                base_relations=base_relations,
+                election=resolve_election(
+                    presentation.sidecar, notice_dimensional.keys
+                ),
+                tables=None,
+            )
+        ]
+    with open_emit(tmp_path) as emit:
+        sidecar = emit.sidecar
+        spanning = spanning_dimensional_config().dimensional
+        assert spanning is not None
+        assert _GRAINS_DIMENSIONAL is not None
+        election = resolve_election(sidecar, _SPANNING_SOURCE.keys)
+        plan = build_source_plan(
+            emit, _SPANNING_SOURCE, resolved_anchor(emit), election, discard_notice_sink
+        )
+        tape = open_truncated_tape(sidecar, require_single_branch(sidecar), 50)
+        specs = [
+            *(
+                spec
+                for dimensional in (spanning, _GRAINS_DIMENSIONAL)
+                for compile_emit, base_relations in (
+                    (emit, None),
+                    (emit.with_sidecar(tape.sidecar), tape.base_relations),
+                )
+                for spec in build_query_specs(
+                    compile_emit,
+                    dimensional,
+                    None,
+                    None,
+                    notice_sink=discard_notice_sink,
+                    base_relations=base_relations,
+                    tables=None,
+                )
+            ),
+            *build_source_query_specs(plan),
+            *(
+                spec
+                for window in (window_from_zero(45), final_window(emit))
+                for spec in build_windowed_source_query_specs(
+                    emit,
+                    _SPANNING_SOURCE,
+                    resolved_anchor(emit),
+                    election,
+                    window,
+                    discard_notice_sink,
+                    tables=None,
+                )
+            ),
+            *notice_specs,
+        ]
+        names = [table.name for table in sidecar.tables()]
+    assert set(wrapped) == {module.__name__ for module in _WRAP_SITES}
+    assert reached == _NOTICE_SITES
+    statements = [
+        *(part for spec in specs for part in spec.parts),
+        *(st for spec in specs for rel in spec.staged for st in rel.statements),
+        *(
+            st
+            for t in (tape, presentation_tape)
+            for rel in t.staged
+            for st in rel.statements
+        ),
+        *(sql for sqls in wrapped.values() for sql in sqls),
+        *counts,
+    ]
+    bare = re.compile(
+        r"(?<!\w)(" + "|".join(map(re.escape, names)) + r")(?!\w)", re.IGNORECASE
+    )
+    assert any(f'"{name}"' in st for st in statements for name in names)
+    assert {
+        found
+        for statement in statements
+        for found in bare.findall(_QUOTED_OR_LITERAL.sub(" ", statement))
+    } == set()
 
 
 if __name__ == "__main__":

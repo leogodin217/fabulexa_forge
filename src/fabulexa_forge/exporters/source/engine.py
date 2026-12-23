@@ -79,6 +79,8 @@ from fabulexa_forge.exporters.query_spec import (
     TableShape,
     declare_keys_active,
     keys_not_declarable_csv_notice,
+    register_spec_staging,
+    with_staged_reads,
     write_query_specs,
 )
 from fabulexa_forge.exporters.source.elected_keys import check_source_elected_keys
@@ -205,8 +207,10 @@ def build_source_query_specs(
             sites under the truncation's shadow.
 
     Returns:
-        One spec per output table, declared order; the event log last. The
-        log's `keys` is its plan unit's — `PRIMARY KEY (id)` under
+        One spec per output table, declared order; the event log last, its
+        `staged` the log's arms (`EventLogSql.staged`), which whoever runs it
+        registers on its emit first (`register_spec_staging`). The log's
+        `keys` is its plan unit's — `PRIMARY KEY (id)` under
         `declare_keys`, else None. Every spec's `provenance` and
         `kind_values` are copied verbatim from their plan unit, and its
         `references` resolved over the whole plan
@@ -231,13 +235,14 @@ def build_source_query_specs(
         for unit in plan.tables
     ]
     if plan.events is not None:
-        log_sql = build_event_log_sql(
+        log = build_event_log_sql(
             plan.sidecar, plan.fork_path, plan.events, plan.anchor
         )
         specs.append(
             QuerySpec(
                 table_name=plan.events.name,
-                parts=(log_sql,),
+                parts=(log.sql,),
+                staged=(log.staged,),
                 write_mode="create",
                 shape=TableShape(
                     form="change_log",
@@ -411,20 +416,24 @@ def build_source_horizon_specs(
     against the tape's sidecar view (`Emit.with_sidecar`), so its plan notices
     reach `notice_sink` once per call; the plan is the mode's unit of
     validation, and `tables` decides only which units' specs are returned.
+    Registers the tape's staged relations on `emit` (`Emit.register_staged`)
+    before any statement runs, so each relation a statement reads is derived
+    once per horizon.
     Compiles the plan (`build_source_query_specs(plan, cell_sites=...)`: a
     state table's references are cell sites when the tape reaches the
     emit's own tape's end (`TruncatedTape.tape_end` set: `at_sim_time` at or
     past `slice_at`, design doc § Mechanism 3), translated sites below it)
     with every base read shadowed by the tape's relations
-    (`shadow_base_relations`):
+    (`shadow_base_relations`, which binds only the relations a query reads):
     - a `state` or `junction` unit's spec is its full-export render under the
-      plain wrap, which derives only the relations the unit reads;
+      wrap;
     - the event log's spec is `build_event_log_window_sql(...,
-      log_from_sim_time)`: the log numbered over every row the tape at
-      `at_sim_time` gives and kept from `log_from_sim_time`, each kept row
-      with its whole-tape `id`, under the materialized wrap (its arms read a
-      source kind's truncated records relation at many sites; a plain CTE
-      would re-derive it at each).
+      log_from_sim_time, tape.base_relations)`: the log numbered over every
+      row the tape at `at_sim_time` gives and kept from `log_from_sim_time`,
+      each kept row with its whole-tape `id`, each of its staged arms under
+      the same wrap; its `staged` (the arms) is registered on `emit` too;
+    - every spec's `staged` is led by the tape's relations it reads
+      (`with_staged_reads`), so whoever runs it later registers them again.
     Then runs the elected-key check (`check_source_elected_keys`) once over
     the plan's selected units against the tape's `base_relations`, so its
     `elected-key-duplicate` notices follow the plan notices; then counts the
@@ -478,6 +487,7 @@ def build_source_horizon_specs(
     """
     fork_path = require_single_branch(emit.sidecar)
     tape = open_truncated_tape(emit.sidecar, fork_path, at_sim_time)
+    emit.register_staged(tape.staged)
     cell_sites = tape.tape_end is not None
     plan = build_source_plan(
         emit.with_sidecar(tape.sidecar), config, anchor, election, notice_sink
@@ -490,27 +500,31 @@ def build_source_horizon_specs(
             f"tables selects undeclared name(s): {sorted(set(tables) - declared)}"
         )
 
-    log_sql = (
+    log = (
         None
         if plan.events is None
         else build_event_log_window_sql(
-            plan.sidecar, plan.fork_path, plan.events, plan.anchor, log_from_sim_time
+            plan.sidecar,
+            plan.fork_path,
+            plan.events,
+            plan.anchor,
+            log_from_sim_time,
+            tape.base_relations,
         )
     )
     specs = [
-        replace(
-            spec,
-            parts=(
-                shadow_base_relations(
-                    log_sql if _is_log(spec) and log_sql is not None else spec.sql,
-                    tape.base_relations,
-                    materialized=_is_log(spec),
-                ),
+        with_staged_reads(
+            replace(spec, parts=(log.sql,), staged=(log.staged,))
+            if _is_log(spec) and log is not None
+            else replace(
+                spec, parts=(shadow_base_relations(spec.sql, tape.base_relations),)
             ),
+            tape.staged,
         )
         for spec in build_source_query_specs(plan, cell_sites=cell_sites)
         if tables is None or spec.table_name in tables
     ]
+    register_spec_staging(emit, specs)
 
     check_source_elected_keys(emit, plan, tables, tape.base_relations, notice_sink)
     shadow = partial(shadow_base_relations, base_relations=tape.base_relations)
@@ -607,7 +621,8 @@ def export_source(
 
     Resolves the election (`resolve_election(sidecar, config.keys)`), builds
     the full-export source plan (`build_source_plan(..., windowed=False,
-    ...)`), compiles it (`build_source_query_specs(plan)`). Immediately
+    ...)`), compiles it (`build_source_query_specs(plan)`) and registers the
+    specs' staged relations on `emit` (`register_spec_staging`). Immediately
     after compiling — before any write — validates `overlay`'s `table:`
     slots against the compiled plan's output tables when `overlay` is
     present, then runs the elected-key check (`check_source_elected_keys`
@@ -670,6 +685,7 @@ def export_source(
     election = resolve_election(sidecar, config.keys)
     plan = build_source_plan(emit, config, resolved_anchor, election, notice_sink)
     specs = list(build_source_query_specs(plan))
+    register_spec_staging(emit, specs)
     table_names = [spec.table_name for spec in specs]
     if overlay is not None:
         validate_overlay_tables(overlay, table_names)

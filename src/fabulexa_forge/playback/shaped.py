@@ -71,7 +71,7 @@ from fabulexa_forge.exporters.dimensional.validation import resolve_table
 from fabulexa_forge.exporters.dimensional.windowing import window_delivery_class
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.horizon import WindowDelivery
-from fabulexa_forge.exporters.query_spec import query_parts_arrow
+from fabulexa_forge.exporters.query_spec import query_spec_arrow
 from fabulexa_forge.exporters.source.engine import (
     build_source_horizon_specs,
     build_windowed_source_query_specs,
@@ -319,7 +319,7 @@ def _materialize_static_tables(
         ShapedTable(
             name=spec.table_name,
             delivery="snapshot",
-            table=query_parts_arrow(emit, spec.parts),
+            table=query_spec_arrow(emit, spec),
         )
         for spec in specs
     )
@@ -391,7 +391,8 @@ def _compile_dimensional_state_specs(
 ) -> "list[QuerySpec]":
     """A dimensional shape's state(T) compile, over a selection.
 
-    Opens the truncated tape at `at_sim_time` and runs the mode's full-export
+    Opens the truncated tape at `at_sim_time`, registers its staged relations
+    on `emit` (`Emit.register_staged`), and runs the mode's full-export
     compile over it (`build_tape_query_specs` — write_mode='create' on every
     spec) against the truncated emit view, every sidecar base table read
     through its truncated-at-T replacement (§ The compile indirection — the
@@ -423,6 +424,7 @@ def _compile_dimensional_state_specs(
     """
     sidecar = emit.sidecar
     tape = open_truncated_tape(sidecar, require_single_branch(sidecar), at_sim_time)
+    emit.register_staged(tape.staged)
     return build_tape_query_specs(
         emit, config, anchor, tape, notice_sink, election=election, tables=tables
     )
@@ -692,7 +694,7 @@ class ShapedPlayback:
                 ShapedTable(
                     name=spec.table_name,
                     delivery=_delivery_for_write_mode(spec.write_mode),
-                    table=query_parts_arrow(self._emit, spec.parts),
+                    table=query_spec_arrow(self._emit, spec),
                 )
                 for spec in specs
             )
@@ -797,7 +799,7 @@ class ShapedPlayback:
                 ShapedTable(
                     name=spec.table_name,
                     delivery="snapshot",
-                    table=query_parts_arrow(self._emit, spec.parts),
+                    table=query_spec_arrow(self._emit, spec),
                 )
                 for spec in specs
             )
