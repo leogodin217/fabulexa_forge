@@ -46,7 +46,7 @@
 #     two windows of about two hours is lost from history: 167 steps, 103 on
 #     2026-01-31 between 07:26 and 09:25 (the morning peak) and 64 on
 #     2026-02-02 between 03:34 and 05:27. The warehouse reads that history:
-#     fact_rider_journey has 36,170 rows instead of 36,337 (1,317 steps
+#     fact_rider_state_history has 36,170 rows instead of 36,337 (1,317 steps
 #     entered on 2026-01-31 instead of 1,420, 1,099 on 2026-02-02 instead of
 #     1,163), and a rider whose step was lost seems to hold the step before
 #     it for longer: a wait that ended in the window looks like a longer
@@ -59,7 +59,7 @@
 # lost steps, 154 declare none (a lost middle step leaves a legal series),
 # 12 declare C13 (the lost step was the rider's first, written at signup,
 # so the series no longer starts at the record's creation) and 1 declares C6
-# (the lost step was the rider's last, so the record's journey_state no
+# (the lost step was the rider's last, so the record's dispatch_state no
 # longer matches its history).
 # Exporting the corrupted output with dimensional.yaml exits 0.
 

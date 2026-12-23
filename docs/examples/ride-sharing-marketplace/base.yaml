@@ -56,7 +56,8 @@
 #            and every reference ships its <p>_key beside the id: one join
 #            surface in integers, one in readable ids.
 #   RENAME   columns lose the prop__ prefix and take source.yaml's column
-#            words where it renames one (journey_state, request_count,
+#            words where it renames one (dispatch_state, request_count, ride_count,
+#            age_at_signup,
 #            pickup_zone_id, dropoff_zone_id, home_city, base_zone_id,
 #            current_zone_id, account_id, neighborhood, matched_at,
 #            released_at, rider_id, driver_id, rider_share, driver_share,
@@ -112,7 +113,7 @@ base:
         record_index: rider_key
         presentation_id: rider_id
         created_sim_time: created_at
-        prop__state__rider_journey: journey_state
+        prop__state__rider_journey: dispatch_state
         prop__run__rider_journey: request_count
         prop__status: status
         prop__propensity: propensity
@@ -122,7 +123,7 @@ base:
         ref_index__dest_zone: dropoff_zone_key
         prop__ride_count: ride_count
         prop__loyalty_band: loyalty_band
-        prop__age: age
+        prop__age: age_at_signup
         prop__account_id: account_id
         prop__first_name: first_name
         prop__last_name: last_name
@@ -165,7 +166,7 @@ base:
         record_index: driver_key
         presentation_id: driver_id
         created_sim_time: created_at
-        prop__state__driver_journey: journey_state
+        prop__state__driver_journey: dispatch_state
         prop__run__driver_journey: run
         prop__status: status
         prop__strategy: strategy
@@ -173,8 +174,8 @@ base:
         ref_index__base_zone: base_zone_key
         prop__zone: current_zone_id
         ref_index__zone: current_zone_key
-        prop__session_rides: session_rides
-        prop__age: age
+        prop__session_rides: ride_count
+        prop__age: age_at_signup
         prop__driver_id: account_id
         prop__first_name: first_name
         prop__last_name: last_name

@@ -78,8 +78,8 @@
 #   and loyalty_band and driver status and session_rides change through the
 #   run; a Type-2 dim would version a rider on every trip step. loyalty_band
 #   is its own fact, and so is the driver's zone; ride_count and
-#   session_rides count completed trips, which fact_rider_journey's
-#   on_trip -> tally rows and fact_match already record. Also dropped:
+#   session_rides count completed trips, which fact_rider_state_history's
+#   on_trip -> completed rows and fact_match already record. Also dropped:
 #   propensity and strategy (the generator's behaviour classes, which no
 #   operator's database holds), dest_weight (a generator draw weight),
 #   home_place_subdivision (equal to home_state on all 2,454 riders),
@@ -91,10 +91,10 @@
 #   any-kind requester and counterpart references, each pinned to its one
 #   kind; pickup_zone_id and dropoff_zone_id hop on through the rider to its
 #   two constant zones, so a match is sliced by zone without a second join.
-# - fact_rider_journey and fact_driver_journey: history_interval over each
+# - fact_rider_state_history and fact_driver_state_history: history_interval over each
 #   lifecycle's state, one row per state a rider or driver occupied. Not
 #   status: the rider's status reads matched from the match through the
-#   pickup (the journey's enroute and arrived) and holds a request's outcome
+#   pickup (the history's enroute and arrived) and holds a request's outcome
 #   until the next request, so a status timeline loses the driver's arrival
 #   and every idle; the driver's never records reviewing or repositioning.
 # - fact_zone_demand_pressure and fact_zone_supply_pressure: history_interval
@@ -113,27 +113,29 @@
 #   record_id, which no dim key carries under the presentation election, so
 #   zone_id is an fk `via: value`: the key of the zone the row itself names.
 #   `via: reference` would give the zone the driver ends the run in on every
-#   row. Keyed on the driver and the raw instant (entered_sim_time): a driver
-#   comes back to the same zone, so (driver_id, zone_id) repeats.
+#   row. Keyed (driver_id, entered_at): a driver comes back to the
+#   same zone, so (driver_id, zone_id) repeats, and no driver enters two
+#   zones in one microsecond (0 of 5,642).
 # - date_dimension: the emit's span, runtime.start_datetime 2026-01-09T00:00
 #   UTC to the horizon (slice_at 2,592,000,000,000,000 ns = 30 days),
 #   2026-02-08: 31 dates. Every instant carries a date key named for its stem.
 #
 # What each table teaches
 # -----------------------
-#   fact_rider_journey: the rider's wait and match success. A request opens in
+#   fact_rider_state_history: the rider's wait and match success. A request opens in
 #     requesting; it is matched (enroute, 6,077 at once, mean 0.38 minutes) or
 #     finds no free driver and waits (872). Of the waits, 297 are matched
 #     (mean 7.0 minutes) and 575 give up (mean 10.0 minutes). Outcomes are
 #     read from the state a trip leaves into penalty: waiting (abandoned,
 #     575), enroute (the driver declined, 2,024), arrived (no-show, 452);
-#     on_trip -> tally is a completed ride (3,896). Every request that
+#     on_trip -> completed is a completed ride (3,896; the producer's word
+#     for that state is tally). Every request that
 #     resolves ends in idle (2 are still in flight at the horizon); 4,495
 #     idles were followed by a new request, and 2,452 riders are idle at
 #     the horizon (2 are on a trip).
 #   fact_match, dim_rider, dim_driver, dim_zone: matches by zone, hour and
 #     side. 6,374 matches of 6,949 requests.
-#   fact_driver_journey: supply. Time available before a match (6,374
+#   fact_driver_state_history: supply. Time available before a match (6,374
 #     matches, mean 36.4 minutes) against time driving, reviewing a dispatch
 #     (mean 0.16 minutes), repositioning home (1,107) and logging off (2,029).
 #   fact_zone_demand_pressure, fact_zone_supply_pressure: surge and deserts.
@@ -159,12 +161,12 @@
 #
 # Traps
 # -----
-# - The atlas documents a rider state `seeking`; the journey never records
+# - The atlas documents a rider state `seeking`; the history never records
 #   it. The rider passes through it at the instant its request resolves, so
 #   the wait is the requesting interval plus any waiting interval.
 # - The rider's status (in the app database and the feed; not shipped here)
 #   says `seeking` for the wait itself: it reads seeking exactly while this
-#   journey reads waiting (872 of 6,949 requests), and a request matched at
+#   history reads waiting (872 of 6,949 requests), and a request matched at
 #   once goes from requesting straight to matched. Its seeking is not the
 #   atlas's state, nor every request's search, and its seeking interval is
 #   not the whole wait, which starts at the request.
@@ -178,7 +180,7 @@
 #   not come back yet, not one that left (no rider is deactivated).
 # - A driver's last stay in a zone stays open after it logs off: 2,040 stays
 #   have no exited_at, but only 11 drivers are online at the horizon. Time in
-#   a zone ends at the driver's offline row in fact_driver_journey.
+#   a zone ends at the driver's offline row in fact_driver_state_history.
 # - The pressure and pull values are DOUBLE and the loyalty band is text:
 #   each history value has its property's declared type.
 # - Two matches (their riders on the trip) are still open at the horizon:
@@ -241,7 +243,7 @@ dimensional:
         - name: date_of_birth
           derived: {date_parse: {from: prop__date_of_birth, format: "%Y-%m-%d"}}
           description: "The rider's date of birth."
-        - {name: age, from: prop__age, description: "The rider's age at signup."}
+        - {name: age_at_signup, from: prop__age, description: "The rider's age in years at signup."}
         - {name: home_street, from: prop__home_street}
         - {name: home_city, from: prop__home_place_city, description: "City of the rider's home."}
         - {name: home_state, from: prop__home_state}
@@ -271,7 +273,7 @@ dimensional:
         - name: date_of_birth
           derived: {date_parse: {from: prop__date_of_birth, format: "%Y-%m-%d"}}
           description: "The driver's date of birth."
-        - {name: age, from: prop__age, description: "The driver's age at first log-on."}
+        - {name: age_at_signup, from: prop__age, description: "The driver's age in years at first log-on, when the account was made."}
         - {name: vehicle_make, from: prop__vehicle_make}
         - {name: vehicle_model, from: prop__vehicle_model}
         - {name: vehicle_year, from: prop__vehicle_year}
@@ -316,19 +318,30 @@ dimensional:
           date_ref: {source: deactivated_at}
           description: "dim_date.date_key of the day the match was released; NULL on a match still held at the end of the data."
 
-    # ---- the two journeys ----------------------------------------------------
-    - name: fact_rider_journey
+    # ---- the two state histories ----------------------------------------------------
+    - name: fact_rider_state_history
       role: fact
-      description: "The rider journey: one row per lifecycle state a rider occupied. requesting and waiting are the wait for a driver; the state a trip leaves into penalty names its bad outcome."
+      description: "Each rider's requests, step by step: one row per state a rider was in. requesting and waiting are the wait for a driver; the state a trip leaves into penalty names its bad outcome."
       source: {grain: history_interval, kind: rider, property: state__rider_journey}
       key: [rider_id, entered_at]
       columns:
         - name: rider_id
           fk: {to: dim_rider, via: reference}
           description: "The rider; joins dim_rider.rider_id."
-        - name: state
-          from: value
-          description: "requesting, waiting, enroute, arrived, on_trip, tally, penalty or idle. penalty after waiting is an abandoned request, after enroute a driver's decline, after arrived a no-show; on_trip then tally is a completed ride. Every request that resolves ends in idle (two are still in flight at the end of the data): the rider rides again (a new requesting row) or stays idle."
+        - name: dispatch_state
+          derived:
+            value_map:
+              from: value
+              map:
+                requesting: requesting
+                waiting: waiting
+                enroute: enroute
+                arrived: arrived
+                on_trip: on_trip
+                tally: completed
+                penalty: penalty
+                idle: idle
+          description: "requesting, waiting, enroute, arrived, on_trip, completed, penalty or idle. penalty after waiting is an abandoned request, after enroute a driver's decline, after arrived a no-show; on_trip then completed is a completed ride. Every request that resolves ends in idle (two are still in flight at the end of the data): the rider rides again (a new requesting row) or stays idle."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the rider entered the state."
@@ -339,16 +352,16 @@ dimensional:
           derived: {timestamp: {source: lead_sim_time}}
           description: "When the rider left the state; NULL on the state the rider holds at the end of the data."
 
-    - name: fact_driver_journey
+    - name: fact_driver_state_history
       role: fact
-      description: "The driver journey: one row per lifecycle state a driver occupied, from log-on (available) to log-off (offline)."
+      description: "Each driver's day, step by step: one row per state a driver was in, from log-on (available) to log-off (offline)."
       source: {grain: history_interval, kind: driver, property: state__driver_journey}
       key: [driver_id, entered_at]
       columns:
         - name: driver_id
           fk: {to: dim_driver, via: reference}
           description: "The driver; joins dim_driver.driver_id."
-        - name: state
+        - name: dispatch_state
           from: value
           description: "available (idle supply), reviewing (deciding on a dispatch), driving, repositioning (deadheading home) or offline (logged off for good)."
         - name: entered_at
@@ -366,7 +379,7 @@ dimensional:
       role: fact
       description: "Where each driver was over time: one row per stay of a driver in a zone. A stay begins when the driver logs on at its base zone, ends a trip in another zone or returns to base."
       source: {grain: history_interval, kind: driver, property: zone}
-      key: [driver_id, entered_sim_time]
+      key: [driver_id, entered_at]
       columns:
         - name: driver_id
           fk: {to: dim_driver, via: reference}
@@ -374,18 +387,15 @@ dimensional:
         - name: zone_id
           fk: {to: dim_zone, via: value}
           description: "The zone the driver was in during this stay; joins dim_zone.zone_id. The driver's home zone is dim_driver.base_zone_id."
-        - name: entered_sim_time
-          from: sim_time
-          description: "When the stay began, as nanoseconds from the start of the data; with driver_id it identifies the row."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
-          description: "When the driver entered the zone."
+          description: "When the driver entered the zone; with driver_id it identifies the row."
         - name: entered_date_key
           date_ref: {source: sim_time}
           description: "dim_date.date_key of the day the driver entered the zone."
         - name: exited_at
           derived: {timestamp: {source: lead_sim_time}}
-          description: "When the driver moved to another zone; NULL on the driver's last stay, which stays open even after the driver logs off. End that stay at the driver's offline row in fact_driver_journey."
+          description: "When the driver moved to another zone; NULL on the driver's last stay, which stays open even after the driver logs off. End that stay at the driver's offline row in fact_driver_state_history."
 
     # ---- surge -----------------------------------------------------------------
     - name: fact_zone_demand_pressure

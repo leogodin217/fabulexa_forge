@@ -2,7 +2,7 @@
 `docs/examples/ride-sharing-marketplace/dimensional.yaml` declares, exported
 unedited on the driver-zone world (`_support.driver_zone_world`), gives one row
 per stay of a driver in a zone, each with the key of the zone the stay was in,
-and a unique key (driver_id, entered_sim_time).
+and a unique key (driver_id, entered_at).
 
 Kept here rather than under tests/recipes: the example-config guard there reads
 committed configs only, with no bundle, and this test exports one table on a
@@ -20,7 +20,7 @@ import duckdb
 import pytest
 import yaml
 from _support.dimensional_export import records_dim
-from _support.driver_zone_world import HOUR_NS, write_driver_zone_world
+from _support.driver_zone_world import write_driver_zone_world
 
 from fabulexa_forge.cli import main as forge_main
 
@@ -110,7 +110,6 @@ def test_each_stay_carries_the_zone_it_was_in(
         {
             "driver_id": 501,
             "zone_id": 102,
-            "entered_sim_time": 0,
             "entered_at": datetime(2024, 1, 1, 0),
             "entered_date_key": 20240101,
             "exited_at": datetime(2024, 1, 1, 10),
@@ -118,7 +117,6 @@ def test_each_stay_carries_the_zone_it_was_in(
         {
             "driver_id": 501,
             "zone_id": 103,
-            "entered_sim_time": 10 * HOUR_NS,
             "entered_at": datetime(2024, 1, 1, 10),
             "entered_date_key": 20240101,
             "exited_at": datetime(2024, 1, 2, 6),
@@ -126,7 +124,6 @@ def test_each_stay_carries_the_zone_it_was_in(
         {
             "driver_id": 501,
             "zone_id": 102,
-            "entered_sim_time": 30 * HOUR_NS,
             "entered_at": datetime(2024, 1, 2, 6),
             "entered_date_key": 20240102,
             "exited_at": None,
@@ -134,7 +131,6 @@ def test_each_stay_carries_the_zone_it_was_in(
         {
             "driver_id": 502,
             "zone_id": None,
-            "entered_sim_time": 5 * HOUR_NS,
             "entered_at": datetime(2024, 1, 1, 5),
             "entered_date_key": 20240101,
             "exited_at": datetime(2024, 1, 1, 20),
@@ -142,7 +138,6 @@ def test_each_stay_carries_the_zone_it_was_in(
         {
             "driver_id": 502,
             "zone_id": 101,
-            "entered_sim_time": 20 * HOUR_NS,
             "entered_at": datetime(2024, 1, 1, 20),
             "entered_date_key": 20240101,
             "exited_at": None,
