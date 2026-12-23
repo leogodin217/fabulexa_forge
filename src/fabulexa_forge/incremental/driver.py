@@ -41,6 +41,7 @@ from fabulexa_forge.exporters.companion.artifacts import WindowedArtifactState
 from fabulexa_forge.exporters.date_dimension import (
     check_date_refs_in_range,
     compile_date_dimension_spec,
+    stage_guarded_specs,
 )
 from fabulexa_forge.exporters.output_target import (
     create_output_directories,
@@ -441,7 +442,9 @@ def export_window(
     source-is-output gate and the overlay check, before the `declare_keys`
     notice and the fmt dispatch — runs `check_date_refs_in_range(emit, specs,
     config.date_dimension)` over the window's compiled dimensional relations
-    when `config.date_dimension` is present. Registers every spec's staged
+    when `config.date_dimension` is present, their guarded parts staged right
+    after the compile (`stage_guarded_specs`), so the window's write reads the
+    staged rows and each fact query runs once. Registers every spec's staged
     relations (`register_spec_staging`), then dispatches to the fmt's windowed
     write path — the CSV write path derives
     its staging and drop directories from `csv_removed_dirs`, the one naming
@@ -555,6 +558,8 @@ def export_window(
             tables=None,
         )
 
+    if config.date_dimension is not None:
+        specs = stage_guarded_specs(specs)
     calendar_specs = (
         [compile_date_dimension_spec(config.date_dimension, write_mode="replace")]
         if config.date_dimension is not None

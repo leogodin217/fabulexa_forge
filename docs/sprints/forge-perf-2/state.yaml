@@ -5,7 +5,7 @@ sprint: forge-perf-2
 parent_branch: forge-perf-2
 baseline_sha: a0ee43a1
 started: 2026-12-23
-current_phase: 3
+current_phase: 4
 tier: standard
 capabilities:
   - dimensional: [range-guard-staged]
@@ -27,7 +27,7 @@ gates:
 # No demo files (control 2026-12-22, standard tier): each phase's tests are its evidence.
 phases:
   3:
-    status: pending
+    status: complete
     name: "The date-range guard reads a staged result"
   4:
     status: pending

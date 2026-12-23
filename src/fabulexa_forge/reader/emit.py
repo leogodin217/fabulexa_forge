@@ -535,8 +535,40 @@ class Emit:
                 FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT. Refused before it runs when
                 it names a staged relation not registered (`register_staged`).
         """
+        return self._rows(sql, parameters, consumes=True)
+
+    def probe(
+        self,
+        sql: str,
+        parameters: tuple[object, ...],
+    ) -> list[tuple[object, ...]]:
+        """Execute a read-only SQL query as `query` does, without consuming what
+        it reads.
+
+        A single-read relation the statement reads is built if it is not yet and
+        kept for the statement that consumes it (as a DESCRIBE keeps it): the
+        range guard aggregates a staged guarded part this way before the write
+        that reads it (`exporters.date_dimension.check_date_refs_in_range`).
+
+        Args:
+            sql: A read-only SQL statement.
+            parameters: Positional bind parameters; the empty tuple when none.
+
+        Returns:
+            All result rows as tuples, in the query's result order.
+
+        Raises:
+            RunDatabaseError: As `query`.
+        """
+        return self._rows(sql, parameters, consumes=False)
+
+    def _rows(
+        self, sql: str, parameters: tuple[object, ...], consumes: bool
+    ) -> list[tuple[object, ...]]:
+        """`query` and `probe`'s one body: run `sql` under the staging store's
+        read (`StagingStore.reading`, `consumes` as given), fetch every row."""
         try:
-            with self._staging.reading(self._conn, sql):
+            with self._staging.reading(self._conn, sql, consumes):
                 rows = self._conn.execute(sql, list(parameters)).fetchall()
         except Exception as exc:
             raise run_database_error("query failed", exc) from exc
@@ -570,7 +602,7 @@ class Emit:
                 (`register_staged`).
         """
         try:
-            with self._staging.reading(self._conn, sql):
+            with self._staging.reading(self._conn, sql, consumes=True):
                 return carry_query(self._conn, sql, parameters)
         except Exception as exc:
             raise run_database_error("query_typed failed", exc) from exc
@@ -665,11 +697,12 @@ class Emit:
         Evicting a horizon drops its built tables and forgets its registrations (and
         every registered relation whose statements read one). A single-read relation
         is dropped and forgotten once the first statement that reads it has completed
-        (DESCRIBE excluded). So what is registered and built is bounded by the held
-        horizons, never by the number of asks. Every staged table is temporary to this
-        connection and goes with it at `close`. No setting changes what a statement
-        returns: a statement over staged relations returns exactly the rows, in exactly
-        the order, of the same statement over their recipes.
+        (a DESCRIBE and a `probe` excluded). So what is registered and built is
+        bounded by the held horizons, never by the number of asks. Every staged
+        table is temporary to this connection and goes with it at `close`. No
+        setting changes what a statement returns: a statement over staged relations
+        returns exactly the rows, in exactly the order, of the same statement over
+        their recipes.
 
         Held SQL: a statement naming a staged relation that is not registered now (its
         horizon evicted, or a single-read relation already read) is refused by `query`
