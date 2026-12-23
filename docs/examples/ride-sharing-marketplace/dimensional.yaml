@@ -75,10 +75,10 @@
 #   city's signups and log-ons, which the surge lesson compares with the
 #   riders and drivers each zone actually made.
 # - Not on the dims: the tracked operational state. Rider status, ride_count
-#   and loyalty_band and driver status and session_rides change through the
+#   and loyalty_band and driver status and ride_count change through the
 #   run; a Type-2 dim would version a rider on every trip step. loyalty_band
-#   is its own fact, and so is the driver's zone; ride_count and
-#   session_rides count completed trips, which fact_rider_state_history's
+#   is its own fact, and so is the driver's zone; both
+#   ride_counts count completed trips, which fact_rider_state_history's
 #   on_trip -> completed rows and fact_match already record. Also dropped:
 #   propensity and strategy (the generator's behaviour classes, which no
 #   operator's database holds), dest_weight (a generator draw weight),

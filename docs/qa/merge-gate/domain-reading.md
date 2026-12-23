@@ -12,7 +12,8 @@ of composite 140088cdf (tag `base-format-20-freeze-5`). The base format is 20, a
 of 2026-12-22 wrote: their emits' tables are identical, record for record. The other 25
 moved, every one by rows, and their entries below are re-read. A second run the same day, on
 the same emits, gave the profiles the names and types the owner approved on 2026-12-23
-(16 profiles moved, none by rows of an existing table); times and peaks stay those of the
+(15 profiles moved, none by rows of an existing table but one: the corrupted ride-sharing
+source's versions, read below); times and peaks stay those of the
 first run:
 
 | Profile | What moved it |
@@ -280,7 +281,7 @@ Config: curated `docs/examples/retail/dimensional.yaml`. All gates PASS.
 
 Moved since 2026-12-22: the emit's rows (composite #220, the deals email list), and two columns this branch's config adds. fact_customer_action gains `visit_type`, the lifecycle that made the action: `shopping_session` on 123,565 rows, `deal_visit` on the 5,300 actions of 884 Black Friday deal visits. Without it the deal visits would mix silently into the ordinary funnel. dim_storefront gains `deal_day`, true while the Black Friday deals run, and with it six versions.
 
-1. **Names.** Domain words: dim_customer, dim_product, dim_storefront, dim_date, fact_customer_action, fact_product_comparison.
+1. **Names.** Domain words: dim_customer, dim_product, dim_storefront, dim_product_comparison, dim_date, fact_customer_action, fact_product_comparison.
 2. **Populations.** dim_customer 11,447 = records__customer. dim_product 199 = records__product. fact_customer_action 128,865 = records__engine__decision. fact_product_comparison 8,090 = the compared_products bindings, two per comparison (4,045 comparisons). dim_storefront 125 = the one storefront host's Type-2 versions (1 create plus 118 status and error_rate changes, the five incidents, and 6 deal_day changes, the deals starting and ending on three Black Fridays). dim_date 1,038 = 2022-03-01..2025-01-01.
 3. **Flags.** All explained.
    - dim_product.retired_at 94.0 % NULL: 12 of 199 products retired (187 NULL).
@@ -360,7 +361,7 @@ Config: curated `docs/examples/ride-sharing/dimensional.yaml`. All gates PASS.
 
 Moved since 2026-12-22: the emit's rows (composite #221). The 12 listed riders are now 10,000 generated ones, each requesting trips at a small rate, so most make none in the week, and a free driver is drawn at random rather than the first. No table or column moved.
 
-1. **Names.** Domain words: dim_rider, dim_zone, dim_driver, dim_date, fact_trip, fact_trip_state, fact_match_wait, fact_driver_assignment, fact_driver_busy.
+1. **Names.** Domain words: dim_rider, dim_zone, dim_driver, dim_trip, dim_date, fact_trip, fact_trip_state, fact_match_wait, fact_driver_assignment, fact_driver_busy.
 2. **Populations.** dim_rider 10,000, dim_zone 5, dim_driver 6 equal the census. fact_trip 1,531 = records__trip, each with its rider fk (the trip's own `prop__rider` link). Only 1,406 riders made a trip (1,284 one, 119 two, 3 three; header): the other 8,594 rows of dim_rider are riders who never rode, a census fact, not padding. fact_trip_state 6,937 state intervals. fact_match_wait 1,028 = engine__queue.waiters. fact_driver_assignment 1,531 = driver.capacity__holders. fact_driver_busy 1,009 = driver.capacity__allocated history. dim_date 8 = the 7-day run plus 1.
 3. **Flags.** All explained: the interval and hold facts have many rows per driver (6) or trip (1,531). No column passes 30 % NULL.
 4. **Empty tables.** None. engine__pairing and trip.roles__output (0 rows each) are read by no declared table.
@@ -412,13 +413,13 @@ Moved since 2026-12-22: the emit's rows (composite #221), and the generator now 
    - riders has 10,003 rows over 9,993 distinct id: 3 deleted, 3 phantoms, 3 duplicates. 3 ids are NULL and 7 ids appear twice (the 3 duplicates, phantom ids that coincide with existing ones, and one scaled id that is another rider's); the largest id is 78,940, outside the clean 1..10,000.
    - riders has 2 columns instead of 3: schema_drift renamed prop__loyalty to prop__loyalty__drifted, the `columns`, `rename` and `descriptions` entries for `loyalty` each raised a notice, and the column is omitted.
    - trips differs from clean on one row: trip 1,361's rider_id reads 6,950 for 695, the scaled id of its rider, which is another real rider's id. The join resolves, to the wrong rider, so refs cannot see it. No trip belongs to a deleted or NULL-id rider.
-   - versions has 9,524 rows instead of 9,474: trip updates 6,934 → 6,984; driver updates keep 1,003. trip_parties differs on 3 rows.
+   - versions has 9,353 rows instead of 9,474: trip updates 6,934 → 6,813; driver updates keep 1,003. trip_drivers differs on 3 rows; trip_pickup_zones on none.
 3. **Where each declared defect shows.**
    - null_cells (3) and mutate_cells scale (3) on rider `presentation_id`, the elected key: the NULL ids and the scaled ids above (6,950, 68,380, 78,940).
    - delete_rows, insert_rows and duplicate_rows (3 each) on records__rider: the row changes above.
    - schema_drift (1): the omitted loyalty column and its 3 notices.
-   - drop_events, freeze_series and shift_sim_time on trip history, and shift_sim_time on driver history: versions. A trip's `status` and `state__trip` change at one instant and share an entry, so losing one of them seldom removes an entry, and a collided one makes an entry of its own: 50 more trip updates. The 13 collided driver changes leave the count as it is. drop_events' 98 rider `name` drops show nowhere: source does not audit riders, and the name on each rider is as in clean.
-   - distort_intervals (3 interval_gap on membership__trip__roles__bound): the 3 changed trip_parties rows.
+   - drop_events, freeze_series and shift_sim_time on trip history, and shift_sim_time on driver history: versions. The log audits a trip's state__trip alone (as `status`), so each of its 136 lost changes (71 dropped, 65 frozen) shows: 121 remove an update, and 15, a trip's first state, leave a create without a status. The collisions leave the count as it is, and what hit the producer's status property (33 frozen, 41 collided) shows nowhere. The 13 collided driver changes leave the count as it is. drop_events' 98 rider `name` drops show nowhere: source does not audit riders, and the name on each rider is as in clean.
+   - distort_intervals (3 interval_gap on membership__trip__roles__bound): the 3 changed trip_drivers rows.
 4. **Not carried.** dangle_reference, mispoint_reference and mistype_reference (3 each) target records__engine__decision's prop__subject, which this config does not ship (the answer key ships it as pickup_assignments).
 5. **Coverage.** 10 of the 13 operations reach the export.
 6. **Flags.** riders' rows exceed its distinct id, from the defects above. The others are the clean ones.

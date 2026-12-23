@@ -42,11 +42,11 @@ dimensional:
         grain: membership
         kind: bed                      # the owner: a unit-capacity type
         property: capacity__holders    # the engine-written service collection
-      key: [bed_id, join_index]        # the contract's membership row key
+      key: [bed_id, sequence_number]        # the contract's membership row key
       columns:
         - name: bed_id
           from: record_id
-        - name: join_index
+        - name: sequence_number
           from: join_index
         # The member bound in the interval: the patient holding the bed
         - name: patient_id

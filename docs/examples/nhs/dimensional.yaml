@@ -58,7 +58,7 @@
 #   alone.
 # - Queues: engine__queue holds 12 queues, one per consultant specialty (7,
 #   obstetrics and gynaecology's 501 among them) and one per ward specialty (5), each by `priority`. dim_specialty_queue
-#   names them by what they are waited for and the specialty that shares them. The
+#   names each by what its patients wait for and the specialty that shares them. The
 #   capacity__queue reference on consultant and ward is stamped once at
 #   creation and adds nothing main_specialty does not say: left off the dims.
 # - Waits: engine__queue.waiters (42 rows) is fact_specialty_queue_wait, one row
@@ -394,7 +394,7 @@ dimensional:
         - {name: specialty_queue_id, from: record_index}
         - name: waiting_for
           from: prop__serves
-          description: "What the queue waits for: consultant (a consultant of the specialty) or ward (a bed on a ward of the specialty)."
+          description: "What its patients wait for: consultant (a consultant of the specialty) or ward (a bed on a ward of the specialty)."
         - name: main_specialty
           from: prop__shared__main_specialty
           description: "The specialty whose consultants or wards share this queue; joins dim_consultant.main_specialty or dim_ward.main_specialty."
@@ -765,7 +765,7 @@ dimensional:
         - {name: patient_id, fk: {to: dim_patient, via: membership, member_field: subject}}
         - name: allocation_reason
           from: elem__on_acquired_rule
-          description: "What the patient waits for a consultant or a bed to do, as <pathway>:<step>:<action>: the same value fact_consultant_allocation.allocation_reason and the hold it becomes carry."
+          description: "The step the patient takes once the consultant or the bed is theirs, as <pathway>:<step>:<action>: the same value fact_consultant_allocation.allocation_reason and the hold it becomes carry."
         - name: priority
           from: elem__priority
           description: "The priority frozen at enqueue, by which the queue's priority rule promotes (sickest first)."
@@ -825,7 +825,7 @@ dimensional:
     # ---- pathway journeys ------------------------------------------------------
     - name: fact_pathway_state
       role: fact
-      description: "One row per interval a patient held one state of one care pathway: (patient_id, pathway_type, pathway_number) is one time through a pathway (one attendance, spell or referral), and a care fact joins it on patient_id and pathway_number plus the pathway its decision types imply."
+      description: "One row per interval a patient held one state of one care pathway: (patient_id, pathway_type, pathway_number) is one pass through a pathway (one attendance, spell or referral), and a care fact joins it on patient_id and pathway_number plus the pathway its decision types imply."
       source:
         grain: journey
         kind: patient

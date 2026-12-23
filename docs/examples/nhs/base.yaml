@@ -414,7 +414,7 @@ base:
         ref_index__subject: Integer key of that patient; join to patients.patient_key.
         prop__lifecycle: The care pathway that recorded the event.
         prop__run: >-
-          Which time through that pathway for this patient, from 1: patient,
+          Which pass through that pathway for this patient, from 1: patient,
           pathway and pathway_number together are one attendance, spell or
           referral.
         prop__decision_type: The kind of event (ed_arrival, triage, ...).

@@ -111,7 +111,7 @@
 #   row: a request that finds nobody free waits) is not shipped.
 # - clinical_events: one immutable row per decision a pathway made: id, when
 #   (occurred_at), whose (patient_id), which pathway (the lifecycle name),
-#   which time through it (pathway_number, the lifecycle's run), and event_type
+#   which pass through it (pathway_number, the lifecycle's run), and event_type
 #   (the decision type, 30 of them). Rows per pathway: ed_attendance 34,159,
 #   patient_intake 17,333, inpatient_spell 16,622, diagnostic_request 15,872,
 #   surgical_pathway 11,108, outpatient_pathway 10,777, cancer_pathway 9,285,
@@ -389,7 +389,7 @@ source:
           The care pathway that recorded the event (ed_attendance,
           inpatient_spell, outpatient_pathway, ...).
         prop__run: >-
-          Which time through that pathway for this patient, from 1: patient_id,
+          Which pass through that pathway for this patient, from 1: patient_id,
           pathway and pathway_number together are one attendance, spell or
           referral.
         prop__decision_type: The kind of event (ed_arrival, triage, ...).

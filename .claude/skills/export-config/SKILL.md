@@ -699,7 +699,7 @@ by the shape of a name.
 - **A collection is a fact at membership grain.** One row per interval: who waited
   (`engine__queue.waiters`), who held what (`<type>.capacity__holders`), who was
   bound into which role (`<type>.roles__bound`, narrowed by `elem__role_name`). Key it
-  on the contract's row key, the owner plus `join_index`. Its member reaches a dim
+  on the contract's row key, the owner plus `join_index`, shipped as `sequence_number`. Its member reaches a dim
   through `fk: {via: membership}`; **its owner reaches a dim through
   `fk: {via: reference}`**, never a plain `from: record_id`, which ships the raw
   engine id and joins nothing keyed on an election (§ Per mode, `keys:`). An
@@ -707,7 +707,7 @@ by the shape of a name.
   own when the kind holds several records a query tells apart. When the census
   counts one (every unit shares one queue), that dim is a single row and its fk the
   same value on every wait: leave the owner out, key the fact on the member and its
-  join instant, and keep `join_index` as a column (it is the queue's join order, so
+  join instant, and keep `join_index` as `sequence_number` (it is the queue's join order, so
   a FIFO check compares it with the leave order); the header says why. The pattern is `examples/recipes/fact-from-membership/config.yaml`; a fact's
   FK through a role binding is `examples/recipes/fact-fk-via-membership/config.yaml`
   with `where: {elem__role_name: <role>}` on the `fk`. A `where` value may be a
@@ -758,11 +758,11 @@ by the shape of a name.
       - name: fact_bed_stay                 # one row per interval of a collection
         role: fact
         source: {grain: membership, kind: bed, property: capacity__holders}
-        key: [bed_id, join_index]
+        key: [bed_id, sequence_number]
         columns:
           - name: bed_id                    # the owner, rendered by its dim's election
             fk: {to: dim_bed, via: reference}
-          - {name: join_index, from: join_index}
+          - {name: sequence_number, from: join_index}
           - name: patient_id                # the member
             fk: {to: dim_patient, via: membership, member_field: subject}
           - {name: admitted_at, from: joined_sim_time}
@@ -770,11 +770,11 @@ by the shape of a name.
       - name: fact_bed_wait
         role: fact
         source: {grain: membership, kind: engine__queue, property: waiters}
-        key: [bed_queue_id, join_index]
+        key: [bed_queue_id, sequence_number]
         columns:
           - name: bed_queue_id
             fk: {to: dim_bed_queue, via: reference}
-          - {name: join_index, from: join_index}
+          - {name: sequence_number, from: join_index}
           - name: patient_id
             fk: {to: dim_patient, via: membership, member_field: subject}
           - {name: queued_at, from: joined_sim_time}
@@ -1011,7 +1011,7 @@ every count from step 1's reports run on the recipe fixture (which has no
 # - engine__queue (2 rows; the values report: one serves bed, one serves team):
 #   dim_bed_queue, narrowed to prop__serves = bed (1 row), so the queue that
 #   fact_bed_wait's owner fk lands on has a domain name.
-# - bed.capacity__holders (1 row): fact_bed_stay, keyed (bed_id, join_index).
+# - bed.capacity__holders (1 row): fact_bed_stay, keyed (bed_id, sequence_number).
 # - engine__queue.waiters (2 rows, 2 distinct patients of 2 records): fact_bed_wait.
 #   Here every admitted patient queued; on a world where some are served at once,
 #   this is the conditional wait only.

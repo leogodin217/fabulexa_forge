@@ -31,8 +31,8 @@
 # is cancelled every seat closes into offboarded.
 #
 # NAME MAPPING. The inherited-complex-query track (fabulexa_complex_queries)
-# queries twelve warehouse names plus the custom_tier supplement. Ten names
-# are kept and two renamed; the company is the one commercial record, so the account tables
+# queries twelve warehouse names plus the custom_tier supplement. Eleven
+# are kept and one renamed (fact_lifecycle_interval); the company is the one commercial record, so the account tables
 # read it too.
 #
 #   name                      verdict    rows     source
