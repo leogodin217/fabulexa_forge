@@ -5,11 +5,13 @@ with winter instants. `seen` is constant; `due` is tracked and changes once, a
 day in. The producer's `history` texts are in UTC.
 
 - Base, source and type-2 tables, the history facts, the event log, a stream and
-  tier-1 playback give each instant New York's offset for its date.
+  tier-1 playback give each instant New York's offset for its date. A history
+  fact's `value` is typed: it prints as the property's records cell does.
 - A stream's zone does not depend on an `instant` election on another column.
 - Replaying tier-1 events gives the snapshot's text; with no anchor both are UTC.
 - A `where` element without an offset is read in the anchor's zone.
-- A `history` text the type cannot read is shown as it is in every text place.
+- A `history` text the type cannot read is shown as it is in every text place
+  and is NULL in every typed place, a history fact's `value` among them.
 """
 
 from __future__ import annotations
@@ -68,8 +70,8 @@ _DUE_CELL = {
 }
 """`_STORED` as a CSV prints a typed column in New York."""
 
-_DUE_TEXTS: Cells = {visit: [_SEEN_TEXT[visit], _DUE_TEXT[visit]] for visit in _STORED}
-"""`due` from creation, then from the change, as a text place prints it."""
+_DUE_CELLS: Cells = {visit: [_SEEN_CELL[visit], _DUE_CELL[visit]] for visit in _STORED}
+"""`due` from creation, then from the change, as a CSV prints a typed column."""
 
 
 @pytest.fixture
@@ -283,10 +285,11 @@ def test_a_type2_version_prints_the_zone(emit_dir: Path, tmp_path: Path) -> None
 def test_a_history_fact_prints_the_zone(
     emit_dir: Path, tmp_path: Path, grain: str
 ) -> None:
-    """A history fact's `value` prints in it, not as the producer wrote it."""
+    """A history fact's `value` is the instant the records cell holds, printed
+    as the records cell is: in New York, not as the producer wrote it."""
     rows = _export(emit_dir, _history_fact(grain, None), tmp_path / "out")["fact_due"]
 
-    assert _by_visit(rows, "due") == _DUE_TEXTS
+    assert _by_visit(rows, "due") == _DUE_CELLS
 
 
 @pytest.mark.parametrize("grain", ["history_point", "history_interval"])
@@ -298,7 +301,7 @@ def test_a_history_fact_selects_by_the_typed_value(
 
     rows = _export(emit_dir, config, tmp_path / "out")["fact_due"]
 
-    assert _by_visit(rows, "due") == {"a0": [_DUE_TEXT["a0"]]}
+    assert _by_visit(rows, "due") == {"a0": [_DUE_CELL["a0"]]}
 
 
 # ---------------------------------------------------------------------------
@@ -471,8 +474,8 @@ def test_tier1_replay_equals_the_snapshot(
 def test_an_unreadable_text_is_itself_in_text_and_null_when_typed(
     emit_dir: Path, tmp_path: Path
 ) -> None:
-    """The stream, the log, a history fact and tier 1 show the text; base at a
-    horizon shows NULL. The closing event shows the records cell."""
+    """The stream, the log and tier 1 show the text; a history fact and base at
+    a horizon show NULL. The closing event shows the records cell."""
     execute(
         emit_dir,
         "UPDATE history SET value = 'soon'"
@@ -497,7 +500,7 @@ def test_an_unreadable_text_is_itself_in_text_and_null_when_typed(
     assert [i["due"] for _, i in images if i["record_id"] == "a0"] == shown
     assert [i["prop__due"] for i in played if i["record_id"] == "a0"] == shown
     assert _log_changes(log)["a0"][1] == {"due": [_SEEN_TEXT["a0"], "soon"]}
-    assert _by_visit(fact["fact_due"], "due")["a0"] == [_SEEN_TEXT["a0"], "soon"]
+    assert _by_visit(fact["fact_due"], "due")["a0"] == [_SEEN_CELL["a0"], ""]
     assert {row["record_id"]: row["prop__due"] for row in snapshot} == {
         "a0": "soon",
         "a1": _DUE_TEXT["a1"],

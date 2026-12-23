@@ -76,6 +76,7 @@ from fabulexa_forge.exporters.dimensional.fk import (
     check_fk_target_is_dim,
 )
 from fabulexa_forge.exporters.dimensional.grains import (
+    HISTORY_TEXT_COLUMN,
     build_grain_count_sql,
     build_grain_sql,
 )
@@ -271,18 +272,19 @@ def _history_backed_column(
     Returns:
         On the records grain, the column's own source: the one it carries
         (`resolve_carried_source_column`) or an `elapsed` end bound. On a
-        history grain, its property's column for an `elapsed` whose end bound
-        is `value`; a carried `value` is the text itself. None otherwise.
+        history grain, its property's column for a column that carries
+        `value` or an `elapsed` whose end bound is `value`. None otherwise.
     """
     source = table_decl.source
     elapsed = None if col_decl.derived is None else col_decl.derived.elapsed
+    read = (
+        resolve_carried_source_column(col_decl)
+        if elapsed is None
+        else elapsed.end_source
+    )
     if source.grain == "records":
-        if elapsed is not None:
-            return elapsed.end_source
-        return resolve_carried_source_column(col_decl)
-    if source.grain not in ("history_point", "history_interval"):
-        return None
-    if elapsed is None or elapsed.end_source != "value":
+        return read
+    if source.grain not in ("history_point", "history_interval") or read != "value":
         return None
     return f"prop__{source.property}"
 
@@ -302,7 +304,9 @@ def _uncastable_sites(
 
     Each counts the table's output rows whose own value cannot be read: a
     type-2 table's version rows (`build_scd2_unreadable_count_sql`); a
-    history grain's rows under an `elapsed` whose end bound is `value`; and,
+    history grain's rows, by the `history` text behind `value`
+    (`HISTORY_TEXT_COLUMN`), for a column carrying `value` or an `elapsed`
+    whose end bound is `value`; and,
     when the records cells are themselves reconstructed
     (`reconstructed_at`), a records table's rows by the record's value at
     that instant. A table narrowed to no row gives none.
@@ -346,7 +350,9 @@ def _uncastable_sites(
             )
         else:
             if source.grain != "records":
-                unreadable = read_history_value('"_grain"."value"', sql_type).unreadable
+                unreadable = read_history_value(
+                    f'"_grain"."{HISTORY_TEXT_COLUMN}"', sql_type
+                ).unreadable
             elif reconstructed_at is not None:
                 unreadable = unreadable_at_condition(
                     sidecar, fork_path, source.kind, prop, reconstructed_at, "_grain"

@@ -66,8 +66,8 @@ what the place holds.
 
 | The place holds | An unreadable value renders | Counted |
 |---|---|---|
-| a typed column: base at a horizon, a source state table in a window, a type-2 version, a type-1 dimensional column at a drip's horizon, the truncated tape behind drips and shaped playback, the end bound of an `elapsed` over a history grain's `value` | NULL | `history-value-uncastable` |
-| text: the event log's `changes`, a streamed field, a history-grain fact's `value`, tier-1 playback | the text itself, under a `decimal` or `instant` election too | no |
+| a typed column: base at a horizon, a source state table in a window, a type-2 version, a type-1 dimensional column at a drip's horizon, the truncated tape behind drips and shaped playback, a history-grain fact's `value`, the end bound of an `elapsed` over it | NULL | `history-value-uncastable` |
+| text: the event log's `changes`, a streamed field, tier-1 playback | the text itself, under a `decimal` or `instant` election too | no |
 | an elected rendering of a typed column (`decimal`, `value_map`, `timestamp`) | as the election treats NULL | once, for the column |
 | the run number of a `journey` grain | no row: the grain is runs of 1 or more, and this is not one | no |
 | the start bound of an `elapsed` | NULL, which the earliest-start rule skips | no |
@@ -81,7 +81,11 @@ scope).
   base, source, dimensional and a stream show one number, the one
   `CAST(price AS DECIMAL(10, 2))` gives over the unrounded export.
 - **Type-2 version boundaries come from the text**, so two different unreadable values are two
-  versions, each NULL.
+  versions, each NULL. So do a `history_interval` fact's intervals.
+- **A history-grain fact's `value` has its property's type** on any bundle: its grain names one
+  property, so the type is known. On a clean bundle a `BIGINT`'s and a `DOUBLE`'s CSV cell is
+  the producer's text byte for byte; any other type's prints as its records cell does
+  ([`writers.md`](writers.md) § Pinned text forms), a `BOOLEAN` as `True` / `False`.
 - **At the tape's end a snapshot reads the records cells**, so the NULL is gone there, and a
   type-2 table shows the closing version that restores the cell
   ([`derivations.md`](derivations.md) § The tape's end and reconciliation). An unreadable
@@ -100,7 +104,7 @@ on any bundle ([`notices.md`](notices.md)):
 
 ```
 table 'dim_team' column 'headcount': 2 reconstructed value(s) of team.headcount are not a BIGINT,
-so they render NULL. The event log, a stream and a history-grain fact carry the text
+so they render NULL. The event log and a stream carry the text
 ```
 
 The count is taken over the compiled table's own `FROM`, joins and row selection, so it equals
@@ -110,7 +114,7 @@ unreadable value at all, and a column is counted only for those; a compile that 
 no typed property runs no scan. Over security-logs' 903,617 rows the scan takes 12 ms.
 
 In the typed column alone, an unreadable value, a lost one and one that never existed are all
-NULL. They differ wherever `history` is shown as text: the log, the stream or the fact has an
+NULL. They differ wherever `history` is shown as text: the log or the stream has an
 entry with the bad text at that instant, or has no entry. The answer key settles it.
 
 ### Carriage: no type lost between two databases

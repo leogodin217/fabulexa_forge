@@ -374,6 +374,33 @@ def history_value_type(sidecar: "Sidecar", kind: str, property_name: str) -> str
     )
 
 
+def history_grain_value_type(
+    source: "SourceDecl", sidecar: "Sidecar", column: str
+) -> str | None:
+    """The type a history grain's `value` has on the grain's surface.
+
+    The grain reads its `history` text as the property's declared type
+    (`history_value_type`), so every column over `value` (a carry, an
+    election, a `value_map`'s literals, a derived-source gate) sees that type.
+
+    Args:
+        source: The table's grain source.
+        sidecar: The open emit's sidecar.
+        column: A grain-surface column name.
+
+    Returns:
+        The property's declared type for `value` on a history grain; None for
+        any other column or grain.
+
+    Raises:
+        ExportError: The kind's records table is not in the sidecar.
+    """
+    if column != "value" or source.grain not in ("history_point", "history_interval"):
+        return None
+    assert source.property is not None, "a history grain carries its property"
+    return history_value_type(sidecar, source.kind, source.property)
+
+
 def history_value_condition(
     source: "SourceDecl", sidecar: "Sidecar", value_column: str
 ) -> str | None:
@@ -878,7 +905,14 @@ def build_column_expr(
             # Resolve source column type for WHEN predicate literal typing
             source_col_type = "VARCHAR"
             if sidecar is not None and source_table_name is not None:
-                source_col_type = resolve_source_column_type(
+                grain_type = (
+                    None
+                    if table_decl is None
+                    else history_grain_value_type(
+                        table_decl.source, sidecar, derived.value_map.from_
+                    )
+                )
+                source_col_type = grain_type or resolve_source_column_type(
                     sidecar,
                     source_table_name,
                     derived.value_map.from_,
