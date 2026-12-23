@@ -1560,9 +1560,22 @@ def register_render_functions(conn: "duckdb.DuckDBPyConnection") -> None:
     from duckdb.functional import PythonUDFType
     from duckdb.typing import VARCHAR
 
+    # Lambdas, because DuckDB evaluates a function's annotations and tries each
+    # as a type name: slow when quoted, a NameError when not (`pa` is imported
+    # for type checking only). It also counts the parameters, so no `*args`.
     functions: tuple[tuple[str, Callable[..., pa.Array], int], ...] = (
-        (_JSON_KEYS_FUNCTION, _published_json_texts, 4),
-        (_JSON_KEPT_FUNCTION, _kept_json_texts, 2),
+        (
+            _JSON_KEYS_FUNCTION,
+            lambda payloads, selections, column_labels, table_labels: (
+                _published_json_texts(payloads, selections, column_labels, table_labels)
+            ),
+            4,
+        ),
+        (
+            _JSON_KEPT_FUNCTION,
+            lambda payloads, keeps: _kept_json_texts(payloads, keeps),
+            2,
+        ),
     )
     for name, function, arity in functions:
         held = conn.execute(

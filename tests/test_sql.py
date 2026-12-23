@@ -28,6 +28,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import functools
+import inspect
 import random
 import re
 from collections import Counter
@@ -35,6 +36,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING
+from unittest.mock import Mock
 
 import duckdb
 import pytest
@@ -1715,6 +1717,24 @@ def test_one_call_serves_many_rows_and_equal_payloads_once(
     for batch, cell in batched.items():
         assert 0 < calls[batch] <= 1000
         assert 0 < calls[cell] <= 4 * calls[batch]
+
+
+def test_registered_functions_carry_no_annotations() -> None:
+    """DuckDB reads no annotation off a registered function. It evaluates each
+    one it finds and tries it as a type name, about 17 ms apiece at every open,
+    or a NameError for a name imported for type checking only."""
+    conn = Mock(spec=["create_function", "execute"])
+    conn.execute.return_value.fetchone.return_value = None
+
+    register_render_functions(conn)
+
+    functions = [call.args[1] for call in conn.create_function.call_args_list]
+    assert len(functions) == 2
+    for function in functions:
+        signature = inspect.signature(function)
+        assert signature.return_annotation is inspect.Signature.empty
+        for parameter in signature.parameters.values():
+            assert parameter.annotation is inspect.Parameter.empty
 
 
 def test_register_render_functions_twice_on_one_database(tmp_path: Path) -> None:
