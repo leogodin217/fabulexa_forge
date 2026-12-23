@@ -5,7 +5,7 @@ sprint: forge-perf
 parent_branch: forge-perf
 baseline_sha: b0b1992a
 started: 2026-12-22
-current_phase: 0
+current_phase: 1
 tier: standard
 capabilities:
   - reader: [staged-relations]
@@ -26,7 +26,7 @@ gates:
 # No demo files (control 2026-12-22, standard tier): each phase's tests are its evidence.
 phases:
   0:
-    status: pending
+    status: complete
     name: "The cost kit in forge"
   1:
     status: pending
