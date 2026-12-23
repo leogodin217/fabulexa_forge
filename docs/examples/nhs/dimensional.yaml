@@ -721,7 +721,7 @@ dimensional:
         - {name: consultant_id, fk: {to: dim_consultant, via: reference}}
         - name: caseload
           from: value
-          description: "Patients held over this interval. Exported as VARCHAR (the history value verbatim): cast it to compare with dim_consultant.case_capacity."
+          description: "Patients held over this interval, a BIGINT (the property's declared type): compare it with dim_consultant.case_capacity."
         - {name: entered_at, derived: {timestamp: {source: sim_time}}}
         - {name: entered_date_key, date_ref: {source: sim_time}}
         - name: exited_at

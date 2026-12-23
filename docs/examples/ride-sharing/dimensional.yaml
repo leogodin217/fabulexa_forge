@@ -289,7 +289,7 @@ dimensional:
           description: "The driver; joins dim_driver.driver_id."
         - name: busy
           from: value
-          description: "Trips the driver held over the interval: '1' busy, '0' free. Exported as VARCHAR (the history value verbatim)."
+          description: "Trips the driver held over the interval: 1 busy, 0 free. A BIGINT (the property's declared type)."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the interval began."

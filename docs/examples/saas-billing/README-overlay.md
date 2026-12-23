@@ -171,9 +171,8 @@ of the inherited query should be able to say which one it implements.
 - `fact_account_engagement` is a health signal, not a billing input: no
   stage reads it. Its rows are intervals of one score; the score on a day is
   the row whose `[score_from, score_to)` contains it. `engagement_score` is
-  text (the history value verbatim): cast it before comparing or averaging,
-  and expect NULL on each company's first interval, before its first daily
-  roll-up.
+  a `DOUBLE`; expect NULL on each company's first interval, before its first
+  daily roll-up.
 
 ## table: custom_tier
 

@@ -103,8 +103,8 @@
 #            76 per company) is the daily health roll-up, a timeline, not a
 #            term: on dim_account_terms it would start ~19 versions per
 #            company that change no price. It ships as the interval fact
-#            fact_account_engagement; its score is the history value as text
-#            (cast it to DOUBLE), NULL on each company's first interval, from
+#            fact_account_engagement; its score is a DOUBLE (its property's
+#            declared type), NULL on each company's first interval, from
 #            sign-up to the first roll-up (533 rows). Lifecycles are facts
 #            too: the account lifecycle (7,366 intervals: onboarding 533,
 #            active 3,214, reviewed 2,691, credit_issued 370, cancelling 284,
@@ -642,8 +642,8 @@ dimensional:
         - name: engagement_score
           from: value
           description: >-
-            The published score as text (cast to DOUBLE to compute); NULL on
-            the company's first interval, before the first daily roll-up.
+            The published score, a DOUBLE (the property's declared type); NULL
+            on the company's first interval, before the first daily roll-up.
         - name: score_from
           derived: {timestamp: {source: sim_time}}
           description: Time the roll-up published this score.

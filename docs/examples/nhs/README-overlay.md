@@ -542,9 +542,9 @@ admission waits, 0 on the others.
   days, the others never), so utilisation tops out at 100%; that is how
   the operations fell, not a limit the data enforces, so a utilisation
   query must not cap at 100% or treat a figure above it as an error.
-- **Text that looks numeric.** `fact_consultant_caseload.caseload`,
-  `dim_patient.imd_decile` and `dim_patient.comorbidity_count` are
-  `VARCHAR`: cast before aggregating or comparing. Sorted as text, decile
+- **Text that looks numeric.** `dim_patient.imd_decile` and
+  `dim_patient.comorbidity_count` are `VARCHAR`: cast before aggregating or
+  comparing. Sorted as text, decile
   `'10'` lands between `'1'` and `'2'`.
 - **`fact_fft_response` records changes of answer, not answers.** It is
   the patient's `fft_outcome` history, which records a value only when it

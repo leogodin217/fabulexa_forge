@@ -7,7 +7,8 @@ compile: the NULLs of the column, less those of records whose `history` value
 is itself NULL or absent.
 
 - Base at a horizon, a source window, type-1 and type-2 tables in a drip, a
-  one-shot type-2 table and an `elapsed` ending at a history grain's `value`
+  one-shot type-2 table, a history grain's `value` (read as the property's
+  declared type, NULL where its text cannot be) and an `elapsed` ending at it
   deliver one notice per column rendering an unreadable value, a value
   rendering (`decimal`, `value_map`, `timestamp`, `date_ref`, `elapsed`) as
   much as a plain column. So does a tier-2 ask.
@@ -556,17 +557,23 @@ def test_elapsed_to_a_history_value_counts_its_unreadable_ends(
     damaged: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], grain: str
 ) -> None:
     """An `elapsed` ending at `value` counts the rows whose own value cannot
-    be read; the carried `value` is the text and draws no notice."""
+    be read, by the text behind the typed `value`; the carried `value` is
+    NULL on those rows and counts them too."""
     config = dimensional_config([elapsed_fact(grain, "sim_time", "value")])
     out = tmp_path / "out"
 
     notices = delivered_notices(export(damaged, config, out, ONE_SHOT, capsys))
 
     rows = read_rows(out, "fact")
-    unreadable = [row for row in rows if row["value"] == "no such value"]
-    nulls = [row for row in rows if row["took"] is None and row["value"] is not None]
-    assert nulls == unreadable
-    assert notices == [("fact", "took", len(nulls))] == [("fact", "took", 2)]
+    damage = DAMAGE["qty"]
+    nulls = sorted((row["id"], row["at"]) for row in rows if row["value"] is None)
+    assert nulls == sorted(
+        (gadget, CHANGED_AT) for gadget in (*damage.unreadable, damage.null)
+    )
+    assert [(row["id"], row["at"]) for row in rows if row["took"] is None] == [
+        (row["id"], row["at"]) for row in rows if row["value"] is None
+    ]
+    assert notices == [("fact", "value", 2), ("fact", "took", 2)]
 
 
 @_DAMAGED
@@ -574,14 +581,20 @@ def test_elapsed_from_a_history_value_draws_none(
     damaged: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """An unreadable start is skipped for an earlier readable one: g0 and g3
-    show no NULL, and no notice counts them."""
+    show no NULL `took`, and no notice counts them; only the carried `value`,
+    NULL where its text cannot be read, draws its notice."""
     config = dimensional_config([elapsed_fact("history_point", "value", "sim_time")])
     out = tmp_path / "out"
 
     lines = export(damaged, config, out, ONE_SHOT, capsys)
 
-    assert all(row["took"] is not None for row in read_rows(out, "fact"))
-    assert delivered_notices(lines) == []
+    rows = read_rows(out, "fact")
+    assert all(row["took"] is not None for row in rows)
+    damage = DAMAGE["qty"]
+    assert sorted((row["id"], row["at"]) for row in rows if row["value"] is None) == (
+        sorted((gadget, CHANGED_AT) for gadget in (*damage.unreadable, damage.null))
+    )
+    assert delivered_notices(lines) == [("fact", "value", 2)]
 
 
 # ---------------------------------------------------------------------------
@@ -656,8 +669,9 @@ def test_count_is_of_the_rows_the_selection_keeps(
 def test_history_fact_whose_selection_leaves_the_rows_out_draws_none(
     two_qty: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A history grain's `where` over `value` keeps the two creations only, so
-    neither unreadable row is counted."""
+    """A history grain's `where` over `value` keeps the two creations only, read
+    as BIGINTs, so neither unreadable row is counted and the typed `value`
+    draws no notice."""
     fact = elapsed_fact(
         "history_point", "sim_time", "value", where={"value": ["5", "6"]}
     )
@@ -666,7 +680,7 @@ def test_history_fact_whose_selection_leaves_the_rows_out_draws_none(
     lines = export(two_qty, dimensional_config([fact]), out, ONE_SHOT, capsys)
 
     values = [(row["id"], row["value"]) for row in read_rows(out, "fact")]
-    assert values == [("g0", "5"), ("g1", "6")]
+    assert values == [("g0", 5), ("g1", 6)]
     assert delivered_notices(lines) == []
 
 
@@ -854,8 +868,8 @@ def test_text_reaches_stderr(
 
     assert [line for line in lines if "headcount" in line] == [
         "notice: table 'dim_team' column 'headcount': 2 reconstructed value(s) of"
-        " team.headcount are not a BIGINT, so they render NULL. The event log, a"
-        " stream and a history-grain fact carry the text"
+        " team.headcount are not a BIGINT, so they render NULL. The event log and"
+        " a stream carry the text"
     ]
 
 
@@ -1100,8 +1114,8 @@ def statements(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         pytest.param(
             dimensional_config([elapsed_fact("history_point", "value", "sim_time")]),
             (),
-            0,
-            id="history-text-only",
+            1,
+            id="history-value",
         ),
     ],
 )
