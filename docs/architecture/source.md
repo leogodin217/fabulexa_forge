@@ -588,8 +588,14 @@ election from the tables, so an audited property that no table emits shows its w
 **Render elections inside `changes`.** A render-elected property — every
 election kind, the temporal spellings included — carries its elected text
 form in its `[old, new]` entries, inherited from the kind's declared tables
-under the per-kind agreement rule (`ElectionKindConflict`); a kind audited
-with no declared table renders raw codec text. The log applies each
+under the per-kind agreement rule (`ElectionKindConflict`). An events source
+may elect for itself: its own `render`, keyed by audited bare name as its
+`rename` is (`due_on: {instant: timestamp}`; an element-field name on a
+membership source), takes the typed forms a table's does, checked by the same
+rules with the same messages. It is how a log exported without its kind's
+tables reads as those tables would. A property with no election anywhere
+renders raw codec text: an instant is nanoseconds since the tape began. The
+log applies each
 rendering authority to the folds' codec strings cast back to their declared
 source types, at the same site key election renders reference entries; the
 export-time guards (parse mismatch, decimal overflow, the JSON payload
@@ -600,6 +606,37 @@ temporal text is pinned to the writers' per-type forms. The full reach rule,
 its scoping to what the log renders, and the pinned forms:
 [`value-rendering-elections.md`](value-rendering-elections.md) § Event-log
 and after-image reach.
+
+**One rendering per property.** The declaring parties of an audited property
+are every declared table of its kind that publishes it and every source of
+that kind (or `(kind, property)` membership) that elects it:
+
+| Tables publishing the property | Sources electing it | `changes` rendering |
+|---|---|---|
+| None | None | Raw codec text |
+| None | One or more, all identical | The sources' election, for every source of the kind (a silent source takes it) |
+| One or more, all electing identically | None | The tables' election (as before a source could elect) |
+| One or more, all electing identically | One or more, identical to the tables' | That election |
+| Any | Any, with two parties differing — a source electing beside a silent publishing table included | `ElectionKindConflict`, naming the two parties (a table by name, a source as `events source #<n>`) |
+
+A silent source takes what the other parties agree; a silent publishing table
+asserts the raw form, as it always has, so a log may not elect what a table
+beside it shows raw. A table that leaves the property out (`columns`,
+`ignore`) is no party.
+
+**An instant left raw draws a notice.** When the sidecar declares an audited
+property an instant and no election renders it, the plan emits one
+`instant-written-as-nanoseconds` notice per source and property: `events
+'<log>', events source #<n> (kind '<kind>'): property '<p>' is an instant and
+no render elects it, so its changes entries are raw nanoseconds since the tape
+began; add render: {<p>: {instant: timestamp}} to the source` — or, when a
+declared table publishes the property, `add render: {prop__<p>: {instant:
+timestamp}} to table '<t>'`, since the table must elect it. The only instant
+the sidecar declares among payload properties is a lifecycle's
+`prop__entered__<L>` (`engine_written: lifecycle_entered`), audited only where
+a scenario tracks it. An author's instant and a length of time are both BIGINT
+`unit: ns`, so forge cannot tell them apart and says nothing of either; the
+`source-log-render` recipe shows the election an author writes.
 
 **Identity semantics.** `(item_type, item_id)` names the **audited item** — the
 polymorphic-reference idiom: the record for a records source, the owner's
@@ -1002,11 +1039,14 @@ spills — `FABULEXA_FORGE_DUCKDB_THREADS` and `FABULEXA_FORGE_DUCKDB_MEMORY_LIM
 are the levers on a memory-constrained host ([`reader.md`](reader.md) § DuckDB
 resources). The driver is the event log's after-image width — an events source's
 audited columns, not its rows — and within it the previous-after-image `LAG` and
-`changes` JSON stage. Measured on the security-logs emit (whose `host` type carries
-the widest lifecycle after-image) at the defaults (THP `madvise`): an authored
-source export peaks at 2.56 GiB and `init`'s unedited proposal (every engine kind
-active, `decision` 438,499 rows) at 2.65 GiB (2026-12-11, THP `madvise`); on nhs,
-1.26 GiB and 1.35 GiB (the latter before `init` proposed engine kinds active). A windowed export's peak is per window (§ Incremental
+`changes` JSON stage. The log is built one source at a time: each source's arm
+(its fold, `LAG` and `changes` assembly) is a statement of its own, staged into one
+table — created from the first arm, each later arm inserted — and `id` is numbered
+over the staged rows ([`exporters/source/events.py`](../../src/fabulexa_forge/exporters/source/events.py)
+`_build_numbered_log_sql`). So the peak is the widest source's arm, never every
+arm planned at once. Measured on Cascade's source export when the staging landed
+(forge-perf, one run each, output identical): 2.65 GiB to 1.80 GiB, the log's own
+stage 2.68 GiB to 1.5 GiB. A windowed export's peak is per window (§ Incremental
 composition).
 
 ### Delivery
@@ -1374,7 +1414,7 @@ untouched. The required `title` is proposed from the emit's scenario name
 | Each type, in type-name order | One **active** state table: `name: <type>`, `kind: <type>`, with the type's description as a comment; on a multi-origin type, a comment listing each origin id with its form and name and noting that `where` can split by `origin`, then, under the stub, the sentence saying why `origin` and `origin_number` are left out and a commented `columns:` line naming them and the default projection (less what the stub's `ignore:` drops), which loads uncommented ([`origin-columns.md`](origin-columns.md)); on a zero-row type, a comment saying it has no rows in this emit |
 | Each engine kind, in name order, after the types | One **active** state table named for the kind without the contract's engine namespace (`engine__decision` → `name: decision`, `kind: engine__decision`: every engine kind's name is `engine__` plus its name), headed by the kind's registry description; on a zero-row kind, the no-rows comment |
 | Each collection — owners in the order above (types, then engine kinds), each owner's collections in registry order | One junction table, **commented out**, its `name` left for the author, the table's description beside it (every collection is engine-written) |
-| ≥ 1 kind with an active table and a class-`tracked` property | One `events` stub named `versions`, one active source entry per such kind — types, then engine kinds — an engine kind's carrying `item_type: <its table name>`; untracked kinds, collision-commented engine kinds and membership sources as commented-out entries (an engine kind's with its `item_type` line) |
+| ≥ 1 kind with an active table and a class-`tracked` property | One `events` stub named `versions`, under its `sources:` a comment naming a source's own `render` (the proposal elects nothing: the sidecar does not say which property is an instant), one active source entry per such kind — types, then engine kinds — an engine kind's carrying `item_type: <its table name>`; untracked kinds, collision-commented engine kinds and membership sources as commented-out entries (an engine kind's with its `item_type` line) |
 | No such kind | The `events` stub is emitted fully commented out, under a comment noting the emit's auditable history is lifecycle-only; uncommenting opts in |
 | Every kind | One `keys` entry per the key-election `init` contract ([`key-election.md`](key-election.md) § `init` proposals) |
 | A proposed name equal to an earlier active proposal's | The later one emitted commented-out under a comment naming the collision: an engine kind whose short name equals a type's (its table, and its `versions` source as a commented alternative), or the `versions` stub beside an active table named `versions` |
@@ -1546,7 +1586,7 @@ The rules below state *what* is rejected and *when*.
 | Validator | Rejects |
 |---|---|
 | `source_section_required` (`SourceConfig`) | A `mode: source` config declaring no output — no `tables` entry and no `events` block (two-sided with the other modes' sections; there is no bare zero-config dump) |
-| `table_shape` (`SourceTableDecl`) · `source_shape` (`SourceEventSourceDecl`) | Anything but exactly one of `kind` / `membership` per declaration; empty `name` / `columns` / `rename` / `only` / `ignore` (a table's or an events source's); non-distinct entries; non-distinct `rename` values; a table's `columns` and `ignore` together; an events source's `only` and `ignore` together; an events source's empty `item_type`; an events source's blank `description`; a `rename`, `where` or `state` mapping present-but-empty or carrying an empty key (and, for `rename`, an empty value); `state` on a membership declaration. Per-entry `where` and `state` value rules ride `PredicateValue` ([`row-predicates.md`](row-predicates.md)) and are reported at the offending entry's path |
+| `table_shape` (`SourceTableDecl`) · `source_shape` (`SourceEventSourceDecl`) | Anything but exactly one of `kind` / `membership` per declaration; empty `name` / `columns` / `rename` / `only` / `ignore` (a table's or an events source's); non-distinct entries; non-distinct `rename` values; a table's `columns` and `ignore` together; an events source's `only` and `ignore` together; an events source's empty `item_type`; an events source's blank `description`; a `rename`, `where`, `state` or (an events source's) `render` mapping present-but-empty or carrying an empty key (and, for `rename`, an empty value); `state` on a membership declaration. Per-entry `where` and `state` value rules ride `PredicateValue` ([`row-predicates.md`](row-predicates.md)) and are reported at the offending entry's path |
 | `events_shape` (`SourceEventsDecl`) | An empty log `name`; an empty `sources` list. The single log is structural — `events` is one optional field, never a list |
 | `table_source_exclusive` (`SourceConfig`) | Two `tables` entries sharing one `name` — the cross-declaration check the per-declaration validators cannot see |
 | `kind_labels_shape` (`SourceConfig`) | An empty `kind_labels` map; an empty key or value; two kinds mapping to one label |
@@ -1566,7 +1606,7 @@ for a `tables` entry, `events source #<n>` (1-based, declaration order) for an
 | `SourceWhereNotConstant` | Every `prop__<p>` key's `temporal_class` is `constant`; every `ref_kind__<p>` key's sibling's is | `tracked`: `"{owner}: where key '{key}' is temporal_class: tracked; under a horizon reconstruction its as-of and current values select different rows — row selection requires a constant column"`. `slice_only`: `"{owner}: where key '{key}' is temporal_class: slice_only; its past is unknowable, so row selection cannot read it"`. A `ref_kind__<p>` key's message names its sibling and the sibling's class |
 | `PredicateValueUncastable` / `PredicateValueOutsideDomain` / `PredicateSelectsNothing` | Every `where` and `state` element casts to its column's declared type and lies in its declared domain, on every unit; no `not_in` excludes a whole closed domain and `null` ([`selection-spine.md`](selection-spine.md) § The value check). The disjointness gate reuses the typed results | The config path (`source.tables[<name>].where.<key>`, `source.events.sources[<i>].state.<L>`), the element, the domain, its declared values and the close match |
 | `SourceTableMembershipUnknown` | Every `membership` reference resolves through the reader's membership locator | `"{owner}: no membership table for ({kind}, {property})"` |
-| `SourceColumnUnresolved` | Every `columns` / `ignore` / `rename` key resolves on the table's source surface — the projectable set, `origin`, `origin_number`, `ref_kind__<p>` and a junction's `join_index` included; a state table's identity column by its elected surface's contract name only, the junction owner column by its source name `record_id` whatever surface it carries; every `only` / `ignore` entry names a property (element field) of its source; an events source's `rename` key names an audited property (element field) of its source, surviving `only` / `ignore` narrowing; a state table's `ignore` entry names a column of the default set (`origin` / `origin_number` are refused there) | `"{owner}: '{entry}' not a column of its source"` (the unrendered-surface and narrowed-away-rename-key cases name the election / `only`-or-`ignore` entry); a table `ignore` entry outside the default set: `"table '{name}': '{entry}' is not among this table's default columns; ignore removes default columns"` |
+| `SourceColumnUnresolved` | Every `columns` / `ignore` / `rename` key resolves on the table's source surface — the projectable set, `origin`, `origin_number`, `ref_kind__<p>` and a junction's `join_index` included; a state table's identity column by its elected surface's contract name only, the junction owner column by its source name `record_id` whatever surface it carries; every `only` / `ignore` entry names a property (element field) of its source; an events source's `rename` or `render` key names an audited property (element field) of its source, surviving `only` / `ignore` narrowing; a state table's `ignore` entry names a column of the default set (`origin` / `origin_number` are refused there) | `"{owner}: '{entry}' not a column of its source"` (the unrendered-surface and narrowed-away-rename-key cases name the election / `only`-or-`ignore` entry); a table `ignore` entry outside the default set: `"table '{name}': '{entry}' is not among this table's default columns; ignore removes default columns"` |
 | `SourceColumnNotAddressable` | No `columns` / `ignore` / `rename` entry names `fork_path` / `ref_index__*`, or `record_index` other than as the table's elected surface; no `columns` or `ignore` entry names the table's elected surface (identity is election-governed) or a junction's owner column `record_id` — a non-elected, unrendered surface name (`record_id` under a `presentation_id` election) is `SourceColumnUnresolved` instead | `"table '{name}': '{column}' is not addressable here"`, naming why |
 | `SourceEventSourceOverlap` | Two `events.sources` auditing one item space — records sources of one kind, or membership sources of one `(kind, property)` — are disjoint by the form rule on a common `where` column or, records sources, a common `state` lifecycle (§ The event log — selection-aware disjointness). A source a marked bundle's absent column empties overlaps none | `"events: sources #{i} and #{j} overlap on population '{kind}'; selections do not establish disjointness: no common `where` column and no common `state` lifecycle carries disjoint entries"` |
 | `SourceKindLabelUnknown` | Every `kind_labels` key is a kind of the emit — a type or an engine kind | `"kind_labels: kind '{kind}' not in this emit"` |
@@ -1575,17 +1615,18 @@ for a `tables` entry, `events source #<n>` (1-based, declaration order) for an
 | `SourceSliceOnlyRead` | No table `columns` / `ignore` / `rename` or events-source `only` / `ignore` entry names a `slice_only` column or the `ref_kind__<p>` beside one. `where` keys are outside this rule's population — `SourceWhereNotConstant` refuses them, with the message the selection surface needs | Names the entry, the column, and the omission reason; a kind column's message names both columns |
 | `SourceUnclassifiedColumn` | Every projected records column classifies to a taxonomy role ([`reader.md`](reader.md) § The records-column taxonomy) | Names the table and column |
 | `SourceAnchorRequired` | An `EffectiveAnchor` resolved | `"source export renders wallclock timestamps and requires a resolved anchor: the emit declares no runtime block; supply rebase.base_date/timezone or --base-date/--timezone"` |
-| `RenderKeyResolves` | A declared-table `render` key resolves in its value form's domain: the bare shorthand names an instant-carrying structural column of the table's category (reader-sourced); the typed forms name payload columns of the table's kind (`elem__<f>` element columns on a junction; the member pair columns are outside the domain); the event log's key domain is mode-definitional (`event_sim_time` only). A key must also name a column the render emits ([`temporal-elections.md`](temporal-elections.md); [`value-rendering-elections.md`](value-rendering-elections.md)) | Per-form message shapes, e.g. `"render key '{column}' on '{table}': not an instant-carrying structural column of this table"` |
+| `RenderKeyResolves` | A declared-table `render` key resolves in its value form's domain: the bare shorthand names an instant-carrying structural column of the table's category (reader-sourced); the typed forms name payload columns of the table's kind (`elem__<f>` element columns on a junction; the member pair columns are outside the domain); the event log's key domain is mode-definitional (`event_sim_time` only); an events source's `render` takes the typed forms only, on a payload property — never a reference (its entries render the target's elected key) or `join_index`. A key must also name a column the render emits ([`temporal-elections.md`](temporal-elections.md); [`value-rendering-elections.md`](value-rendering-elections.md)) | Per-form message shapes, e.g. `"render key '{column}' on '{table}': not an instant-carrying structural column of this table"` |
 | `DateParseSourceColumn` | A declared `{date_parse: …}` source is a declared VARCHAR payload column, read from the sidecar type directly, and not `slice_only` ([`temporal-elections.md`](temporal-elections.md)) | `"date_parse column '{column}' on '{table}': source must be an existing VARCHAR column (got {type})"` |
-| `DecimalSourceIsDouble` / `InstantSourceIsBigint` / `JsonKeysSourceIsVarchar` | Each typed value election's source column carries its admitted declared type — DOUBLE / BIGINT / VARCHAR respectively ([`value-rendering-elections.md`](value-rendering-elections.md) § Validation Rules) | Per rule, e.g. `"render key '{column}' on '{table}': decimal rendering requires a DOUBLE source (got {type})"` |
-| `ElectionKindConflict` | Across the declared tables of one kind that emit a property the event log renders, every table declares the identical render election (`json_keys.keep` compared as a set) — a silent emitting table counts as differing ([`value-rendering-elections.md`](value-rendering-elections.md) § Event-log and after-image reach) | `"property '{column}' of kind '{kind}': '{a}' and '{b}' declare conflicting render elections"` (silent-table variant names the electing and silent tables) |
+| `DecimalSourceIsDouble` / `InstantSourceIsBigint` / `JsonKeysSourceIsVarchar` | Each typed value election's source column carries its admitted declared type — DOUBLE / BIGINT / VARCHAR respectively, an events source's entries included (named `events source #<n>` in the message) ([`value-rendering-elections.md`](value-rendering-elections.md) § Validation Rules) | Per rule, e.g. `"render key '{column}' on '{table}': decimal rendering requires a DOUBLE source (got {type})"` |
+| `ElectionKindConflict` | Across the declared tables of one kind that emit a property the event log renders and the events sources of the kind that elect it in their own `render`, every party declares the identical render election (`json_keys.keep` compared as a set) — a silent emitting table counts as differing, a silent source does not (§ The event log — one rendering per property) ([`value-rendering-elections.md`](value-rendering-elections.md) § Event-log and after-image reach) | `"property '{column}' of kind '{kind}': '{a}' and '{b}' declare conflicting render elections"` (silent-table variant names the electing and silent tables) |
 | `SourceNameCollision` | Output table names (the event log's included) and per-table column names unique after defaults + renames, `<p>_kind` included; within one events source, resolved `changes` keys are distinct after renames (a membership pair's expanded `_kind` / `_id` names and an any-kind pair's `<p>_kind` included; a records source's surface includes the fixed deactivation changeset keys `active` / `deactivated_at` — § The event log) | `"output name collision: {names}; resolve via rename"`; the `changes`-key case: `"{owner}: changes key collision: {keys}; resolve via rename"` |
 | Reserved-name check (`exporters/reserved_names.py`, raised as `ExportError`) | No output table name collides with bookkeeping names / suffixes; no output column named `last_mutation_sim_time` (§ Presentation-name posture) — checked at plan build over all output names, so a full export and a later `--next` on the same target agree | — |
 | `ElectionKindUnknown` / `ElectionPresentationUndeclared` | Resolved once per export, before the plan: every `keys` entry names a records kind, and a `presentation_id` election names a kind carrying a `presentation_keys` claim (§ Identity and key election) | Per [`key-election.md`](key-election.md) |
 | `reference-unrenderable` (notice) | A typed reference column — state, junction owner or member, a membership source's `item_id` — renders `NULL` for an id no step of the translated order resolves; one notice per (table, column) with the count, per compile, after the elected-key check and before any data; `changes` never draws it (§ Identity and key election) | Through the [notice channel](notices.md): the table, column, count, surface, target kinds and the remedy; never changes output or exit status |
+| `instant-written-as-nanoseconds` (notice) | An audited property the sidecar declares an instant renders through some election (§ The event log — an instant left raw draws a notice); one notice per (source, property), at plan time | Through the [notice channel](notices.md): the log, the source, the kind, the property and the `render` entry to add, on the source or on the publishing table |
 | `elected-key-duplicate` (notice) | Before any write, every rendered `(kind, non-record_id surface)` identity relation is a bijection on `record_id` with no `NULL` value (§ Identity and key election); a failure is reported, never refused | Through the [notice channel](notices.md): the kind, the surface, the four counts, the rendering tables and columns |
 | `json-key-unseen` (notice) | Each key a table's `json_keys` election names is in some value of its column in the whole emit; one notice per (table, column, key) that is not, over the selected tables, after the compile and before any data, whatever the window. The log, which inherits its elections, adds none | [`json-keys.md`](json-keys.md) § A named key no value has |
-| `column-absent-from-corrupted-bundle` (notice, marked bundle only) | A `columns`, `ignore`, `rename`, `descriptions`, `render`, `where` or `state` name of a table, or an `only`, `ignore`, `rename`, `where` or `state` name of an events source, that the bundle's table lacks; on a marked bundle the name is dropped with its site's result (§ Over a corrupted bundle) in place of the resolution error an unmarked bundle raises for it (`SourceColumnUnresolved` for a `columns`, `ignore` or `rename` name); a table `ignore` name's result is "omitted from the output", like `columns` | Through the [notice channel](notices.md): the bundle table, the column, the site label and the result |
+| `column-absent-from-corrupted-bundle` (notice, marked bundle only) | A `columns`, `ignore`, `rename`, `descriptions`, `render`, `where` or `state` name of a table, or an `only`, `ignore`, `rename`, `render`, `where` or `state` name of an events source, that the bundle's table lacks; on a marked bundle the name is dropped with its site's result (§ Over a corrupted bundle) in place of the resolution error an unmarked bundle raises for it (`SourceColumnUnresolved` for a `columns`, `ignore` or `rename` name); a table `ignore` name's result is "omitted from the output", like `columns` | Through the [notice channel](notices.md): the bundle table, the column, the site label and the result |
 | `TemporalClassUnavailableError` (reader-owned; see [`reader.md`](reader.md)) | Every consulted flagged column declares an in-enum `temporal_class` — audited-set resolution and the row-selection gate alike — a C13 breach surfaced on the consuming path | `"… declares history_tracked but no temporal_class; the emit is non-conformant (C13). Run \`fabulexa-forge validate\`."` |
 | Single-branch guard (`derivations/guard.py`, cross-mode) | Exactly one branch | — |
 
@@ -1724,6 +1765,22 @@ writer semantics, CSV posture, and incremental gating are owned by
   the stage that already dominates a source export's peak. Lifecycle events are
   information in themselves — a `create` emits even with an empty changeset, and the
   deactivation update always carries the soft-delete pair.
+- **A source elects only beside agreement, and a silent source defers.** A log
+  exported without its kind's tables had no way to read as they would; the source
+  is the declaration the log has, so it carries the election. The alternatives
+  lost: a source election overriding the tables' would let one value read two ways
+  in one export with no word said; refusing any source election where a table of the
+  kind exists would make an author repeat an election on the source the tables
+  already make; treating a silent source as "raw" would make every existing config
+  whose tables elect refuse. Silence on a table already means "raw" — that table
+  shows the raw value — while a silent source shows nothing of its own, so it
+  defers. Revisit if a log must deliberately read differently from its tables.
+- **The notice reads the sidecar, never the value.** An instant and a length of
+  time are both BIGINT `unit: ns`; guessing from the unit would tell an author to
+  read a length of time as a date, and a notice that cannot be silenced by a right
+  config trains authors to ignore notices. So the notice fires where the sidecar
+  says "instant" — today only `prop__entered__<L>` — and grows with the contract if
+  it ever marks an author's instant.
 - **The audit log renders `history` alone.** A reconciliation event at the tape's end
   would put a write in the audit trail that the application never made; a real audit
   log does not see an out-of-band write to the table, and its replay disagreeing with
@@ -1914,11 +1971,12 @@ writer semantics, CSV posture, and incremental gating are owned by
 
 ## Forward constraints
 
-- **The event log's `LAG` / JSON stage dominates a source export's peak.** The
-  previous-after-image `LAG` and the `changes` JSON assembly are the largest share
-  of a source export's peak memory (§ Ordering and determinism). Any performance
-  work on source starts there, on measured evidence. Retirement trigger: a
-  measured source-memory design.
+- **The widest source's arm sets a source export's peak.** Each events source's
+  arm — its fold, the previous-after-image `LAG` and the `changes` JSON assembly —
+  runs as a statement of its own, staged before the log is numbered (§ Ordering and
+  determinism), so the peak is that of the widest one. Any performance work on
+  source starts there, on measured evidence. Retirement trigger: a measured
+  source-memory design.
 
 ## Boundaries
 

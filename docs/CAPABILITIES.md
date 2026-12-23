@@ -239,7 +239,11 @@ Each mode reads the same emit and writes a different target shape.
   row-state-events and membership-events folds, keyed by a dense tape-anchored
   `id` that publishes the log's total order and is its primary key under
   `declare_keys`; no `[null, null]` entry in any changeset), with `only` / `ignore`
-  audited-property filters per source. A membership source's `create` / `destroy`
+  audited-property filters per source. A `changes` value takes the `render` election
+  of its kind's declared tables, or a source's own `render` (keyed by bare property
+  name) when the log ships without them; both must agree where both elect. An
+  audited property the sidecar declares an instant that no election renders draws a
+  notice naming the setting. A membership source's `create` / `destroy`
   carries `"join_index": [null, "<n>"]` / `["<n>", null]` first in `changes`
   (addressable by `only` / `ignore` / `rename`), and `id` numbers same-instant joins
   of one owner in the engine's join order. Row selection narrows a declared unit by

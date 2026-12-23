@@ -1,0 +1,36 @@
+# Recipe: source-log-render
+# ============================================================
+# A change log exported alone can set how its values read. Here the log of
+# the billing world's invoices ships with no `invoices` table, so no table's
+# `render` reaches its `changes` entries: without the source's own `render`,
+# an instant is written as raw nanoseconds since the data began
+# (`"due_on": [null, "1296000000000000"]`). The source's `render` takes the
+# elections a table's does, keyed as its `rename` is, by the bare property
+# name: `{instant: timestamp}` writes the time instead
+# (`"due_on": [null, "2024-01-16 00:00:00"]`), on create and update alike.
+#
+# The sidecar declares `issued_on`, `due_on` and `terms` alike: BIGINT,
+# `unit: ns`. Only the author knows that `terms` is a length of time (14
+# days), so it stays as nanoseconds; no election renders a length.
+#
+# Had the config declared an `invoices` table publishing `due_on`, the table
+# would have to elect the same rendering: one property reads one way in the
+# whole export, and a log electing beside a silent table is refused
+# (`ElectionKindConflict`).
+#
+# Fixture world (`world: billing` in expect.yaml):
+#   i001 raised day 1, due day 15, 12000 cents; on day 2 due day 22, 9000
+#   i002 raised day 2, due day 16, 5000 cents
+# (day 1 is 2024-01-02, the anchor 2024-01-01T00:00:00Z.)
+
+title: "Billing: the invoices change log"
+mode: source
+
+source:
+  events:
+    name: versions
+    sources:
+      - kind: invoice
+        render:
+          issued_on: {instant: timestamp}
+          due_on: {instant: timestamp}

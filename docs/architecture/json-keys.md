@@ -139,7 +139,7 @@ holds only writes to left-out keys therefore delivers what an empty window does,
 |---|---|
 | Source state table, base table | The column, under its source name in `render` |
 | Source junction, membership stream | An element field, under its existing key |
-| Source event log | Inherits the tables' election by the agreement rule ([`value-rendering-elections.md`](value-rendering-elections.md) § Event-log and after-image reach). Two `keep` lists with the same keys in another order are the same election |
+| Source event log | Inherits the tables' election, or a source's own `render`, by the agreement rule ([`value-rendering-elections.md`](value-rendering-elections.md) § Event-log and after-image reach). Two `keep` lists with the same keys in another order are the same election |
 | Kind stream | The projected property, under its bare name |
 | Dimensional column on a records or membership grain, either SCD type | `derived: {json_keys: {from: …}}` |
 | Dimensional `history_point` and `history_interval` grains | `round` works on `value`; `keep` is refused |

@@ -469,7 +469,9 @@ def test_versions_stub_active_for_tracked_kinds_rest_commented(spanning: Path) -
     """`versions` has one active source per kind with a tracked column, types
     then engine kinds, an engine kind's carrying its short name as
     `item_type`; untracked kinds and every membership source are commented,
-    exactly as the sidecar's temporal classes say (claim 72)."""
+    exactly as the sidecar's temporal classes say (claim 72). Under
+    `sources:`, the comment naming a source's own `render`, which elects
+    nothing: the sidecar does not say which property is an instant."""
     tracked = _tracked_kinds(spanning)
     assert "engine__queue" in tracked
     assert "parcel" not in tracked
@@ -485,6 +487,10 @@ def test_versions_stub_active_for_tracked_kinds_rest_commented(spanning: Path) -
         "  events:\n"
         "    name: versions\n"
         "    sources:\n"
+        "      # a source's render: {<property>: {instant: timestamp}} shows a"
+        " property that is an instant as a time in changes;\n"
+        "      # a table of the kind that publishes the property must elect the"
+        " same\n"
         + "".join(
             f"      {line}\n"
             for kind in kinds
