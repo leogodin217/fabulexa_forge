@@ -3,8 +3,8 @@ sprint: forge-perf-2
 # control on 2026-12-22 so that forge-perf (phases 0-2) lands by itself. Cut from forge main after
 # forge-perf has landed; the baseline is that main commit (spec § Purpose).
 parent_branch: forge-perf-2
-baseline_sha: null
-started: null
+baseline_sha: a0ee43a1
+started: 2026-12-23
 current_phase: 3
 tier: standard
 capabilities:

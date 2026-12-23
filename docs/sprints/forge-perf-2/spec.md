@@ -26,6 +26,40 @@ is the base's, not this sprint's. forge-fixes (on main) changed `incremental/dri
 The figures below were taken on 787458a0 (the same `src/` as main 0d7aa9dc) and are the plan's;
 phase 0's `tools/qa/asks_cost.py` takes the asks' figures from forge-perf on.
 
+## Control's amendments at launch (2026-12-23)
+
+Control's words on the plan, binding on every phase; they override the plan's text where the two differ.
+
+1. **Baseline.** The base is forge main a0ee43a1 (PR #140, forge-perf, merged). The first part changed
+   after this plan was written: every spec now carries its staged relations (`QuerySpec.staged`) and every
+   site that runs a spec's parts registers them first (`register_spec_staging`, `query_spec_arrow`); the
+   store holds two horizons, registrations included. Read `src/fabulexa_forge/reader/staging.py` whole
+   before phase 3. **Phase 3 stages its guarded result through that same surface**: the staged guarded part
+   is a staged relation the spec carries, registered by the same sites, not a private materialization.
+   The contract of `stage_guarded_specs` below is adapted to it (its name and shape may follow the surface
+   as landed; record the choice).
+2. **"Before" captures** are taken on a0ee43a1, batched, before phase 3: on a frozen clone
+   (`~/.cache/forge-perf-2-build/base-tree`, label `before0`) with forge-perf-a's kit copied to
+   `~/.cache/forge-perf-2-build/kit/` (changed copies only there). Every phase's "after" is taken on a
+   second clone at the phase commit, never in this worktree.
+3. **Worth** (owner, policy.md § Performance): decided from the measurement, no fixed percentage. Finished
+   work that is better architecture is kept; a phase is reverted only if output moves or the code is worse
+   without its gain. The 50 % gate stays.
+4. **Bounded state.** Nothing a phase keeps may grow with the length of a play or the number of asks.
+   Every cache, registry or list a phase adds has a stated bound and a test of that bound over many asks
+   (or windows, or operations).
+5. **Docs, phase 9.** The old times and peaks that pages quote (`docs/corrupters.md` about lines 761 and
+   766, `docs/CAPABILITIES.md` about 879-882 and 897-900, `docs/defect-visibility.md` about 367-384,
+   `docs/qa/merge-gate/matrix.md`) are put right from the final measurements. Also, small: the spanning
+   variant `c15_machinery_true` expects C12 beside C15 (composite's checker fails both, as the
+   contract's C12 states).
+6. **No golden and no capture may move** (`allowed/forge-perf-2.toml` lists none). A move is a defect:
+   the phase stops and finds it.
+7. **Files of the session beside this one** (log-render): `src/fabulexa_forge/config/models.py`,
+   `src/fabulexa_forge/exporters/source/plan.py`, `src/fabulexa_forge/exporters/source/events.py`,
+   `docs/architecture/source.md`. No phase edits them; phase 9's `source.md` § Forward constraints update
+   is left to after log-render lands (recorded as a decision).
+
 ## How it was measured
 
 - Trees: `landed` = forge main 5bd7eb3d + the three accepted branches merged (787458a0), and
