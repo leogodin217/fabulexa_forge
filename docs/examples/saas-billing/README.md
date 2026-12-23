@@ -3,10 +3,12 @@
 A B2B SaaS vendor from 2026 to 2030. 533 companies sign up (83 enterprise,
 189 professional, 261 starter) and run the account lifecycle: onboarding,
 active, a repeating renewal review that sometimes issues a credit and, for
-284 of them, cancellation. Each company draws its own seats while its
-subscription runs, 10,132 users over 473 companies, and each seat cycles
-between idle weeks and usage sessions (425,794 of them) until its company
-cancels and it offboards. The catalogue is 7 SKUs, a 10-band rate ladder, 3
+284 of them, cancellation: a company that cancels runs to the end of that
+month and is cancelled on the 1st (10 are still cancelling when the data
+ends, at the last instant of 2030). Each company draws its own seats while its
+subscription runs, 10,281 users over 475 companies, and each seat cycles
+between idle weeks and usage sessions (432,720 of them) until its company is
+cancelled, when every seat closes at once. The catalogue is 7 SKUs, a 10-band rate ladder, 3
 plan tiers and 5 spring promotions; renewal reviews issue 370 credits.
 
 The warehouse carries every billing input and none of the outcomes: no
@@ -88,11 +90,11 @@ claims no reference for them. The overlay lists the ladders' irregularities
   in the order they were created, starting again for each company, and the
   first seat of every company is number 1.
 - The id and `valid_from` are not unique on `dim_company` (218 repeated
-  days) or `dim_user_status` (3,699): their windows are date-grained. For
+  days) or `dim_user_status` (3,763): their windows are date-grained. For
   the same reason a windowed (incremental) export refuses these two tables;
   the config is for full exports.
 - Workflow has no `dim_rate_tier` rows: an inner join to the ladder drops
-  all 18,640 Workflow sessions.
+  all 18,964 Workflow sessions.
 - A `custom_tier` row naming a company that does not exist joins to zero
   rows, and nothing reports it.
 
