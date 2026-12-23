@@ -1555,8 +1555,10 @@ def register_render_functions(conn: "duckdb.DuckDBPyConnection") -> None:
         None.
 
     Raises:
-        duckdb.Error: Registration fails.
+        duckdb.Error: Registration fails for any reason but the function being
+            held already.
     """
+    import duckdb
     from duckdb.functional import PythonUDFType
     from duckdb.typing import VARCHAR
 
@@ -1578,10 +1580,15 @@ def register_render_functions(conn: "duckdb.DuckDBPyConnection") -> None:
         ),
     )
     for name, function, arity in functions:
-        held = conn.execute(
-            "SELECT 1 FROM duckdb_functions() WHERE function_name = ?", [name]
-        ).fetchone()
-        if held is None:
+        try:
             conn.create_function(
                 name, function, [VARCHAR] * arity, VARCHAR, type=PythonUDFType.ARROW
             )
+        except duckdb.NotImplementedException as refusal:
+            # What a connection says of a function it registered itself.
+            if f"'{name}' is already created" not in str(refusal):
+                raise
+        except duckdb.CatalogException as refusal:
+            # What it says of one another connection to the database registered.
+            if f'"{name}" already exists' not in str(refusal):
+                raise

@@ -1657,6 +1657,10 @@ def test_quotes_in_keys_and_labels_splice_safely() -> None:
         _render_json(['{"it\'s":"abc"}'], None, {"it's": 1}, "vi'sits")
 
 
+_ONE_CELL = """'{"a":1,"stage":2}'"""
+"""A JSON cell as a SQL literal."""
+
+
 def _expressions(column: str) -> str:
     """Both functions over `column`, as a select list."""
     rendered = render_json_keys_expr(column, ["a"], {}, "context", "sessions")
@@ -1723,8 +1727,7 @@ def test_registered_functions_carry_no_annotations() -> None:
     """DuckDB reads no annotation off a registered function. It evaluates each
     one it finds and tries it as a type name, about 17 ms apiece at every open,
     or a NameError for a name imported for type checking only."""
-    conn = Mock(spec=["create_function", "execute"])
-    conn.execute.return_value.fetchone.return_value = None
+    conn = Mock(spec=["create_function"])
 
     register_render_functions(conn)
 
@@ -1737,6 +1740,16 @@ def test_registered_functions_carry_no_annotations() -> None:
             assert parameter.annotation is inspect.Parameter.empty
 
 
+def test_register_render_functions_twice_on_one_connection() -> None:
+    """A connection that registered the functions itself registers again without
+    error and still evaluates them."""
+    with duckdb.connect(":memory:") as conn:
+        register_render_functions(conn)
+        register_render_functions(conn)
+        rows = conn.execute(f"SELECT {_expressions(_ONE_CELL)}").fetchall()
+    assert rows == [('{"a":1}', '{"a":1}')]
+
+
 def test_register_render_functions_twice_on_one_database(tmp_path: Path) -> None:
     """A second connection to a database whose catalog already holds the
     functions registers without error and evaluates them alike (DuckDB shares
@@ -1745,18 +1758,52 @@ def test_register_render_functions_twice_on_one_database(tmp_path: Path) -> None
     duckdb.connect(database).close()
     first = duckdb.connect(database, read_only=True)
     second = duckdb.connect(database, read_only=True)
-    payload = """'{"a":1,"stage":2}'"""
     try:
         register_render_functions(first)
         register_render_functions(second)
         rows = [
-            conn.execute(f"SELECT {_expressions(payload)}").fetchall()
+            conn.execute(f"SELECT {_expressions(_ONE_CELL)}").fetchall()
             for conn in (first, second)
         ]
     finally:
         second.close()
         first.close()
     assert rows == [[('{"a":1}', '{"a":1}')]] * 2
+
+
+def test_registration_raises_a_catalog_error_of_another_kind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A name DuckDB holds as an aggregate is refused with the exception class of
+    a held function; the text tells them apart, and the error is raised."""
+    monkeypatch.setattr(_sql, "_JSON_KEPT_FUNCTION", "sum")
+    with duckdb.connect(":memory:") as conn:
+        with pytest.raises(duckdb.CatalogException, match="sum is not an scalar"):
+            register_render_functions(conn)
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        duckdb.NotImplementedException("Not implemented Error: this type"),
+        duckdb.NotImplementedException(
+            "A function by the name of 'another' is already created"
+        ),
+        duckdb.CatalogException('Scalar Function with name "another" already exists!'),
+        duckdb.InvalidInputException("'forge_json_keys' is already created"),
+    ],
+    ids=["other-text", "other-function-here", "other-function-there", "other-class"],
+)
+def test_registration_raises_any_other_refusal(refusal: duckdb.Error) -> None:
+    """Only the two refusals of the very function being registered are taken as
+    "held already"; the same class or the same text alone is not enough."""
+    conn = Mock(spec=["create_function"])
+    conn.create_function.side_effect = refusal
+
+    with pytest.raises(type(refusal)) as raised:
+        register_render_functions(conn)
+
+    assert raised.value is refusal
 
 
 # ---------------------------------------------------------------------------
