@@ -51,7 +51,7 @@
 # - marketplace.driver: the online stage (status: available, driving,
 #   offline), current_zone_id (where the driver is now: each trip moves it
 #   to the rider's drop-off zone, each deadhead back to base), base_zone_id
-#   (its home zone, whose log-on chain made it) and session_rides. current_zone_id and base_zone_id are
+#   (its home zone, whose log-on chain made it) and ride_count. current_zone_id and base_zone_id are
 #   keys of marketplace.zone records.
 # - marketplace.zone: name, demand_pressure (from the riders still waiting
 #   for a driver), supply_pressure (from the drivers available), and the
@@ -113,6 +113,7 @@ streams:
       presentation_id: driver_id
       zone: current_zone_id
       base_zone: base_zone_id
+      session_rides: ride_count
 
   - name: marketplace.zone
     kind: zone_market

@@ -7,8 +7,9 @@
 | dim_customer | 11447 | 15 | 11447 |
 | dim_date | 1038 | 13 | 1038 |
 | dim_product | 199 | 11 | 199 |
+| dim_product_comparison | 4045 | 2 | 4045 |
 | dim_storefront | 125 | 6 | 1 |
-| fact_customer_action | 128865 | 11 | 128865 |
+| fact_customer_action | 128865 | 10 | 128865 |
 | fact_product_comparison | 8090 | 6 | 4045 |
 
 ## Signatures

@@ -25,10 +25,10 @@ ride-sharing emit.
 
 | Config | Shape | What it teaches |
 |---|---|---|
-| `dimensional.yaml` | The analytics star: `dim_rider`, `dim_zone`, `dim_driver`, `dim_date`, `fact_trip` (with its rider), `fact_trip_state` (the trip's journey), `fact_match_wait` (one row per wait), `fact_driver_assignment` and `fact_driver_busy` (the fleet's busy timeline) | How long riders wait for a driver, and when; the waits read against supply; each rider's own chain of trips |
-| `source.yaml` | The platform's app database: `trips` (with `rider_id`), `riders`, `zones`, `drivers`, `trip_parties` (from where, with whom), `driver_assignments`, `dispatch_queues`, `dispatch_queue_waits` and the `versions` audit log | A normalized schema: the trip's own rider is a column, its pickup zone and driver live in a link table, the wait in the queue's |
+| `dimensional.yaml` | The analytics star: `dim_rider`, `dim_zone`, `dim_driver`, `dim_trip`, `dim_date`, `fact_trip` (with its rider), `fact_trip_state` (the trip's timeline), `fact_match_wait` (one row per wait), `fact_driver_assignment` and `fact_driver_busy` (the fleet's busy timeline) | How long riders wait for a driver, and when; the waits read against supply; each rider's own chain of trips |
+| `source.yaml` | The platform's app database: `trips` (with `rider_id`), `riders`, `zones`, `drivers`, `trip_pickup_zones` (from where), `trip_drivers` (with whom), `driver_assignments`, `dispatch_queues`, `dispatch_queue_waits` and the `versions` audit log | A normalized schema: the trip's own rider is a column, its pickup zone and driver live in link tables, the wait in the queue's |
 | `base.yaml` | The answer key: one table per kind, every column but `origin` and `origin_number` (see `docs/architecture/origin-columns.md`), the same ids as `source.yaml` (`trips`, `riders`, `zones`, `drivers`, `pickup_assignments`, `dispatch_queues`, `engine__pairing`) | Checking a student's answer row by row |
-| `stream.yaml` | The live feed: `rides.trip` (its rider, status and state changes) and `rides.driver` (busy flips) | A CDC feed of a normalized schema carries a record's own fields but no link table |
+| `stream.yaml` | The live feed: `rides.trip` (its rider and status changes) and `rides.driver` (busy flips) | A CDC feed of a normalized schema carries a record's own fields but no link table |
 | `demo.yaml` | The mixer preset beside `stream.yaml`: two strips, no joins | Demand against supply, live |
 
 `expected-empty.yaml` is the zero-row gate's allowlist: base's
@@ -71,8 +71,8 @@ Result:
 |---:|---:|
 | 1028 | 28.2 |
 
-The journey gives the same answer: the rows of `fact_trip_state` where
-`fact_trip_state.state` is `matching` are the same 1,028 waits at the same
+The trip's timeline gives the same answer: the rows of `fact_trip_state` where
+`fact_trip_state.status` is `matching` are the same 1,028 waits at the same
 instants, one the queue's record of the wait and one the trip's.
 
 ```sql
@@ -80,7 +80,7 @@ instants, one the queue's record of the wait and one the trip's.
 select count(*) as waits,
        round(avg(epoch(exited_at - entered_at)) / 60, 1) as mean_wait_minutes
 from fact_trip_state
-where state = 'matching';
+where status = 'matching';
 ```
 
 Result:
@@ -93,7 +93,7 @@ A wait can also end without a driver, three ways: the rider gives up (their
 patience runs out), the trip is turned away, or it leaves the line on its own (a
 transition of its own, such as a cancellation, or the trip's record ends). The
 wait's row then closes at that instant all the same, so `matched_at` is when the
-trip left the queue, not proof of a match. The trip's next state tells which: in
+trip left the queue, not proof of a match. The trip's next status tells which: in
 `fact_trip_state`, the row whose `fact_trip_state.entered_at` is the wait's end is
 `en_route` after a match, and anything else is a wait that ended without one.
 In this world none did: the drivers' capacity holds number 1,531, one per
@@ -132,19 +132,19 @@ Result:
 
 No trip waited in any other hour.
 
-Read them against supply: `fact_driver_busy.busy` is `'1'` over each interval
+Read them against supply: `fact_driver_busy.busy` is 1 over each interval
 a driver carried a trip, and `fact_driver_assignment` is each trip a driver
-carried. The queue is first-in, first-out: `fact_match_wait.join_index` is the
+carried. The queue is first-in, first-out: `fact_match_wait.sequence_number` is the
 queue's join order, and ordering the waits by `matched_at` gives the same
 order.
 
 ```sql
 -- on the dimensional.yaml export
 select count(*) as out_of_order
-from (select join_index,
+from (select sequence_number,
              row_number() over (order by matched_at) - 1 as matched_order
       from fact_match_wait)
-where join_index <> matched_order;
+where sequence_number <> matched_order;
 ```
 
 Result:
@@ -176,8 +176,9 @@ pooling every driver in region `metro`.
 
 A trip is made by its rider: each rider's requests arrive on that rider's
 own schedule, so the trip record carries its rider (`fact_trip.rider_id`).
-A trip is keyed by `fact_trip.trip_id` alone (`fact_trip.trip_number` is the
-same trip in request order).
+A trip is keyed by `fact_trip.trip_id` alone: its number in request order, the
+same number as `trips.id` in the app database. `dim_trip` is there to carry
+that number to the other trip facts, which join it on `dim_trip.trip_id`.
 
 Exercise: find each rider's third trip. Number every rider's trips in the
 order they were requested, starting again for each rider, and keep the third.
@@ -252,36 +253,35 @@ The queue serves every tier alike: loyalty is carried on the rider, and no
 rule of this world reads it. In the app database the same link is
 `trips.rider_id`, joining `riders.id`.
 
-## The trap: the status column hides the wait
+## The trap: a trip's row hides the wait
 
-`trips.status` is the app's status, and it never says `matching`: a trip goes
-from `requested` straight to `en_route`. A student who measures the wait from
-the status audit trail finds no wait at all:
+`trips.status` is where the trip stands at the end of the data: completed,
+cancelled, or on the way. A student who looks for `matching` there finds
+nobody waiting. The wait is in the status's changes, in `versions`:
 
 ```sql
 -- on the source.yaml export
-select count(*) filter (where json_extract_string(changes, '$.status[1]') = 'matching') as status_matching,
-       count(*) filter (where json_extract_string(changes, '$.state[1]') = 'matching') as state_matching
+select (select count(*) from trips where status = 'matching') as matching_in_trips,
+       count(*) filter (where json_extract_string(changes, '$.status[1]') = 'matching') as matching_in_versions
 from versions
 where item_type = 'trip';
 ```
 
 Result:
 
-| status_matching | state_matching |
+| matching_in_trips | matching_in_versions |
 |---:|---:|
 | 0 | 1028 |
 
-`trips.state` is the trip lifecycle's state, and its changes in `versions`
-enter `matching` at exactly each wait's `dispatch_queue_waits.joined_at`. The
-live feed is the same: on `rides.trip` the wait shows only as a `state`
-change, and a consumer watching `status` sees none.
+The status enters `matching` at exactly each wait's
+`dispatch_queue_waits.joined_at`. The live feed is the same: on `rides.trip`
+the wait shows as a `status` change.
 
 ## What the configs cannot show
 
 - Queue length as a recorded series: the queue tracks no length. Count the
   overlapping waits at an instant instead.
-- A waiting trip's position: `fact_match_wait.join_index` is the join order,
+- A waiting trip's position: `fact_match_wait.sequence_number` is the join order,
   not a place in line.
 - Priority: this queue is first-in, first-out and every waiting trip has
   priority 0.

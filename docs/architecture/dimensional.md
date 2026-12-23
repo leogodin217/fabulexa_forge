@@ -1888,8 +1888,10 @@ always receives a validated `Literal["csv","duckdb"]`.
   ran (on nhs, 123,848 of 311,149 intervals) and put `WHERE state IS NOT NULL` on every
   query. The span stays reachable: it runs from the record's creation to its first
   journey row, and `history_interval` over the state keeps it as a row.
-- **A journey key names the raw instant.** A rendered wall clock is not injective: it
-  truncates to the microsecond and repeats across a DST fall-back.
+- **A proposed journey key names the raw instant.** A rendered wall clock is not
+  injective: it truncates to the microsecond and repeats across a DST fall-back. A
+  published config ships no raw instant: it keys on the rendered start once that is shown
+  unique on its data, else on an `ordinal`.
 - **Journey rows are lifecycle-major** because the table is built one lifecycle at a
   time (§ Determinism and ordering). Record-major order would need every lifecycle's
   intervals in one query, or staged through a scratch database by every executor. A

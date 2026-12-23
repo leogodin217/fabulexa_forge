@@ -16,7 +16,7 @@
 #
 # The feed is the shop database (source.yaml) going live: each topic is named
 # retail.<the source table's word>, its ids elect the same key surfaces
-# (customer_action_id is the customer_actions.id it joins, customer_id the
+# (action_id is the customer_actions.id it joins, customer_id the
 # customers.id, product_id the products.id, storefront_host_id the
 # storefront_hosts.id), and its payload keys use the source tables' column
 # names, so a consumer joins the feed against the source export without
@@ -27,7 +27,8 @@
 #   retail.customer_action  128,865  the clickstream: one `c` per action, no
 #                                    `u` or `d` (an action is written once)
 #   retail.customer          13,445  the accounts: 11,447 c, 1,998 u (each a
-#                                    total_purchases increment); none leaves
+#                                    purchase_session_count increment); none
+#                                    leaves
 #   retail.product              211  the catalogue: 199 c, 12 d (the
 #                                    retirements)
 #   retail.storefront_host      125  the incident timeline: 1 c, 124 u (118
@@ -48,8 +49,8 @@
 #   (401,157 and 31,300 history rows), deal_emails (39,309 and 11,447) and
 #   deal_visit (28,228 and 12,331): every step would otherwise be
 #   a `u` on the customer, and the feed would be the engine's state machine,
-#   not the shop's clickstream. What remains in scope is total_purchases,
-#   which moves once per session that bought. storefront_host_id does not
+#   not the shop's clickstream. What remains in scope is
+#   purchase_session_count, which moves once per session that bought. storefront_host_id does not
 #   ride the payload: it names the one host on every customer, and the
 #   incident timeline is read against the clickstream by time, not by key.
 # - retail.product: the products row. A product never changes after it is
@@ -88,7 +89,7 @@ streams:
     kind_label: customer_action
     properties: [subject, session_key, lifecycle, run, decision_type, context]
     rename:
-      presentation_id: customer_action_id
+      presentation_id: action_id
       subject: customer_id
       lifecycle: visit_type
       run: session_number
@@ -107,6 +108,8 @@ streams:
       tier: loyalty_tier
       segment: price_segment
       income: household_income
+      age: age_at_signup
+      total_purchases: purchase_session_count
 
   - name: retail.product
     kind: product

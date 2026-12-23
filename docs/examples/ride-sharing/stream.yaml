@@ -29,14 +29,13 @@
 #                          change); no driver leaves the fleet
 #
 # - rides.trip: the after-image is the trips row: rider_id (the rider who
-#   requested the trip, fixed at creation, so it is on every event), status
-#   (the app's status) and state (the trip lifecycle's state). The `u` events
-#   are the trip's steps; the one where state goes requested -> matching
-#   changes no status, so a consumer watching status sees a trip go from
-#   requested to en_route and never sees it wait. The `d` is the trip's end
+#   requested the trip, fixed at creation, so it is on every event), and
+#   status (the trip lifecycle's state, as in the trips table). The `u` events
+#   are the trip's steps; the one where status goes requested -> matching is
+#   the start of a wait. The `d` is the trip's end
 #   (completed or cancelled). run__trip (1 on every trip) is not projected
 #   and never changes, so it spawns no `u`.
-# - rides.driver: the drivers row: name, region, trip_capacity, busy, retiring
+# - rides.driver: the drivers row: name, region, trip_capacity, busy, is_deactivating
 #   and dispatch_queue_id (the source extract's dispatch_queues.id). busy is
 #   the field that moves: 1 when the driver is matched to a trip, 0 when the
 #   trip ends. Read against rides.trip, it is supply against demand.
@@ -45,13 +44,13 @@
 #   - A trip's pickup zone and driver. They are role bindings
 #     (trip.roles__bound), a collection, not fields of the trip record; a
 #     state-changes feed carries no collection, so no rides.trip payload
-#     names a zone or a driver. The source extract's trip_parties carries
-#     them.
+#     names a zone or a driver. The source extract's trip_pickup_zones and
+#     trip_drivers carry them.
 #   - The waits. They are the dispatch queue's membership
 #     (engine__queue.waiters); a config carries one `content`, so they would
 #     be a separate `content: membership-events` config. The source
 #     extract's dispatch_queue_waits carries them, and rides.trip's
-#     state = 'matching' events mark each wait's start.
+#     status = 'matching' events mark each wait's start.
 #
 # Not streamed, and why (the init proposal streams seven kinds):
 #   - rider (10,000) and zone (5): created at seed and never changed (a
@@ -59,7 +58,7 @@
 #     consumers take them from the source export's riders and zones
 #     (rides.trip's rider_id joins riders.id).
 #   - engine__decision (1,531): the pickup zone assignments, `c` only, whose
-#     payload names only the trip; they repeat trip_parties.
+#     payload names only the trip; they repeat trip_pickup_zones.
 #   - engine__queue (1 row of configuration, never changed): the source
 #     export's dispatch_queues.
 #   - engine__pairing (0 rows).
@@ -80,11 +79,11 @@ keys:
 streams:
   - name: rides.trip
     kind: trip
-    properties: [rider, status, state__trip]
+    properties: [rider, state__trip]
     rename:
       presentation_id: trip_id
       rider: rider_id
-      state__trip: state
+      state__trip: status
 
   - name: rides.driver
     kind: driver
@@ -94,5 +93,5 @@ streams:
       presentation_id: driver_id
       capacity__units: trip_capacity
       capacity__allocated: busy
-      capacity__retiring: retiring
+      capacity__retiring: is_deactivating
       capacity__queue: dispatch_queue_id

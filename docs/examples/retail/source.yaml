@@ -36,7 +36,7 @@
 #   number, 1 to 128,865 in time order, the id a shop's event table carries.
 #   Every reference and junction id renders its target's key, so
 #   customer_actions.customer_id joins customers.id and
-#   customer_action_products.customer_action_id joins customer_actions.id.
+#   customer_action_products.action_id joins customer_actions.id.
 # - customer.roles__bound is not shipped. It is not the cart: no binding is
 #   released by a purchase. Each of its 64,999 closed bindings ends at a later
 #   action of the same customer: 21,029 viewed products at the next product
@@ -68,8 +68,8 @@
 #
 # - customers: one account per shopper: contact details, home place, birth
 #   date (a DATE), the commercial attributes (acquisition_source,
-#   loyalty_tier, price_segment, household_income), total_purchases (its
-#   value at the horizon: 1,696 customers bought, 1,998 purchasing visits)
+#   loyalty_tier, price_segment, household_income), purchase_session_count
+#   (its value at the horizon: 1,696 customers bought, 1,998 purchasing visits)
 #   and storefront_host_id (INFRA_0001 on every row: the one host).
 #   Not shipped: the state and run of the three visit and deals-list
 #   lifecycles (shopping_session, deal_visit, deal_emails), origin (one value,
@@ -97,14 +97,15 @@
 #   (customer on every row). active and deactivated_at: an action is never
 #   deactivated.
 # - customer_action_products: which product each action touched, one row per
-#   binding: role_name viewed_product (48,689, one per view), carted_product
-#   (41,335: one per cart add and per purchase line) or compared_products
-#   (8,090, two per comparison, position 0 and 1). Not shipped, each one value
-#   or a copy on every row: the member's kind (product), join_index (equal to
+#   binding: 48,689 viewed (one per view), 41,335 carted or bought (one per
+#   cart add and per purchase line), 8,090 compared (two per comparison,
+#   position 0 and 1). Not shipped, each one value or a copy on every row: the
+#   binding's role name (the action's action_type says it on every row, and the
+#   role calls a bought product carted), the member's kind (product), join_index (equal to
 #   position on every row), joined_sim_time (equal to the action's
 #   occurred_at) and left_sim_time (NULL: a binding is never released).
 # - versions: the audit log of tracked changes, create and update rows:
-#   customer 13,445 (11,447 creates; 1,998 total_purchases increments),
+#   customer 13,445 (11,447 creates; 1,998 purchase_session_count increments),
 #   product 211 (199 creates, 12 retirements), storefront_host 125 (1 create,
 #   118 status and error_rate changes, 6 deal_day changes; item_type names it
 #   storefront_host, not the type's word infrastructure). The ignored state
@@ -163,12 +164,12 @@ source:
         prop__place_area_code: area_code
         prop__country: country
         prop__birth_date: birth_date
-        prop__age: age
+        prop__age: age_at_signup
         prop__acquisition_source: acquisition_source
         prop__tier: loyalty_tier
         prop__segment: price_segment
         prop__income: household_income
-        prop__total_purchases: total_purchases
+        prop__total_purchases: purchase_session_count
         prop__store: storefront_host_id
       render:
         prop__birth_date: {date_parse: "%Y-%m-%d"}
@@ -184,6 +185,7 @@ source:
         prop__tier: Loyalty tier, regular or vip.
         prop__segment: Willingness-to-buy band, budget, mainstream or premium.
         prop__income: Household income in whole dollars.
+        prop__age: The customer's age in years when they first arrived at the shop.
         prop__total_purchases: >-
           Sessions in which the customer bought, counted at the end of the data.
           Each increment is a versions row.
@@ -266,7 +268,7 @@ source:
       descriptions:
         presentation_id: >-
           The action's number in time order, from 1; join target of
-          customer_action_products.customer_action_id.
+          customer_action_products.action_id.
         created_sim_time: When the action happened.
         prop__subject: The customer who acted; join to customers.id.
         prop__session_key: >-
@@ -288,24 +290,21 @@ source:
 
     - name: customer_action_products
       membership: {kind: engine__decision, property: bindings}
-      columns: [elem__pick_index, elem__role_name, member__bound__id]
+      columns: [elem__pick_index, member__bound__id]
       rename:
-        record_id: customer_action_id
+        record_id: action_id
         elem__pick_index: position
-        elem__role_name: role_name
         member__bound__id: product_id
       description: >-
         One product an action touched: the product viewed, carted or bought,
         or one of the two compared.
       descriptions:
-        record_id: The action; join to customer_actions.id.
+        record_id: >-
+          The action; join to customer_actions.id, whose action_type says
+          whether the product was viewed, carted, bought or compared.
         elem__pick_index: >-
           The product's place among the action's, from 0: 0 and 1 on a
           comparison, 0 elsewhere.
-        elem__role_name: >-
-          What the product is to the action: viewed_product,
-          carted_product (on a cart add and on a purchase line) or
-          compared_products.
         member__bound__id: The product; join to products.id.
 
   # ---- the audit log of tracked changes -------------------------------------
@@ -317,6 +316,8 @@ source:
                  state__deal_emails, run__deal_emails,
                  state__deal_visit, run__deal_visit]
         rename:
+          age: age_at_signup
+          total_purchases: purchase_session_count
           tier: loyalty_tier
           segment: price_segment
           income: household_income

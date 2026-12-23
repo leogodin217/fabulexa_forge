@@ -50,15 +50,15 @@
 #   pressures' surge series and the pulls, a driver's moves between zones,
 #   a rider's loyalty band rising and falling, and each request's wait are
 #   update rows there; the state tables hold only the horizon.
-# - The journeys ship. riders.status and drivers.status are the app's stage
-#   (what the feed shows); riders.journey_state and drivers.journey_state are
+# - The dispatch steps ship. riders.status and drivers.status are the app's stage
+#   (what the feed shows); riders.dispatch_state and drivers.dispatch_state are
 #   the dispatch system's step. The two tell a request in different words:
-#   a rider's status reads requesting at each request (as journey_state
+#   a rider's status reads requesting at each request (as dispatch_state
 #   does), seeking only while the step is waiting (872 of 6,949 requests),
 #   matched from the match through the pickup (the step's enroute and
 #   arrived), and keeps the outcome while the step is idle. So the waits are
 #   in both, but the driver's arrival and the idle steps live only in
-#   journey_state's changes in versions. request_count (the rider journey's
+#   dispatch_state's changes in versions. request_count (the rider journey's
 #   run) counts the rider's requests.
 #
 # Tables (rows on fdd34de09)
@@ -73,7 +73,7 @@
 #   zones its trips run between (pickup_zone_id, the zone whose signup chain
 #   made the rider; dropoff_zone_id), status (at the horizon: completed
 #   1,165, declined 853, abandoned 245, no_show 189, on_trip 2),
-#   journey_state (idle on all but two riders: every request that resolves
+#   dispatch_state (idle on all but two riders: every request that resolves
 #   ends in idle; 2 are still in flight),
 #   request_count (6,949 requests in all), ride_count (3,896 completed rides
 #   in all) and loyalty_band (new 1,974, silver 385, gold 95). Not shipped:
@@ -84,7 +84,7 @@
 #   zone whose log-on chain made the driver), current_zone_id (where the
 #   driver is now: each trip moves it to the rider's drop-off zone, each
 #   deadhead back to base), status (offline 2,029, available 9, driving 2),
-#   journey_state and session_rides. A
+#   dispatch_state and ride_count. A
 #   driver's account identifier prop__driver_id ships as account_id: driver_id
 #   is the key. Not shipped: strategy (the generator's behaviour class),
 #   full_name (first_name and last_name joined, on every driver), and the
@@ -101,10 +101,10 @@
 #   (ride_match on every row), active and updated_at (each read off
 #   matched_at and released_at).
 # - versions: the audit log of tracked changes, create and update rows:
-#   rider 36,337 (2,454 creates; 33,883 updates of status, journey_state,
+#   rider 36,337 (2,454 creates; 33,883 updates of status, dispatch_state,
 #   request_count, ride_count and loyalty_band), driver 25,407 (2,040
-#   creates; 21,338 updates of status, journey_state, current_zone_id and
-#   session_rides; 2,029 updates that end the driver, carrying active and
+#   creates; 21,338 updates of status, dispatch_state, current_zone_id and
+#   ride_count; 2,029 updates that end the driver, carrying active and
 #   deactivated_at), zone 1,454 (3 creates; 1,451 updates of the pressures,
 #   444 of them also moving the pulls). Each
 #   source ignores what its table drops, so the log audits what the tables
@@ -114,7 +114,7 @@
 #   a match between matched_at and released_at.
 #
 # The wait: matches.matched_at minus the instant the request began, which is
-# the versions row whose changes take journey_state and status to
+# the versions row whose changes take dispatch_state and status to
 # requesting (and request_count up by one). A request that never matched ends in a versions
 # row taking status to abandoned.
 #
@@ -153,13 +153,14 @@ source:
                 prop__payment_card, prop__app_user_agent]
       rename:
         presentation_id: rider_id
-        prop__state__rider_journey: journey_state
+        prop__state__rider_journey: dispatch_state
         prop__run__rider_journey: request_count
         prop__zone: pickup_zone_id
         prop__dest_zone: dropoff_zone_id
         prop__home_place_city: home_city
         prop__home_place_postal_code: home_postal_code
         prop__home_place_area_code: home_area_code
+        prop__age: age_at_signup
       render:
         prop__date_of_birth: {date_parse: "%Y-%m-%d"}
       description: >-
@@ -173,8 +174,8 @@ source:
         last_mutation_sim_time: When this rider row last changed.
         prop__state__rider_journey: >-
           The dispatch system's step for the rider's latest request:
-          requesting, waiting, enroute, arrived, on_trip, tally, penalty or
-          idle (the request is over). Its changes in versions show every
+          requesting, waiting, enroute, arrived, on_trip, tally (the ride is
+          completed), penalty or idle (the request is over). Its changes in versions show every
           wait.
         prop__run__rider_journey: Requests the rider has made.
         prop__status: >-
@@ -182,7 +183,7 @@ source:
           opens), seeking (no driver was free: waiting for one), matched (a
           driver is on the way or at the pickup), on_trip, then completed,
           declined, abandoned or no_show. It never reads waiting: its seeking
-          is journey_state's waiting.
+          is dispatch_state's waiting.
         prop__zone: >-
           The zone the rider hails from, whose signup chain made the rider;
           join to zones.zone_id.
@@ -191,7 +192,7 @@ source:
         prop__loyalty_band: >-
           new, silver or gold. It climbs with completed rides and drops a
           tier after an abandoned request, a driver's decline or a no-show.
-        prop__age: The rider's age at signup.
+        prop__age: The rider's age in years at signup.
         prop__account_id: The rider's app account identifier (UUID).
         prop__home_place_city: City of the rider's home.
         prop__home_place_postal_code: Postal code of the rider's home.
@@ -210,10 +211,12 @@ source:
                 prop__vehicle_color, prop__license_plate]
       rename:
         presentation_id: driver_id
-        prop__state__driver_journey: journey_state
+        prop__state__driver_journey: dispatch_state
         prop__base_zone: base_zone_id
         prop__zone: current_zone_id
         prop__driver_id: account_id
+        prop__session_rides: ride_count
+        prop__age: age_at_signup
       render:
         prop__date_of_birth: {date_parse: "%Y-%m-%d"}
       description: >-
@@ -238,7 +241,8 @@ source:
           The zone the driver is in now; join to zones.zone_id. Its changes
           in versions are the driver's moves.
         prop__session_rides: Rides the driver has completed.
-        prop__age: The driver's age at first log-on.
+        prop__age: >-
+          The driver's age in years at first log-on, when the account was made.
         prop__driver_id: The driver's app account identifier (UUID).
 
     # ---- the zones and their surge signals -----------------------------------
@@ -313,20 +317,23 @@ source:
       - kind: rider
         ignore: [propensity, home_place_subdivision]
         rename:
-          state__rider_journey: journey_state
+          state__rider_journey: dispatch_state
           run__rider_journey: request_count
           zone: pickup_zone_id
           dest_zone: dropoff_zone_id
           home_place_city: home_city
           home_place_postal_code: home_postal_code
           home_place_area_code: home_area_code
+          age: age_at_signup
       - kind: driver
         ignore: [strategy, full_name, run__driver_journey]
         rename:
-          state__driver_journey: journey_state
+          state__driver_journey: dispatch_state
           base_zone: base_zone_id
           zone: current_zone_id
           driver_id: account_id
+          session_rides: ride_count
+          age: age_at_signup
       - kind: zone_market
         item_type: zone
         ignore: [dest_weight]

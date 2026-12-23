@@ -16,14 +16,16 @@
 #
 # How to read the rows:
 #   - Starting a lifecycle again is a new run. Bob comes back to the
-#     emergency department on day 3, so his second visit is episode 2.
+#     emergency department on day 3, so his second visit is number 2.
 #   - A lifecycle never started has no row. Bob was never admitted, so he
 #     has no inpatient_stay row.
 #   - A terminal state stays open until the next run starts. Bob is
 #     sent_home until he comes back; Cara's went_home has no end.
 #
-# Key on the raw instant (`from: sim_time`), not on a rendered timestamp:
-# a rendered time can repeat when clocks go back, the raw one cannot.
+# The start time makes the key: here no patient enters two states of one
+# lifecycle at once. Check that on your data. Where clocks go back a local
+# time can come twice: then number the rows (`derived: ordinal`) and key on
+# the number.
 #
 # Fixture world (pathway emit):
 #   history — the ed_visit and inpatient_stay states and runs of p001 Alice,
@@ -49,17 +51,17 @@ dimensional:
         grain: journey
         kind: patient
         lifecycles: [ed_visit, inpatient_stay]   # both in one table
-      key: [patient_id, pathway, episode_number, entered_sim_time]
+      key: [patient_id, pathway, pathway_number, entered_at]
       columns:
         - name: patient_id
           from: record_id
         - name: pathway
           from: lifecycle
-        - name: episode_number
+        - name: pathway_number
           from: run
         - name: state
           from: state
-        - name: entered_sim_time
-          from: sim_time
-        - name: left_sim_time
-          from: lead_sim_time    # NULL = still in this state
+        - name: entered_at
+          derived: {timestamp: {source: sim_time}}
+        - name: left_at
+          derived: {timestamp: {source: lead_sim_time}}    # NULL = still in this state

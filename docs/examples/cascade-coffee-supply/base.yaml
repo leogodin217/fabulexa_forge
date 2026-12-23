@@ -132,7 +132,7 @@ source:
         prop__credit_limit: credit_limit_cents
         prop__last_statement_on: last_statement_at
         prop__last_paid_on: last_paid_at
-        prop__latest_quote: latest_quote_id
+        prop__latest_quote: last_accepted_quote_id
         prop__awaits_hire: awaits_vacancy_id
       render:
         prop__onboarded_on: {instant: timestamp}
@@ -236,6 +236,7 @@ source:
     - name: opportunities
       kind: opportunity
       rename:
+        prop__about: interest_type
         created_sim_time: opened_at
         prop__state__pursuit_owner: owner_status
         prop__run__pursuit_owner: pursuit_owner_runs
@@ -359,6 +360,7 @@ source:
     - name: shipments
       kind: shipment
       rename:
+        prop__sent_again: replacement_sent
         created_sim_time: packed_at
         prop__state__delivery: status
         prop__run__delivery: delivery_runs
@@ -369,6 +371,9 @@ source:
         prop__promised_by: {instant: timestamp}
         prop__delivered_at: {instant: timestamp}
       descriptions:
+        prop__sent_again: >-
+          Whether this box was lost and another was sent in its place; true on the lost box,
+          not on the one that replaced it.
         record_index: >-
           The shipment's number.
         created_sim_time: >-
@@ -409,6 +414,7 @@ source:
     - name: invoices
       kind: invoice
       rename:
+        prop__days_past_due: aging_bucket_days
         created_sim_time: entered_at
         prop__state__collection: status
         prop__run__collection: collection_runs
@@ -429,6 +435,10 @@ source:
         prop__issued_on: {instant: timestamp}
         prop__due_on: {instant: timestamp}
       descriptions:
+        prop__days_past_due: >-
+          Which 15-day step of lateness it was in (0, 15, 30, ...), the last night the bill
+          was looked at. It stands still once nothing is owed, so a paid bill keeps its last
+          step; how late a bill really is runs from due_at.
         presentation_id: >-
           The invoice's number.
         created_sim_time: >-
@@ -583,6 +593,9 @@ source:
     - name: support_cases
       kind: support_case
       rename:
+        prop__machine_is: reported_condition
+        prop__came_in_by: channel
+        prop__seen_to_by: last_handled_by
         created_sim_time: opened_at
         prop__state__case_handling: status
         prop__run__case_handling: case_handling_runs
@@ -896,6 +909,7 @@ source:
     - name: cities
       kind: city
       rename:
+        prop__drive: drive_time_band
         prop__delivery_time: delivery_time_ns
         prop__territory: territory_id
       descriptions:
@@ -1247,13 +1261,13 @@ source:
     - name: shift_patterns
       kind: engine__service
       description: >-
-        One seat on a roster and the turn it works, or one kind of run of the finance
+        One seat on a roster and the kind of shift it works, or one kind of run of the finance
         calendar.
       rename:
         prop__version: roster_id
         prop__operator: operator_id
         ref_kind__operator: operator_kind
-        prop__pattern: turn
+        prop__pattern: shift_type
       descriptions:
         record_index: >-
           The shift pattern's number.
@@ -1263,14 +1277,14 @@ source:
           The version of the roster it is on.
         prop__name: >-
           The seat, as in employees.shift_line, with _evenings, _weekend or _saturday
-          after it for those turns; or pay_run, dunning_run or month_end_close.
+          after it for those shifts; or pay_run, dunning_run or month_end_close.
         prop__operator: >-
           Who runs it, where that is written down; empty on every row here.
         prop__team: >-
           The team whose seat it is, as in employees.work_queue; empty on the finance
           calendar.
         prop__pattern: >-
-          Which turn it is: weekday_shift, saturday_shift, on_call_evening or
+          Which kind of shift it is: weekday_shift, saturday_shift, on_call_evening or
           on_call_weekend; empty on the finance calendar.
 
     - name: shifts
@@ -1319,7 +1333,7 @@ source:
         prop__service: shift_pattern_id
         prop__established_at: assigned_at
         prop__across_versions: when_the_roster_changes
-        prop__participation_lifecycle: is_for
+        prop__participation_lifecycle: assignment_type
         prop__participation_bind_role: bound_as
         prop__carried_from: carried_from_id
       render:

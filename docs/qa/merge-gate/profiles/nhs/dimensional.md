@@ -5,6 +5,7 @@
 | table | rows | columns | distinct first column |
 |---|---:|---:|---:|
 | dim_cancer_clinic | 5 | 2 | 5 |
+| dim_clinical_event | 119757 | 4 | 119757 |
 | dim_consultant | 33 | 6 | 33 |
 | dim_date | 1096 | 13 | 1096 |
 | dim_diagnostic_test | 12 | 7 | 12 |
@@ -13,7 +14,7 @@
 | dim_outpatient_clinic | 5 | 2 | 5 |
 | dim_patient | 51209 | 20 | 15359 |
 | dim_procedure | 30 | 8 | 30 |
-| dim_specialty_queue | 12 | 5 | 12 |
+| dim_specialty_queue | 12 | 4 | 12 |
 | dim_theatre | 5 | 6 | 5 |
 | dim_ward | 10 | 8 | 10 |
 | fact_admitted_care | 16622 | 6 | 16622 |
@@ -29,7 +30,7 @@
 | fact_hai_status | 15445 | 5 | 15359 |
 | fact_medication_administration | 5889 | 6 | 2843 |
 | fact_outpatient | 10699 | 6 | 10699 |
-| fact_pathway_state | 187135 | 9 | 15359 |
+| fact_pathway_state | 187135 | 8 | 15359 |
 | fact_patient_intake | 17333 | 6 | 17333 |
 | fact_patient_status | 46614 | 5 | 15359 |
 | fact_post_discharge | 2735 | 6 | 2735 |

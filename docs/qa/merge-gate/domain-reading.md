@@ -10,7 +10,11 @@ are the emits of composite fdd34de09 (tag `base-format-20-freeze-4`); retail is 
 of composite 140088cdf (tag `base-format-20-freeze-5`). The base format is 20, as on
 2026-12-22. Of the 35 profiles, the 10 of parent-child and security-logs are what the run
 of 2026-12-22 wrote: their emits' tables are identical, record for record. The other 25
-moved, every one by rows, and their entries below are re-read:
+moved, every one by rows, and their entries below are re-read. A second run the same day, on
+the same emits, gave the profiles the names and types the owner approved on 2026-12-23
+(15 profiles moved, none by rows of an existing table but one: the corrupted ride-sharing
+source's versions, read below); times and peaks stay those of the
+first run:
 
 | Profile | What moved it |
 |---|---|
@@ -102,19 +106,19 @@ Config: curated `docs/examples/nhs/dimensional.yaml`. Gates: scd2, refs, trace, 
 
 Moved since 2026-12-22: the emit's rows (composite #221). Maternity patients arrive on a stream of their own and are seen by 3 new obstetrics and gynaecology consultants, so dim_consultant has 33 rows and dim_specialty_queue 12; a patient is invited to the survey at most once, so fact_fft_response is no longer flagged; infection is caught only on a ward, so fact_hai_status is nearly one open interval per patient. No table or column moved.
 
-1. **Names.** All domain words. Twelve dims: patient, consultant, ward, theatre, diagnostic_test, procedure, medication, the three clinic diaries (outpatient_clinic, cancer_clinic, operating_list), specialty_queue and date. The facts are named for NHS care processes: emergency_care, admitted_care, outpatient, diagnostics, cancer_pathway, surgical_pathway, post_discharge, fft, fft_response, waiting_list_deterioration, booking, ward_stay, specialty_queue_wait, consultant_allocation/caseload, the catalogue bridges (medication_administration, diagnostic_test, procedure, theatre_session), hai_status, patient_status and `fact_pathway_state`, one journey table over the nine patient pathways (`pathway_type`, `episode_number`). The header's name table keeps 30 of the vendored warehouse's 31 names, renames 1 (dim_appointment_book, into the three diary dims) and adds dim_specialty_queue and fact_specialty_queue_wait.
+1. **Names.** All domain words. Thirteen dims: patient, consultant, ward, theatre, diagnostic_test, procedure, medication, the three clinic diaries (outpatient_clinic, cancer_clinic, operating_list), specialty_queue, clinical_event and date. The facts are named for NHS care processes: emergency_care, admitted_care, outpatient, diagnostics, cancer_pathway, surgical_pathway, post_discharge, fft, fft_response, waiting_list_deterioration, booking, ward_stay, specialty_queue_wait, consultant_allocation/caseload, the catalogue bridges (medication_administration, diagnostic_test, procedure, theatre_session), hai_status, patient_status and `fact_pathway_state`, one journey table over the nine patient pathways (`pathway_type`, `pathway_number`). The header's name table keeps 30 of the vendored warehouse's 31 names, renames 1 (dim_appointment_book, into the three diary dims) and adds dim_specialty_queue, fact_specialty_queue_wait and dim_clinical_event.
 2. **Populations.** All counts match the census. dim_patient has 51,209 Type-2 versions over 15,359 distinct patient_id (records__patient 15,359). Consultant 33, ward 10, theatre 5, diagnostic_test 12, procedure 30, medication 10 and each clinic diary 5 equal their records__ counts; dim_specialty_queue is 12 (records__engine__queue: 7 consultant specialties, obstetrics and gynaecology's `501` among them, and 5 ward specialties). The care facts split engine__decision (119,757) by decision type, as the header's name table lists. fact_booking 9,580 = records__engine__booking. fact_consultant_allocation 13,130 = membership__consultant__capacity__holders. fact_ward_stay 2,843 = membership__ward__capacity__holders. fact_specialty_queue_wait 42 = membership__engine__queue__waiters. The four bridges sum to the decision bindings: 5,889 + 10,585 + 3,623 + 1,747 = 21,844. fact_consultant_caseload 26,047, fact_hai_status 15,445 and fact_patient_status 46,614 equal their history series (the header's counts). dim_date has 1,096 rows: 1,095 days to the horizon plus 1.
 3. **Occupancy and correspondence.** The overlay's three `-- expect: no rows` blocks return nothing on this row's export (`readme_sql.py` over `README-overlay.md`: 7 blocks run, 4 with an expectation, 3 printed results compared, 0 findings). No ward holds more patients than its `total_beds` at any instant. Every one of the 2,843 stays has its spell's `ward_assignment` milestone in fact_admitted_care (same patient, `assigned_at = occurred_at`), and every one of the 2,843 milestones has its stay.
 4. **Flags.** All explained.
    - fact_booking has three per-diary fks and each row fills exactly one of them: outpatient_clinic_id 44.0 %, cancer_clinic_id 75.5 % and operating_list_id 80.5 % NULL sum to 200 %, two NULLs per row.
-   - fact_pathway_state carries no NULL state: a pathway's rows start when it first starts (`episode_number` 1-9, never 0). `exited_at` is NULL on the 41,991 open intervals at the horizon (41,991 / 187,135 = 22.4 %, under the flag line).
+   - fact_pathway_state carries no NULL state: a pathway's rows start when it first starts (`pathway_number` 1-9, never 0). `exited_at` is NULL on the 41,991 open intervals at the horizon (41,991 / 187,135 = 22.4 %, under the flag line).
    - The same open interval explains fact_hai_status.exited_at (15,359 / 15,445 = 99.4 %) and fact_patient_status.exited_at (15,359 / 46,614 = 32.9 %). fact_hai_status is nearly all open intervals because a patient's status rarely changes: 654 patients arrive colonized and 86 more pick it up, each while in a ward bed (header). A reader should not take the 99.4 % for a table that failed to close its intervals.
    - fact_surgical_pathway.theatre_id 83.9 % and procedure_id 66.7 % NULL: an operation and a pre-op assessment are two rows each, and the two links tell them apart (the table's description). theatre_id is filled on the 1,747 theatre rows (= fact_theatre_session) and procedure_id on the 3,623 rows that pick or perform a procedure (= fact_procedure); no row fills both. A learner who counts operations counts the theatre rows, not the milestones.
    - Rows greater than the distinct first column:
      - dim_patient: Type 2.
      - The state, hai and status facts: long-form intervals keyed by patient_id.
      - fact_consultant_allocation and fact_consultant_caseload: many holds or intervals per consultant (33).
-     - fact_ward_stay: 2,843 stays over 10 wards, keyed `[ward_id, join_index]`.
+     - fact_ward_stay: 2,843 stays over 10 wards, keyed `[ward_id, sequence_number]`.
      - fact_specialty_queue_wait: 42 waits over 2 queues. The header says why: all 33 consultant waits are on specialty 300 and all 9 bed waits on specialty 340.
      - fact_medication_administration: 5,889 rows over 2,843 event_id, several drugs per admission; 2,843 is also the stay count.
    - fact_fft_response is no longer flagged: 1,861 responses over 1,861 patients, because a patient is invited once (fact_fft: 1,866 invitations, one per invited patient).
@@ -277,7 +281,7 @@ Config: curated `docs/examples/retail/dimensional.yaml`. All gates PASS.
 
 Moved since 2026-12-22: the emit's rows (composite #220, the deals email list), and two columns this branch's config adds. fact_customer_action gains `visit_type`, the lifecycle that made the action: `shopping_session` on 123,565 rows, `deal_visit` on the 5,300 actions of 884 Black Friday deal visits. Without it the deal visits would mix silently into the ordinary funnel. dim_storefront gains `deal_day`, true while the Black Friday deals run, and with it six versions.
 
-1. **Names.** Domain words: dim_customer, dim_product, dim_storefront, dim_date, fact_customer_action, fact_product_comparison.
+1. **Names.** Domain words: dim_customer, dim_product, dim_storefront, dim_product_comparison, dim_date, fact_customer_action, fact_product_comparison.
 2. **Populations.** dim_customer 11,447 = records__customer. dim_product 199 = records__product. fact_customer_action 128,865 = records__engine__decision. fact_product_comparison 8,090 = the compared_products bindings, two per comparison (4,045 comparisons). dim_storefront 125 = the one storefront host's Type-2 versions (1 create plus 118 status and error_rate changes, the five incidents, and 6 deal_day changes, the deals starting and ending on three Black Fridays). dim_date 1,038 = 2022-03-01..2025-01-01.
 3. **Flags.** All explained.
    - dim_product.retired_at 94.0 % NULL: 12 of 199 products retired (187 NULL).
@@ -293,7 +297,7 @@ Config: curated `docs/examples/retail/source.yaml`. All gates PASS, with 8 `slic
 Moved since 2026-12-22: the emit's rows (composite #220), and two columns this branch's config adds: customer_actions.visit_type (`shopping_session` or `deal_visit`) and storefront_hosts.deal_day. The state and run of the two new lifecycles are not shipped, on customers or in versions, as the shopping session's are not. Four of the notices are new: the deal lifecycles' `entered__` columns.
 
 1. **Names.** The shop database's nouns: customers, products, storefront_hosts, customer_actions, customer_action_products, versions.
-2. **Populations.** customers 11,447, products 199, storefront_hosts 1, customer_actions 128,865, customer_action_products 98,114 (engine__decision.bindings). versions 13,781 = customer 11,447 creates + 1,998 updates (total_purchases, one per purchasing visit, deal visits included), product 199 + 12 (retirements), storefront_host 1 + 124 (118 incident changes, 6 deal_day changes). The ignored deal lifecycles leave no update: without the ignore they would add 43,652 customer updates that change no column of customers (header).
+2. **Populations.** customers 11,447, products 199, storefront_hosts 1, customer_actions 128,865, customer_action_products 98,114 (engine__decision.bindings). versions 13,781 = customer 11,447 creates + 1,998 updates (purchase_session_count, one per purchasing visit, deal visits included), product 199 + 12 (retirements), storefront_host 1 + 124 (118 incident changes, 6 deal_day changes). The ignored deal lifecycles leave no update: without the ignore they would add 43,652 customer updates that change no column of customers (header).
 3. **Flags.** All explained.
    - products.retired_at 94.0 %: as in dimensional.
    - customer_action_products: 98,114 rows over 94,069 actions: 90,024 single-product actions plus 4,045 comparisons with two products each.
@@ -334,14 +338,14 @@ Moved since 2026-12-22: the emit's rows (composite #220), and the visit_type col
 2. **Populations versus the clean source.**
    - customer_actions has 128,868 rows over 128,858 distinct id: 3 deleted, 3 phantoms, 3 duplicates. 3 ids are NULL and 7 ids appear twice (the 3 duplicates, and phantom or scaled ids that coincide with existing ones); the largest id is 933,100, outside the clean 1..128,865.
    - customer_actions has 7 columns instead of 8: schema_drift renamed prop__lifecycle to prop__lifecycle__drifted, the `columns`, `rename` and `descriptions` entries for visit_type each raised a notice, and visit_type is omitted. A learner given this extract cannot tell a deal visit from an ordinary one.
-   - customer_action_products keeps 98,114 rows; its distinct customer_action_id falls from 94,069 to 94,067: two rows' are NULL and a third reads 933,100 for 93,310, because their actions lost or changed their id. The bindings of the 3 deleted actions keep the deleted id, which names no action.
+   - customer_action_products keeps 98,114 rows; its distinct action_id falls from 94,069 to 94,067: two rows' are NULL and a third reads 933,100 for 93,310, because their actions lost or changed their id. The bindings of the 3 deleted actions keep the deleted id, which names no action.
    - versions has 13,755 rows instead of 13,781: customer updates fall from 1,998 to 1,971 and storefront_host updates rise from 124 to 125. customers is identical to clean.
 3. **Where each declared defect shows.**
    - null_cells (3) and mutate_cells scale (3) both target `presentation_id`, the elected key: the NULL ids and the out-of-range ids above.
    - dangle_reference (3) and mistype_reference (3) on prop__subject: customer_actions.customer_id is `__dangling__0` on 3 rows, and `CUS_T000162`, `UCST_003317` and `UCST_009590` on one each; none names a customer. mispoint_reference (3) is invisible by design.
    - delete_rows, insert_rows and duplicate_rows (3 each): the row changes above.
    - schema_drift (1): the omitted visit_type and its 3 notices.
-   - freeze_series and shift_sim_time on customer history: the 27 frozen total_purchases changes are the fall in versions' customer updates (1,998 to 1,971). A collided total_purchases change (25) is the only audited change in its entry, so it moves the entry and adds none; the rest of both operations falls on the lifecycle series source does not ship. The one collided storefront error_rate change leaves the entry it shared: 1 more update.
+   - freeze_series and shift_sim_time on customer history: the 27 frozen purchase_session_count changes are the fall in versions' customer updates (1,998 to 1,971). A collided purchase_session_count change (25) is the only audited change in its entry, so it moves the entry and adds none; the rest of both operations falls on the lifecycle series source does not ship. The one collided storefront error_rate change leaves the entry it shared: 1 more update.
 4. **Not carried.** drop_events (5,300) falls on the customer's shopping-session state (4,006), which source does not ship, and on engine__decision's session_key history (1,294), which source does not read: every customer_actions.session_key is as in clean. distort_intervals (664 interval_gap on membership__customer__roles__bound): source does not ship roles__bound (header).
 5. **Coverage.** 11 of the 13 operations reach the export; drop_events and distort_intervals do not.
 6. **Flags.** customer_actions and customer_action_products rows exceed their distinct id, from the defects above. The others are the clean ones.
@@ -357,7 +361,7 @@ Config: curated `docs/examples/ride-sharing/dimensional.yaml`. All gates PASS.
 
 Moved since 2026-12-22: the emit's rows (composite #221). The 12 listed riders are now 10,000 generated ones, each requesting trips at a small rate, so most make none in the week, and a free driver is drawn at random rather than the first. No table or column moved.
 
-1. **Names.** Domain words: dim_rider, dim_zone, dim_driver, dim_date, fact_trip, fact_trip_state, fact_match_wait, fact_driver_assignment, fact_driver_busy.
+1. **Names.** Domain words: dim_rider, dim_zone, dim_driver, dim_trip, dim_date, fact_trip, fact_trip_state, fact_match_wait, fact_driver_assignment, fact_driver_busy.
 2. **Populations.** dim_rider 10,000, dim_zone 5, dim_driver 6 equal the census. fact_trip 1,531 = records__trip, each with its rider fk (the trip's own `prop__rider` link). Only 1,406 riders made a trip (1,284 one, 119 two, 3 three; header): the other 8,594 rows of dim_rider are riders who never rode, a census fact, not padding. fact_trip_state 6,937 state intervals. fact_match_wait 1,028 = engine__queue.waiters. fact_driver_assignment 1,531 = driver.capacity__holders. fact_driver_busy 1,009 = driver.capacity__allocated history. dim_date 8 = the 7-day run plus 1.
 3. **Flags.** All explained: the interval and hold facts have many rows per driver (6) or trip (1,531). No column passes 30 % NULL.
 4. **Empty tables.** None. engine__pairing and trip.roles__output (0 rows each) are read by no declared table.
@@ -368,11 +372,11 @@ Config: curated `docs/examples/ride-sharing/source.yaml`. All gates PASS, with 4
 
 Moved since 2026-12-22: the emit's rows (composite #221), as in dimensional. riders.name is now a first name minted by the projection, 647 distinct over 10,000 riders (header), so it is not an id. No table or column moved.
 
-1. **Names.** The ride platform's nouns: trips, riders, zones, drivers, trip_parties, driver_assignments, dispatch_queues, dispatch_queue_waits, versions.
-2. **Populations.** trips 1,531, riders 10,000, zones 5, drivers 6, trip_parties 3,062 (trip.roles__bound: pickup zone and driver per trip), driver_assignments 1,531, dispatch_queues 1, dispatch_queue_waits 1,028. versions 9,474 = trip 1,531 creates + 6,934 updates (5,406 state and status changes, 1,528 trip ends) + driver 6 + 1,003.
+1. **Names.** The ride platform's nouns: trips, riders, zones, drivers, trip_pickup_zones, trip_drivers, driver_assignments, dispatch_queues, dispatch_queue_waits, versions.
+2. **Populations.** trips 1,531, riders 10,000, zones 5, drivers 6, trip_pickup_zones 1,531 and trip_drivers 1,531 (trip.roles__bound, one table per role), driver_assignments 1,531, dispatch_queues 1, dispatch_queue_waits 1,028. versions 9,474 = trip 1,531 creates + 6,934 updates (5,406 status changes, 1,528 trip ends) + driver 6 + 1,003.
 3. **Flags.** All explained.
-   - trip_parties.released_at 50.1 % NULL: the pickup zone is never released (1,531) and 3 drivers are still bound to the trips underway, 1,534 of 3,062.
-   - dispatch_queue_waits: 1,028 rows over the one queue. driver_assignments: 1,531 over 6 drivers. trip_parties: 3,062 over 1,531 trips, two roles each.
+   - trip_drivers.released_at is NULL on the 3 trips underway, under the flag line.
+   - dispatch_queue_waits: 1,028 rows over the one queue. driver_assignments: 1,531 over 6 drivers.
 4. **Empty tables.** None.
 
 ## ride-sharing / base
@@ -409,13 +413,13 @@ Moved since 2026-12-22: the emit's rows (composite #221), and the generator now 
    - riders has 10,003 rows over 9,993 distinct id: 3 deleted, 3 phantoms, 3 duplicates. 3 ids are NULL and 7 ids appear twice (the 3 duplicates, phantom ids that coincide with existing ones, and one scaled id that is another rider's); the largest id is 78,940, outside the clean 1..10,000.
    - riders has 2 columns instead of 3: schema_drift renamed prop__loyalty to prop__loyalty__drifted, the `columns`, `rename` and `descriptions` entries for `loyalty` each raised a notice, and the column is omitted.
    - trips differs from clean on one row: trip 1,361's rider_id reads 6,950 for 695, the scaled id of its rider, which is another real rider's id. The join resolves, to the wrong rider, so refs cannot see it. No trip belongs to a deleted or NULL-id rider.
-   - versions has 9,524 rows instead of 9,474: trip updates 6,934 → 6,984; driver updates keep 1,003. trip_parties differs on 3 rows.
+   - versions has 9,353 rows instead of 9,474: trip updates 6,934 → 6,813; driver updates keep 1,003. trip_drivers differs on 3 rows; trip_pickup_zones on none.
 3. **Where each declared defect shows.**
    - null_cells (3) and mutate_cells scale (3) on rider `presentation_id`, the elected key: the NULL ids and the scaled ids above (6,950, 68,380, 78,940).
    - delete_rows, insert_rows and duplicate_rows (3 each) on records__rider: the row changes above.
    - schema_drift (1): the omitted loyalty column and its 3 notices.
-   - drop_events, freeze_series and shift_sim_time on trip history, and shift_sim_time on driver history: versions. A trip's `status` and `state__trip` change at one instant and share an entry, so losing one of them seldom removes an entry, and a collided one makes an entry of its own: 50 more trip updates. The 13 collided driver changes leave the count as it is. drop_events' 98 rider `name` drops show nowhere: source does not audit riders, and the name on each rider is as in clean.
-   - distort_intervals (3 interval_gap on membership__trip__roles__bound): the 3 changed trip_parties rows.
+   - drop_events, freeze_series and shift_sim_time on trip history, and shift_sim_time on driver history: versions. The log audits a trip's state__trip alone (as `status`), so each of its 136 lost changes (71 dropped, 65 frozen) shows: 121 remove an update, and 15, a trip's first state, leave a create without a status. The collisions leave the count as it is, and what hit the producer's status property (33 frozen, 41 collided) shows nowhere. The 13 collided driver changes leave the count as it is. drop_events' 98 rider `name` drops show nowhere: source does not audit riders, and the name on each rider is as in clean.
+   - distort_intervals (3 interval_gap on membership__trip__roles__bound): the 3 changed trip_drivers rows.
 4. **Not carried.** dangle_reference, mispoint_reference and mistype_reference (3 each) target records__engine__decision's prop__subject, which this config does not ship (the answer key ships it as pickup_assignments).
 5. **Coverage.** 10 of the 13 operations reach the export.
 6. **Flags.** riders' rows exceed its distinct id, from the defects above. The others are the clean ones.
@@ -431,12 +435,12 @@ Config: curated `docs/examples/ride-sharing-marketplace/dimensional.yaml`. All g
 
 Moved since 2026-12-22: the emit's rows (composite #221). A rider's `status` gains `matched`, and the surge's demand count is now the riders still waiting, while a zone with no available driver surges whether anybody waits or not: demand pressure moves far less often (206 intervals instead of 675). About 1 % of riders and drivers are other records. No table or column moved.
 
-1. **Names.** Domain words: dim_rider, dim_driver, dim_zone, dim_date, fact_match, fact_rider_journey, fact_driver_journey, fact_driver_zone, fact_rider_loyalty and the four zone signals fact_zone_demand_pressure, fact_zone_supply_pressure, fact_zone_rider_pull, fact_zone_driver_pull.
-2. **Populations.** dim_rider 2,454, dim_driver 2,040 and dim_zone 3 equal the census; the rider dim carries its pickup and dropoff zone links, the driver dim its base zone. fact_match 6,374 = records__engine__pairing. The interval facts equal their history series (header): rider journey 36,337, driver journey 23,378, driver zone 5,642, loyalty 4,897, supply pressure 1,409, demand pressure 206, each pull 447. dim_date 31 = the 30-day run plus 1.
+1. **Names.** Domain words: dim_rider, dim_driver, dim_zone, dim_date, fact_match, fact_rider_state_history, fact_driver_state_history, fact_driver_zone, fact_rider_loyalty and the four zone signals fact_zone_demand_pressure, fact_zone_supply_pressure, fact_zone_rider_pull, fact_zone_driver_pull.
+2. **Populations.** dim_rider 2,454, dim_driver 2,040 and dim_zone 3 equal the census; the rider dim carries its pickup and dropoff zone links, the driver dim its base zone. fact_match 6,374 = records__engine__pairing. The interval facts equal their history series (header): rider states 36,337, driver states 23,378, driver zone 5,642, loyalty 4,897, supply pressure 1,409, demand pressure 206, each pull 447. dim_date 31 = the 30-day run plus 1.
 3. **Flags.** All explained.
    - fact_rider_loyalty.exited_at 50.1 % NULL: each rider's current band is open at the horizon, 2,454 of 4,897.
    - fact_driver_zone.exited_at 36.2 % NULL: each driver's last stay is open, 2,040 of 5,642, though only 11 drivers are online at the horizon (header, Traps).
-   - The journey, loyalty and zone facts have many intervals per rider, driver or zone.
+   - The state, loyalty and zone facts have many intervals per rider, driver or zone.
    - Not a flag, but a reader can be misled: the pressures do not show every surge. A zone with no free driver surges whether anybody waits or not, with both pressures at 1.0, so of Downtown's 53 pulled hours only 13 have demand pressure above supply (Midtown 41 of 115, Riverside 43 of 139; header, Traps). The pulls say when a zone surges.
 4. **Empty tables.** None. engine__decision and every membership table (0 rows) are read by no declared table.
 
@@ -495,7 +499,7 @@ Moved since 2026-12-22: the emit's rows (composite #221), and the generated conf
 
 ### For a human (ride-sharing-marketplace)
 
-Look for weekend_evening_demand (Friday and Saturday evenings) and the concert_letout_shock on the opening Friday night in fact_match and fact_rider_journey, for the surge loop (fact_zone_demand_pressure rising, then fact_zone_rider_pull damping and fact_zone_driver_pull lifting signups and log-ons by zone), and for loyalty-driven churn in fact_rider_loyalty. Read the surge from the pulls, not from demand pressure alone: in most pulled hours (210 of 307) demand pressure is not above supply, because a zone with no free driver surges with both pressures at 1.0. In fact_driver_zone, check that trips drain drivers into Downtown (3,290.9 driver-hours there against 2,580.5 for the drivers based there) and out of Riverside (1,711.5 against 1,975.7).
+Look for weekend_evening_demand (Friday and Saturday evenings) and the concert_letout_shock on the opening Friday night in fact_match and fact_rider_state_history, for the surge loop (fact_zone_demand_pressure rising, then fact_zone_rider_pull damping and fact_zone_driver_pull lifting signups and log-ons by zone), and for loyalty-driven churn in fact_rider_loyalty. Read the surge from the pulls, not from demand pressure alone: in most pulled hours (210 of 307) demand pressure is not above supply, because a zone with no free driver surges with both pressures at 1.0. In fact_driver_zone, check that trips drain drivers into Downtown (3,290.9 driver-hours there against 2,580.5 for the drivers based there) and out of Riverside (1,711.5 against 1,975.7).
 
 ## saas-billing / dimensional
 
@@ -503,12 +507,12 @@ Config: curated `docs/examples/saas-billing/dimensional.yaml`. All gates PASS.
 
 Moved since 2026-12-22: the emit's rows (composite #220). A company that cancels now runs to the end of that month in the new state `cancelling`, seats and usage included, and is cancelled at 00:00 on the 1st, when every seat closes into offboarded at once; the user state `offboarding` is gone. 149 more users hold seats, and the data ends at 2030-12-31 23:59:59.999999999. No table or column moved.
 
-1. **Names.** The billing track's twelve complex_queries names (dim_company, dim_account, dim_account_terms, dim_plan_terms, dim_sku, dim_rate_tier, dim_promotion, dim_user, dim_user_status, fact_credit, fact_usage_event, fact_lifecycle_interval), plus custom_tier, fact_seat_lifecycle_interval, fact_account_engagement and dim_date: 16 tables, the config's set. The header explains each: dim_account, dim_account_terms and fact_account_engagement read the company record, the one commercial entity, and account_id carries its CMP- id.
-2. **Populations.** dim_account 533 = records__company. dim_company 1,624 = company.status history (onboarding 533, active 533, cancelling 284, cancelled 274: 10 companies are still cancelling at the end of the data). dim_account_terms 3,094 = the company's term versions. dim_user 10,281 = records__user; dim_user_status 24,351 = user.status history (provisioned 10,281, active 10,265, offboarded 3,805). fact_credit 370 = records__credit. dim_plan_terms 3, dim_promotion 5, dim_rate_tier 10 and dim_sku 7 equal their kinds. fact_usage_event 432,720 = records__engine__decision. fact_lifecycle_interval 7,366, fact_seat_lifecycle_interval 889,741 (= the stream's `user` events) and fact_account_engagement 8,948 equal their series. custom_tier 28 = the supplement CSV. dim_date 2,222 = 2025-12-01..2031-12-31. A reader counting churn should count `cancelled` (274), not `cancelling` (284): a cancelling company still has its seats and its usage.
+1. **Names.** The billing track's twelve complex_queries names (dim_company, dim_account, dim_account_terms, dim_plan_terms, dim_sku, dim_rate_tier, dim_promotion, dim_user, dim_user_status, fact_credit, fact_usage_event, and fact_company_status_history, there fact_lifecycle_interval), plus custom_tier, fact_user_status_history, fact_account_engagement and dim_date: 16 tables, the config's set. The header explains each: dim_account, dim_account_terms and fact_account_engagement read the company record, the one commercial entity, and account_id carries its CMP- id.
+2. **Populations.** dim_account 533 = records__company. dim_company 1,624 = company.status history (onboarding 533, active 533, cancelling 284, cancelled 274: 10 companies are still cancelling at the end of the data). dim_account_terms 3,094 = the company's term versions. dim_user 10,281 = records__user; dim_user_status 24,351 = user.status history (provisioned 10,281, active 10,265, offboarded 3,805). fact_credit 370 = records__credit. dim_plan_terms 3, dim_promotion 5, dim_rate_tier 10 and dim_sku 7 equal their kinds. fact_usage_event 432,720 = records__engine__decision. fact_company_status_history 7,366, fact_user_status_history 889,741 (= the stream's `user` events) and fact_account_engagement 8,948 equal their series. custom_tier 28 = the supplement CSV. dim_date 2,222 = 2025-12-01..2031-12-31. A reader counting churn should count `cancelled` (274), not `cancelling` (284): a cancelling company still has its seats and its usage.
 3. **No two tables are one-to-one copies.** The 16 tables have 16 distinct row counts. The three that read the company differ in grain: dim_account 533 (one row per company), dim_account_terms 3,094 (term versions) and dim_company 1,624 (status versions), with disjoint attribute columns.
 4. **Flags.** All explained.
    - dim_company.valid_to 32.8 % and dim_user_status.valid_to 42.2 % (and their date keys): the open current version, 533 / 1,624 and 10,281 / 24,351.
-   - dim_account_terms.allowance_override 87.1 %: absent until an enterprise renewal sets it (atlas, header).
+   - dim_account_terms.included_units_per_seat_override 87.1 %: absent until an enterprise renewal sets it (atlas, header).
    - dim_rate_tier.to_units 40 %: the open-ended top band of each ladder (4 of 10). effective_to 90 %: 9 bands never repriced, 1 deactivated (the stream's rate_tier d = 1). The bands now meet end to end: each from_units equals the to_units of the band below (5,000 and 5,000), and a band applies above its from_units, so a volume of exactly 5,000 belongs to the lower band. A reader who takes both bounds as inclusive counts it twice.
    - dim_sku.flat_fee 71.4 %: the 5 metered SKUs; only the 2 flat add-ons carry a fee.
    - custom_tier.pct_of_list 89.3 % and effective_to 71.4 %: the author's supplement cells; forge makes no claim about them.
@@ -549,7 +553,7 @@ Unedited `init` proposal (`docs/qa/merge-gate/configs/saas-billing/stream.yaml`)
 Moved since 2026-12-22: the emit's rows (composite #220), as in dimensional; the proposal carries the new emit's descriptions. No topic moved.
 
 1. **Names.** Kind-shaped topic names: the seven world types plus engine__decision. An author would rename engine__decision (usage events, say).
-2. **Populations.** Creates equal the census on every topic: company 533, credit 370, engine__decision 432,720, plan_terms 3, promotion 5, rate_tier 10, sku 7, user 10,281. company u = 15,010 and user u = 879,460, as in versions; user's 889,741 events equal fact_seat_lifecycle_interval. promotion d = 5 (every campaign ends), rate_tier d = 1 (the repriced band). credit, plan_terms and sku are creates only.
+2. **Populations.** Creates equal the census on every topic: company 533, credit 370, engine__decision 432,720, plan_terms 3, promotion 5, rate_tier 10, sku 7, user 10,281. company u = 15,010 and user u = 879,460, as in versions; user's 889,741 events equal fact_user_status_history. promotion d = 5 (every campaign ends), rate_tier d = 1 (the repriced band). credit, plan_terms and sku are creates only.
 3. **Flags.** None.
 4. **Empty topics.** None. The proposal leaves engine__pairing, which has no rows, commented.
 
@@ -582,12 +586,11 @@ Config: curated `docs/examples/security-logs/dimensional.yaml` (the labeled tier
 
 Moved since 2026-12-16: dim_host lost provisioning, read from `origin` (origin-off, #135). A host of the generated fleet still has its row in dim_fleet_host. Nothing else moved.
 
-1. **Names.** SIEM words: dim_host, dim_fleet_host, dim_account, dim_server, dim_firewall_rule, dim_date, fact_security_event and one fact_host_<lifecycle> journey per lifecycle (dispatch, the session_ and weekend_ lifecycles, and the three approach_ walks). The labeled tier keeps the approach names by design (header).
+1. **Names.** SIEM words: dim_host, dim_fleet_host, dim_account, dim_server, dim_firewall_rule, dim_date, fact_security_event and one fact_host_<lifecycle> journey per lifecycle a session or an approach runs (the session_ and weekend_ lifecycles, and the three approach_ walks; dispatch has no table). The labeled tier keeps the approach names by design (header).
 2. **Populations.** dim_host 121 (117 internal, 4 external), dim_fleet_host 104 (the generated fleet), dim_account 117, dim_firewall_rule 9, dim_server 48 versions over 42 servers. fact_security_event 438,499 = records__engine__decision. dim_date 120 = the declared 2026-01-01..2026-04-30 (see the header gap in Findings).
 3. **Flags.** All explained.
    - fact_security_event's sparse fks: dst_server_id 74.6 % NULL (set on the 111,565 connection rows), rule_id 76.5 % (set on 103,249 of the 111,565 firewall rows; 8,316 matched no rule), account_id 74.7 % (set on the 111,125 auth rows). The header calls this the SIEM shape.
    - dim_server.valid_to 87.5 %: 42 open versions of 48; mail01..03 move port and back.
-   - fact_host_dispatch.left_at 50.0 %: 242 intervals over 121 hosts, one open per host at the horizon (121 of 242).
    - fact_host_approach_business_hours.state and left_at 79.1 %: one pre-start interval (state NULL) and one open interval per host, the same row on a host that never runs the walk (121 of 153).
    - The journey facts have many intervals per host (121).
 4. **Empty tables.** None. engine__pairing (0) is not declared.
@@ -639,7 +642,7 @@ Moved since 2026-12-16: fleet_hosts lost fleet_number, as in source (origin-off,
    - event_entities is identical to clean: the bindings of the 3 deleted events keep their ids, which name no event.
    - versions keeps its 172 rows; one server's return to port 25 stands at the instant it left it. That server and 3 fleet_hosts differ from clean in `updated_at` alone.
 3. **Where each declared defect shows.**
-   - dangle_reference (3), null_cells (3) and mistype_reference (3) on prop__subject: security_events.subject_id is -1 on 3 rows, NULL on 3, and 141, 150 and 1,144 on one each; none of the four numbers is a host. mispoint_reference (3) is invisible by design.
+   - dangle_reference (3), null_cells (3) and mistype_reference (3) on prop__subject: security_events.src_host_id is -1 on 3 rows, NULL on 3, and 141, 150 and 1,144 on one each; none of the four numbers is a host. mispoint_reference (3) is invisible by design.
    - delete_rows, insert_rows and duplicate_rows (3 each): the row changes above.
    - shift_sim_time: one of its collisions is on server `port`, the moved return above.
 4. **Not carried.** schema_drift and mutate_cells typo target prop__lifecycle, which the unlabeled tier drops. drop_events, freeze_series and every other collision fall on host lifecycle and generator properties the audit does not carry. distort_intervals (3,251 interval_gap on membership__host__roles__bound): not exported.

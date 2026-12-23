@@ -50,7 +50,8 @@
 #            projection has no junctions), so the empty trip.roles__output
 #            reaches no output and needs no allowlist entry, and the waits,
 #            holds and role bindings are read from source.yaml's
-#            dispatch_queue_waits, driver_assignments and trip_parties.
+#            dispatch_queue_waits, driver_assignments, trip_pickup_zones and
+#            trip_drivers.
 #   NAMES    every table takes the plural noun the source extract uses for
 #            the same rows: trips, riders, zones, drivers, dispatch_queues.
 #            The decisions, which the extract does not ship, take the
@@ -70,8 +71,12 @@
 #            record_index drops its id column for the key (drivers' dispatch
 #            queue).
 #   RENAME   columns lose the prop__ prefix and take source.yaml's column
-#            words where it renames one (rider_id, requested_at, ended_at, state, trip_capacity, busy, retiring,
-#            region); created_sim_time is the row's creation instant under
+#            words where it renames one (rider_id, requested_at, ended_at,
+#            trip_capacity, busy, is_deactivating, waiting_for,
+#            priority_rule, region); a trip's status is its lifecycle state, as in
+#            source, and the producer's own status property, which base cannot
+#            leave out, is reported_status (equal on every trip at the end of
+#            the data, but it never reads matching); created_sim_time is the row's creation instant under
 #            the table's own word; each table's identity takes a domain name
 #            (trip_id, rider_id, zone_id, driver_id; assignment_key,
 #            dispatch_queue_key, pairing_key).
@@ -107,16 +112,16 @@ base:
       name: trips
       description: >-
         One ride request at the end of the data: who made it, when it was made
-        and ended, and its final status and lifecycle state.
+        and ended, and its final status.
       columns:
         presentation_id: trip_id
         prop__rider: rider_id
         ref_index__rider: rider_key
         created_sim_time: requested_at
         deactivated_at: ended_at
-        prop__state__trip: state
+        prop__state__trip: status
         prop__run__trip: run
-        prop__status: status
+        prop__status: reported_status
       descriptions:
         record_index: Integer key of this trip; every trip_key joins it.
         presentation_id: >-
@@ -126,10 +131,12 @@ base:
         created_sim_time: When the rider requested the trip.
         deactivated_at: When the trip completed or was cancelled.
         prop__state__trip: >-
-          The trip lifecycle's last state (completed or cancelled, or
+          The trip's status at the end of the data (completed or cancelled, or
           en_route / on_trip on a trip underway at the end of the data).
         prop__run__trip: How many times the trip lifecycle started (1).
-        prop__status: The app's trip status at the end of the data.
+        prop__status: >-
+          A second record of the trip's status, which never says that a trip is
+          matching; equal to status on every trip at the end of the data.
 
     - table: records__rider
       name: riders
@@ -166,7 +173,7 @@ base:
         created_sim_time: created_at
         prop__capacity__units: trip_capacity
         prop__capacity__allocated: busy
-        prop__capacity__retiring: retiring
+        prop__capacity__retiring: is_deactivating
         ref_index__capacity__queue: dispatch_queue_key
         prop__name: name
         prop__region: region
@@ -214,15 +221,15 @@ base:
       columns:
         record_index: dispatch_queue_key
         created_sim_time: created_at
-        prop__serves: serves
-        prop__discipline: discipline
+        prop__serves: waiting_for
+        prop__discipline: priority_rule
         prop__on_full: on_full
         prop__shared__region: region
       descriptions:
         record_index: >-
           Integer key of this queue; drivers.dispatch_queue_key joins it, and
           it is source's dispatch_queues.id.
-        prop__serves: The kind of record the queue hands out (driver).
+        prop__serves: What a trip in the queue waits for (driver).
         prop__discipline: The order waiting trips are matched in (fifo).
         prop__on_full: What a request does when every driver is busy (queue).
         prop__shared__region: The region whose drivers the queue pools.

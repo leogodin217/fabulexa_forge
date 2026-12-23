@@ -18,6 +18,5 @@ riders share, so tell riders apart by their id.
 
 Start with the hour of the day. Count the trips requested in each hour and set
 them against the number of drivers: when can the fleet not keep up? A trip's
-status never says that it is waiting for a driver, so do not look for the wait
-there. If these tables record the waits, each one has a start and an end of
+own row shows only how it stands at the end, so do not look for the wait there. If these tables record the waits, each one has a start and an end of
 its own: see how long they last, and how they grow as a rush goes on.
