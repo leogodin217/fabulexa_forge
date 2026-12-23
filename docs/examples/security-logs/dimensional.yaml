@@ -307,12 +307,12 @@ dimensional:
         - name: session_type
           from: prop__lifecycle
           description: >-
-            The session lifecycle the event belongs to (session_developer,
+            The kind of session the event belongs to (session_developer,
             weekend_kiosk, approach_burst, ...).
         - name: session_number
           from: prop__run
           description: >-
-            The host's run count of that session type; (src_host_id,
+            Which session of that type it is for the host, from 1; (src_host_id,
             session_type, session_number) identifies one session.
         - name: dst_server_id
           fk:

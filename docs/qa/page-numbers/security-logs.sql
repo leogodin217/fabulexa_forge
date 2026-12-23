@@ -295,3 +295,14 @@ SELECT
   count(*) FILTER (WHERE zone = 'workstation')
 FROM dimensional.dim_host
 WHERE host_id NOT IN (SELECT fleet_host_id FROM dimensional.dim_fleet_host);
+
+-- @ dimensional.yaml
+-- > Which session of that type it is for the host, from {}; {(src_host_id, session_type,
+--   session_number) identifies one session}.
+-- A host's sessions of one type are numbered without a gap.
+SELECT min(session_number),
+  (SELECT bool_and(numbers = last_number) FROM (
+    SELECT src_host_id, session_type, count(DISTINCT session_number) AS numbers,
+      max(session_number) AS last_number
+    FROM dimensional.fact_security_event GROUP BY ALL))
+FROM dimensional.fact_security_event;
