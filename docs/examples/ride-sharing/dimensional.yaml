@@ -56,10 +56,11 @@
 #   fact_driver_busy. capacity__units (1 on every driver) ships as
 #   trip_capacity; capacity__retiring (false on every driver) and
 #   capacity__queue (the shared queue's reference) do not.
-# - fact_trip: one row per trip. trip_id is the engine's record_id, the id
-#   every trip fact carries (a fact's id is record_id-space; the election
-#   reaches only dims), and trip_number is the world's presentation_id beside
-#   it. rider_id is the fk init proposed over the trip's own rider link
+# - dim_trip: one row per trip, its id and when it was requested. trip_id is
+#   the world's presentation_id, the app's trips.id (1,531 distinct, 1 to
+#   1,531); a queue wait, a hold and a status row can carry it only through a
+#   dimension over the trips, so every trip fact joins dim_trip.
+# - fact_trip: one row per trip. rider_id is the fk init proposed over the trip's own rider link
 #   (via reference, path prop__rider). A trip's place in its rider's chain is
 #   not shipped: it is origin_number, which says how the data was made
 #   (docs/architecture/origin-columns.md), and a learner numbers the chain
@@ -67,23 +68,24 @@
 #   pickup_zone_id and driver_id are membership fks over trip.roles__bound,
 #   each narrowed by its role (`where: elem__role_name`). surge_tier is
 #   slice_only (refused here) and run__trip is 1 on every trip: neither ships.
-# - fact_trip_state: the trip's journey, one row per state interval over
-#   state__trip (6,937 rows). Not the status column: trip.status (5,909 rows)
-#   never records `matching`, so a status timeline silently drops every wait.
-#   state__trip records it 1,028 times.
+# - fact_trip_state: the trip's timeline, one row per interval over
+#   state__trip (6,937 rows), shipped as status, as in the app database. Not
+#   the producer's status property (5,909 rows): it never records `matching`,
+#   so its timeline silently drops every wait. state__trip records it 1,028
+#   times and agrees with it at every other instant.
 # - fact_match_wait: membership grain over engine__queue.waiters, one row per
 #   trip that waited (1,028). It holds the same 1,028 waits as
 #   fact_trip_state's `matching` rows, at the same instants (1,028 of 1,028
 #   match on join and on leave). Both ship because they are two records of one wait: the queue's
 #   (who waited for a driver, in which order) and the trip's (where the wait
-#   sits in its journey). Keyed (trip_id, queued_at): the queue is the one
-#   owner and gets no dim; join_index is the queue's join order, for a FIFO
+#   sits in its timeline). Keyed (trip_id, queued_at): the queue is the one
+#   owner and gets no dim; sequence_number is the queue's join order, for a FIFO
 #   check. Its constant mechanism fields (priority 0, requested_count 1,
 #   acquired_delay 0, the on_acquired rule, enqueued_at, which equals the
 #   join) do not ship.
 # - fact_driver_assignment: membership grain over driver.capacity__holders,
 #   one row per hold (1,531), keyed on the contract's row key (driver,
-#   join_index). A hold opens when the trip enters en_route and closes when
+#   sequence_number). A hold opens when the trip enters en_route and closes when
 #   the trip ends (1,528 closed, 3 open at the horizon).
 # - fact_driver_busy: history_interval over driver.capacity__allocated (1,009
 #   intervals). Supply against demand: the waits pile up where every driver
@@ -113,8 +115,8 @@
 #   select count(*) as waits,
 #          round(avg(epoch(matched_at - queued_at)) / 60, 1) as mean_wait_minutes
 #   from fact_match_wait;
-#   -- 1,028 waits, 28.2 minutes. The journey gives the same answer:
-#   -- from fact_trip_state where state = 'matching', over exited_at - entered_at.
+#   -- 1,028 waits, 28.2 minutes. The timeline gives the same answer:
+#   -- from fact_trip_state where status = 'matching', over exited_at - entered_at.
 
 title: "City ride-hailing, one week: data warehouse"
 mode: dimensional
@@ -125,6 +127,7 @@ keys:
   rider: presentation_id
   zone: presentation_id
   driver: presentation_id
+  trip: presentation_id
 
 date_dimension:
   from: "2026-01-05"
@@ -169,6 +172,20 @@ dimensional:
           from: prop__capacity__units
           description: "Trips the driver can carry at once."
 
+    - name: dim_trip
+      role: dim
+      scd: type1
+      description: "One row per trip request: the trip's id, which every trip fact carries, and when it was requested. Who rode, where and how it ended are in fact_trip."
+      source: {grain: records, kind: trip}
+      key: [trip_id]
+      columns:
+        - name: trip_id
+          from: presentation_id
+          description: "The trip's number in request order, from 1; the same number as trips.id in the app database and trip_id in the live feed."
+        - name: requested_at
+          derived: {timestamp: {source: created_sim_time}}
+          description: "When the rider requested the trip."
+
     # ---- trips --------------------------------------------------------------
     - name: fact_trip
       role: fact
@@ -177,11 +194,8 @@ dimensional:
       key: [trip_id]
       columns:
         - name: trip_id
-          from: record_id
-          description: "The trip's id; every trip fact carries it."
-        - name: trip_number
-          from: presentation_id
-          description: "The trip's number in request order, starting at 1."
+          fk: {to: dim_trip, via: reference}
+          description: "The trip's number in request order, from 1; joins dim_trip.trip_id and the trip_id of every other trip fact."
         - name: rider_id
           fk: {to: dim_rider, via: reference, path: [prop__rider]}
           description: "The rider who requested the trip, the trip's own link to its rider; joins dim_rider.rider_id."
@@ -209,25 +223,25 @@ dimensional:
 
     - name: fact_trip_state
       role: fact
-      description: "The trip journey: one row per lifecycle state a trip occupied. The rows where state = 'matching' are the waits for a driver."
+      description: "The trip's timeline: one row per status a trip held. The rows where status = 'matching' are the waits for a driver."
       source: {grain: history_interval, kind: trip, property: state__trip}
       key: [trip_id, entered_at]
       columns:
         - name: trip_id
-          correlation: record_id
-          description: "The trip; joins fact_trip.trip_id."
-        - name: state
+          fk: {to: dim_trip, via: reference}
+          description: "The trip; joins dim_trip.trip_id and fact_trip.trip_id."
+        - name: status
           from: value
-          description: "The trip's state: requested, matching, en_route, on_trip, completed or cancelled."
+          description: "The trip's status: requested, matching, en_route, on_trip, completed or cancelled."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
-          description: "When the trip entered the state."
+          description: "When the trip took the status."
         - name: entered_date_key
           date_ref: {source: sim_time}
-          description: "dim_date.date_key of the day the trip entered the state."
+          description: "dim_date.date_key of the day the trip took the status."
         - name: exited_at
           derived: {timestamp: {source: lead_sim_time}}
-          description: "When the trip left the state; NULL on its final state (completed or cancelled)."
+          description: "When the trip moved to its next status; NULL on its last one."
 
     # ---- the wait -----------------------------------------------------------
     - name: fact_match_wait
@@ -237,9 +251,9 @@ dimensional:
       key: [trip_id, queued_at]
       columns:
         - name: trip_id
-          correlation: member__subject__id
-          description: "The trip that waited; joins fact_trip.trip_id."
-        - name: join_index
+          fk: {to: dim_trip, via: membership, member_field: subject}
+          description: "The trip that waited; joins dim_trip.trip_id and fact_trip.trip_id."
+        - name: sequence_number
           from: join_index
           description: "The order in which the trip joined the queue, from 0. Compare it with the order of matched_at for a FIFO check."
         - name: queued_at
@@ -257,17 +271,17 @@ dimensional:
       role: fact
       description: "One row per trip a driver carried: from the match, when the driver sets off to the rider, to drop-off or cancellation."
       source: {grain: membership, kind: driver, property: capacity__holders}
-      key: [driver_id, join_index]
+      key: [driver_id, sequence_number]
       columns:
         - name: driver_id
           fk: {to: dim_driver, via: reference}
           description: "The driver; joins dim_driver.driver_id."
-        - name: join_index
+        - name: sequence_number
           from: join_index
           description: "The assignment's order among this driver's assignments, from 0."
         - name: trip_id
-          correlation: member__subject__id
-          description: "The trip carried; joins fact_trip.trip_id."
+          fk: {to: dim_trip, via: membership, member_field: subject}
+          description: "The trip carried; joins dim_trip.trip_id and fact_trip.trip_id."
         - name: assigned_at
           derived: {timestamp: {source: joined_sim_time}}
           description: "When the driver was matched to the trip."
