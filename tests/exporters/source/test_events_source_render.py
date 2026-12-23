@@ -320,7 +320,7 @@ def _entered_emit(tmp_path: Path) -> Path:
         },
         temporal_overrides={"entered__stay": (True, "tracked")},
     )
-    record = structural_row("v1", 0, 0, 0, "listed", None)
+    record = structural_row("visit_a", 0, 0, 0, "listed", None)
     record.update(
         {
             "prop__state__stay": "open",
@@ -337,10 +337,10 @@ def _entered_emit(tmp_path: Path) -> Path:
         rows={
             "records__visit": [record],
             "history": [
-                history_row("visit", "v1", "state__stay", 0, "open"),
-                history_row("visit", "v1", "run__stay", 0, "1"),
-                history_row("visit", "v1", "entered__stay", 0, "0"),
-                history_row("visit", "v1", "length_ns", 0, "7"),
+                history_row("visit", "visit_a", "state__stay", 0, "open"),
+                history_row("visit", "visit_a", "run__stay", 0, "1"),
+                history_row("visit", "visit_a", "entered__stay", 0, "0"),
+                history_row("visit", "visit_a", "length_ns", 0, "7"),
             ],
         },
         branches=[
