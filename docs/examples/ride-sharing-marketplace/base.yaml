@@ -5,7 +5,7 @@
 # Written from the 4a284c048 ride-sharing-marketplace emit's sidecar, its
 # ATLAS.md and the export-config skill. Every count below was queried on that
 # emit (row_census, or run.duckdb opened read-only).
-# Counts checked on composite 65e40fad5 (base format 20): no row moved.
+# Counts checked on composite fdd34de09 (base format 20): rows moved (composite #221: rider status, the surge rule); the counts below are of that emit.
 #
 # What it teaches: the answer key. Base mode reconstructs one flat table per
 # records kind at the tape's end: every tracked property carries its LATEST
@@ -21,14 +21,14 @@
 # answer against it row by row.
 #
 # Census (trunk, row_census):
-#   records__rider             2,421  every rider active at the horizon;
+#   records__rider             2,454  every rider active at the horizon;
 #                                     each made by its pickup zone's chain
-#   records__driver            2,073  2,060 logged off for good, 13 online;
+#   records__driver            2,040  2,029 logged off for good, 11 online;
 #                                     each made by its base zone's chain
 #   records__zone_market           3  Downtown, Midtown, Riverside
-#   records__engine__pairing   6,520  the matches; 1 still held at the horizon
+#   records__engine__pairing   6,374  the matches; 2 still held at the horizon
 #   records__engine__decision      0  the world makes no decision
-#   history                  187,181  the tracked series base reads
+#   history                  188,653  the tracked series base reads
 #   membership__* (5 tables)       0  every one empty; base writes none
 #
 # Author decisions
@@ -143,7 +143,7 @@ base:
         created_sim_time: When the rider signed up.
         prop__state__rider_journey: >-
           The dispatch system's step for the rider's last request (idle,
-          the request over, for all but one rider at the end of the data).
+          the request over, for all but two riders at the end of the data).
         prop__run__rider_journey: Requests the rider made.
         prop__status: The app's stage, or how the last request ended.
         prop__propensity: >-
@@ -255,7 +255,7 @@ base:
       descriptions:
         record_index: The match's number in creation order; source's matches.match_id.
         created_sim_time: When the rider and driver were matched.
-        deactivated_at: When the match was released; NULL on the 1 still held.
+        deactivated_at: When the match was released; NULL on the 2 still held.
         prop__requester: The rider; join to riders.rider_id.
         ref_kind__requester: The requester's kind (rider on every row).
         ref_index__requester: Integer key of the rider; join to riders.rider_key.
