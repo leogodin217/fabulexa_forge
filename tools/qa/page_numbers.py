@@ -115,7 +115,7 @@ _WORD: Final[str] = r"[A-Za-z][\w-]*"
 _BLANK: Final[str] = rf"({_DATE}|{_TIME}|{_NUMBER}|{_WORD})"
 
 _FIGURE: Final[re.Pattern[str]] = re.compile(
-    rf"(?<![\w#])(?<![A-Za-z_]-)(?<!\d[.,:-])(?:{_DATE}|{_TIME}|{_NUMBER})"
+    rf"(?<![\w#])(?<![A-Za-z_]-)(?<!\d[.,:])(?:{_DATE}|{_TIME}|{_NUMBER})"
 )
 _NUMBER_WORD: Final[re.Pattern[str]] = re.compile(
     r"\b(?:one in \w+|(?:"
@@ -301,7 +301,7 @@ def _entry(line: int, block: Sequence[str]) -> Entry:
 
     Raises:
         UnreadableError: It has no quote, a query beside `no query`, neither, or
-            several quotes for one query.
+            several quotes for one query, or several statements.
     """
     pages = tuple(name.strip() for name in block[0][len(_PAGES_LINE) :].split(","))
     quotes: list[str] = []
@@ -323,6 +323,14 @@ def _entry(line: int, block: Sequence[str]) -> Entry:
         raise UnreadableError(f"line {line}: an entry has a query or `no query`")
     if sql and len(quotes) > 1:
         raise UnreadableError(f"line {line}: one query, {len(quotes)} quotes")
+    try:
+        statements = len(duckdb.extract_statements(sql))
+    except duckdb.Error:
+        statements = 1  # not SQL at all: running it says so
+    if sql and statements != 1:
+        raise UnreadableError(
+            f"line {line}: {statements} statements in one entry (a mistyped header?)"
+        )
     return Entry(line, pages, tuple(" ".join(q.split()) for q in quotes), sql, no_query)
 
 

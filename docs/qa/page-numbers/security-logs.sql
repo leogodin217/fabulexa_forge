@@ -116,12 +116,6 @@ SELECT count(*) = 0 FROM base.engine__pairing;
 SELECT min(created_at) = TIMESTAMP '2026-01-05 08:00:00' FROM source.servers;
 
 -- @ README.md, README-hunt.md
--- > On all but a few hosts a session opens with an `account_presented` event
-SELECT count(DISTINCT src_host_id) FILTER (WHERE event_type = 'account_presented') > 110
-  AND count(DISTINCT src_host_id) FILTER (WHERE event_type <> 'account_presented') <= 4
-FROM logged WHERE place_in_session = 1;
-
--- @ README.md, README-hunt.md
 -- > {Most hosts are habitual}
 SELECT count(*) FILTER (WHERE breadth = 'focused') > 0.5 * count(*) FROM base.hosts;
 
@@ -168,12 +162,12 @@ SELECT
 
 -- @ README.md, README-hunt.md
 -- > {Not every `account_presented` is a sign-in}: the host logs one before the firewall decides,
---   so {nearly every denied connection has one too}, with no `auth_rejected` or
+--   so {a denied connection can have one too}, with no `auth_rejected` or
 --   `session_opened` after it.
 SELECT
   (SELECT count(*) FILTER (WHERE event_type = 'account_presented')
     > count(*) FILTER (WHERE event_type IN ('auth_failure', 'session_established')) FROM logged),
-  (SELECT count(*) FILTER (WHERE has_account) > 0.95 * count(*) FROM decisions WHERE denied);
+  (SELECT count(*) FILTER (WHERE has_account) > 0 FROM decisions WHERE denied);
 
 -- @ README.md, README-hunt.md
 -- > On a `session_opened` event its `bytes_transferred` key holds the bytes that session

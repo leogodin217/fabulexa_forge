@@ -18,8 +18,7 @@ inventory table `entity_type` names:
 - **Sessions are yours to find.** No column says which session an event
   belongs to. Order one host's events by `occurred_at` and cut where the gap
   between two events is long: that is sessionizing, and every question below
-  is sharper per session than per event. On all but a few hosts a session
-  opens with an `account_presented` event.
+  is sharper per session than per event.
 - **Reach.** Distinct destination servers per host per day, from the
   `destination_chosen` events' server links. Most hosts are habitual; breadth
   is a signal.
@@ -29,9 +28,8 @@ inventory table `entity_type` names:
 - **Failed authentication.** `auth_rejected` events link to nothing; find the
   `account_presented` event just before them on the same host. Which hosts
   present several accounts? Not every `account_presented` is a sign-in: the
-  host logs one before the firewall decides, so nearly every denied
-  connection has one too, with no `auth_rejected` or `session_opened` after
-  it.
+  host logs one before the firewall decides, so a denied connection can
+  have one too, with no `auth_rejected` or `session_opened` after it.
 - **Volume.** `security_events.details` is JSON text. On a `session_opened`
   event its `bytes_transferred` key holds the bytes that session transferred
   (`details ->> 'bytes_transferred'`). How much does each host usually

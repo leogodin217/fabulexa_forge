@@ -114,7 +114,6 @@ def test_a_page_its_queries_state_is_clean(
         ("3 groups", "4 groups", "README.md:3: the page says 4, the query says 3"),
         ("four", "five", "README.md:3: the page says five, the query says 4"),
         ("50.0%", "50.1%", "README.md:4: the page says 50.1, the query says 50.0"),
-        ("three", "three", ""),
     ],
 )
 def test_a_figure_that_differs_is_found_at_its_line(
@@ -128,7 +127,7 @@ def test_a_figure_that_differs_is_found_at_its_line(
     page = world / "README.md"
     page.write_text(page.read_text("utf-8").replace(said, instead), encoding="utf-8")
 
-    assert _run(world, _ENTRIES) == (1 if finding else 0)
+    assert _run(world, _ENTRIES) == 1
     assert finding in capsys.readouterr().out
 
 
@@ -200,11 +199,26 @@ def test_a_query_that_answers_nothing_is_a_finding(
         "-- @ README.md\n-- > 3 groups\n",
         "-- @ README.md\n-- > 3 groups\n-- no query: why\nSELECT 1;\n",
         "-- @ README.md\n-- > 3 groups\n-- > four\nSELECT 1;\n",
+        "-- @ README.md\n-- > {} groups\nSELECT 3;\n--@ README.md\n-- > four\nSELECT 4;\n",
     ],
 )
 def test_a_malformed_entry_is_unreadable(world: Path, entries: str) -> None:
-    """No quote; neither query nor reason; both; two quotes for one query."""
+    """No quote; neither query nor reason; both; two quotes for one query; a
+    mistyped header, which would hide the entry below it."""
     assert _run(world, entries, "--pages-only") == 3
+
+
+def test_both_ends_of_a_range_are_figures(
+    world: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`40-60` is two figures and `2026-03-06` one."""
+    page = world / "README.md"
+    page.write_text(_PAGE + "\nFrom 40-60 on 2026-03-06.\n", encoding="utf-8")
+
+    assert _run(world, _ENTRIES) == 1
+    out = capsys.readouterr().out
+    found = [line.split(": ")[1] for line in out.splitlines() if "no query for" in line]
+    assert found == ["no query for 40", "no query for 60", "no query for 2026-03-06"]
 
 
 def test_stream_files_are_read_by_topic(world: Path, tmp_path: Path) -> None:

@@ -112,8 +112,8 @@ HAVING max(updated_at)::DATE = DATE '2026-12-31';
 
 -- @ README.md
 -- > From {} to the end of {} its {} departments share one set of customers, machines and staff:
---   {} orders, {} bills, {} support cases, {} technicians' jobs and {} shifts, with a staff of
---   {} over the time.
+--   {} orders, {} bills, {} support cases, {} technicians' jobs and {} shifts. In that time
+--   {} people work there.
 SELECT min(o.placed_at)::DATE, year(max(o.placed_at)),
   (SELECT count(DISTINCT department) FROM dimensional.dim_employee),
   count(*),
@@ -234,7 +234,8 @@ SELECT count(*), list_sort(list(department)) = ['Customer support', 'Field servi
 
 -- @ README-overlay.md
 -- > {Most columns here fill up and stay filled}. {} facts of this company end, and the data says
---   so by emptying the value again; {an order placed in between is empty from the start}
+--   so by emptying the value again. {A third is empty from the start, on an order placed while its
+--   customer has no representative}
 -- Emptied in the log: these two, and the vacancy a customer waits for, which this warehouse
 -- does not carry.
 SELECT
@@ -242,7 +243,11 @@ SELECT
     < 0.1 * count(DISTINCT (item_type, key)) FROM edits),
   (SELECT count(DISTINCT (item_type, key)) FROM edits
     WHERE old IS NOT NULL AND new IS NULL AND key <> 'awaits_vacancy_id'),
-  (SELECT count(*) = 0 FROM edits WHERE item_type = 'order' AND key = 'sales_rep_id');
+  (SELECT count(*) = 0 FROM edits WHERE item_type = 'order' AND key = 'sales_rep_id')
+    AND (SELECT count(*) > 0 AND bool_and(n.account_id IS NOT NULL) FROM dimensional.dim_order o
+      LEFT JOIN nobody n ON n.account_id = o.account_id AND n.owned_from <= o.placed_at
+        AND (n.owned_to IS NULL OR o.placed_at < n.owned_to)
+      WHERE o.sales_rep_id IS NULL AND o.placed_at IS NOT NULL);
 
 -- @ README-overlay.md
 -- > their customers {have nobody until a colleague takes them over}, usually {some two and a half
@@ -1319,8 +1324,9 @@ JOIN source.territories t ON t.id = c.territory_id;
 SELECT bool_and(NOT EXISTS (FROM dimensional.fact_work_order_status s JOIN worked d
     ON d.team = 'dispatch_desk' AND s.began_at BETWEEN d.starts_at AND d.ends_at
     WHERE s.work_order_id = w.work_order_id AND s.status = 'truck_en_route')),
-  bool_or(NOT EXISTS (FROM dimensional.fact_work_order_status s
-    WHERE s.work_order_id = w.work_order_id AND s.status = 'truck_en_route'))
+  (SELECT count(*) > 0 AND bool_and(o.dispatcher_id IS NULL) FROM dimensional.dim_work_order o
+    WHERE NOT EXISTS (FROM dimensional.fact_work_order_status s
+      WHERE s.work_order_id = o.work_order_id AND s.status = 'truck_en_route'))
 FROM dimensional.dim_work_order w WHERE dispatcher_id IS NULL;
 
 -- @ dimensional.yaml

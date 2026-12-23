@@ -54,9 +54,11 @@ for w in "${WORLDS[@]}"; do
   if [ $ok = 0 ]; then
     STATUS=1; SUMMARY+=("$w: a run failed, pages not checked"); continue
   fi
-  "$ROOT/.venv/bin/python" "$ROOT/tools/qa/page_numbers.py" "${args[@]}" > "$dir/page-numbers.log" 2>&1 || STATUS=1
+  "$ROOT/.venv/bin/python" "$ROOT/tools/qa/page_numbers.py" "${args[@]}" > "$dir/page-numbers.log" 2>&1
+  code=$?
+  [ $code = 0 ] || STATUS=1
   grep -v "^$w: " "$dir/page-numbers.log"
-  SUMMARY+=("$(tail -1 "$dir/page-numbers.log")")
+  SUMMARY+=("$(grep "^$w: " "$dir/page-numbers.log" || echo "$w: not checked, exit $code (page-numbers.log)")")
 done
 printf '%s\n' "${SUMMARY[@]}"
 exit $STATUS

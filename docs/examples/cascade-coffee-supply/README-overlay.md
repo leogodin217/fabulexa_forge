@@ -238,8 +238,8 @@ Result:
 ### When a value is emptied
 
 Most columns here fill up and stay filled. Two facts of this company end, and the
-data says so by emptying the value again; an order placed in between is empty from
-the start:
+data says so by emptying the value again. A third is empty from the start, on an
+order placed while its customer has no representative:
 
 - **A customer without a representative.** When a representative leaves, their
   customers have nobody until a colleague takes them over, usually some two and a
