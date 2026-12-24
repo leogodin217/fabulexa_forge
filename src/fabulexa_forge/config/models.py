@@ -1419,19 +1419,91 @@ def _require_distinct_nonempty(value: "Sequence[str] | None", field_name: str) -
         raise ValueError(f"{field_name} entries must be distinct: {duplicates}")
 
 
-def _require_rename_map_valid(value: dict[str, str] | None, field_name: str) -> None:
+def _require_name_or_false(value: object, field_name: str) -> None:
+    """A field an author names or drops: a non-empty string, or the boolean false.
+
+    Read on the raw value, before type coercion: Pydantic alone reads `0` as
+    `Literal[False]`.
+
+    Args:
+        value: The field's raw value.
+        field_name: The field's dotted name, for the error message.
+
+    Raises:
+        ValueError: The value is neither a string nor false, or is the empty
+            string.
+    """
+    if value is False:
+        return
+    if not isinstance(value, str):
+        raise ValueError(
+            f"{field_name} must be a field name, or false to drop the field;"
+            f" got {value!r}"
+        )
+    _require_nonempty_str(value, field_name)
+
+
+class PairRename(StrictBaseModel):
+    """A reference pair's two output names: an any-kind property or a membership member."""  # noqa: E501
+
+    id: str
+    """The id field's output key."""
+    kind: str | Literal[False]
+    """The kind field's output key; False drops it."""
+
+    @field_validator("id")
+    @classmethod
+    def id_is_named(cls, value: str) -> str:
+        """id is non-empty.
+
+        Raises:
+            ValueError: The name is the empty string.
+        """
+        _require_nonempty_str(value, "rename id")
+        return value
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def kind_is_name_or_false(cls, value: object) -> object:
+        """kind is a non-empty string or the boolean false.
+
+        Raises:
+            ValueError: The value is neither a string nor false, or is the
+                empty string.
+        """
+        _require_name_or_false(value, "rename kind")
+        return value
+
+
+def _rename_output_names(target: str | PairRename) -> tuple[str, ...]:
+    """The output names one rename entry writes out.
+
+    Args:
+        target: The entry's value.
+
+    Returns:
+        The string itself; a pair's id name, then its kind name unless dropped.
+    """
+    if isinstance(target, str):
+        return (target,)
+    return (target.id,) if target.kind is False else (target.id, target.kind)
+
+
+def _require_rename_map_valid(
+    value: Mapping[str, str | PairRename] | None, field_name: str
+) -> None:
     """A rename map: when present, non-empty, with distinct output names.
 
     Keys (source column names) are already distinct by dict construction;
-    this additionally enforces that two source columns may not rename to
-    the same output name.
+    this additionally enforces that no output name is written twice, by two
+    source columns or by the two halves of one reference pair.
 
     Args:
         value: The field's value, or None when absent.
         field_name: The field's dotted name, for the error message.
 
     Raises:
-        ValueError: `value` is an empty dict, or two keys share a value.
+        ValueError: `value` is an empty dict, or an output name repeats.
     """
     if value is None:
         return
@@ -1440,9 +1512,10 @@ def _require_rename_map_valid(value: dict[str, str] | None, field_name: str) -> 
     seen: set[str] = set()
     duplicates: list[str] = []
     for target in value.values():
-        if target in seen:
-            duplicates.append(target)
-        seen.add(target)
+        for name in _rename_output_names(target):
+            if name in seen:
+                duplicates.append(name)
+            seen.add(name)
     if duplicates:
         raise ValueError(f"{field_name} values must be distinct: {duplicates}")
 
@@ -1500,9 +1573,10 @@ def _require_records_state(
 
 
 def _require_dict_entries_nonempty(
-    value: dict[str, str] | None, field_name: str
+    value: Mapping[str, str | PairRename] | None, field_name: str
 ) -> None:
-    """A dict field: when present, every key and value is non-empty.
+    """A dict field: when present, every key and string value is non-empty
+    (`PairRename` checks its own names).
 
     Shared by every dict-valued field whose grammar refuses empty keys or
     values on top of `_require_rename_map_valid`'s present-but-empty /
@@ -2843,11 +2917,12 @@ class KindStream(StrictBaseModel):
     ignore: list[str] | None = None
     """Change-scope exclusion by bare property name; mutually exclusive with
     `only`."""
-    rename: dict[str, str] | None = None
+    rename: dict[str, str | PairRename] | None = None
     """Selected bare property name -> after-image output key; also a published
     identity surface's contract column name -> its wire name. Keys are source
     names, never output keys: renaming any-kind `<p>` to `<r>` yields `<r>` /
-    `<r>_kind`, and a key `<p>_kind` is refused."""
+    `<r>_kind`, `{id: <i>, kind: <k>}` yields `<i>` / `<k>` (`kind: false`, the
+    id alone), and a key `<p>_kind` is refused."""
     kind_label: str | None = None
     """This stream's envelope entity value, verbatim, overriding the
     kind_labels / kind-name default. Non-empty when present. Feed
@@ -2983,12 +3058,12 @@ class MembershipStream(StrictBaseModel):
     `origin_number`, or `ref_kind__<p>`; any other key (bare property name,
     element field, `record_id`, ...) is refused. Literals typed by the
     sidecar; entries AND-joined. Absent = every owner's intervals."""
-    rename: dict[str, str] | None = None
-    """Selected bare element-field name -> after-image output key; additionally,
-    a published owner identity surface's contract column name -> that surface's
-    wire name (legality against the published set is a business rule). A
-    reference field's entry renames its expanded `<f>_kind` / `<f>_id`
-    pair in place. The Debezium `event` column is not addressable."""
+    rename: dict[str, str | PairRename] | None = None
+    """Selected bare element-field name, or a published owner identity surface's
+    contract column name (legality is a business rule) -> after-image output key.
+    A reference field's `<r>` yields `<r>_kind` / `<r>_id` in place, and
+    `{id: <i>, kind: <k>}` yields `<k>` / `<i>` (`kind: false`, the id alone); the
+    Debezium `event` column is not addressable."""
     kind_label: str | None = None
     """This stream's envelope entity value (the owner-kind slot), verbatim.
     Non-empty when present."""
@@ -3203,30 +3278,22 @@ class StreamEnvelope(StrictBaseModel):
     @field_validator("entity", mode="before")
     @classmethod
     def entity_is_name_or_false(cls, value: object) -> object:
-        """entity is a string or the boolean false. A number is refused:
-        Pydantic alone reads `0` as `Literal[False]`.
+        """entity is a non-empty string or the boolean false.
 
         Raises:
-            ValueError: The value is neither a string nor false.
+            ValueError: The value is neither a string nor false, or is the
+                empty string.
         """
-        if value is not False and not isinstance(value, str):
-            raise ValueError(
-                "envelope.entity must be a field name, or false to drop the"
-                f" field; got {value!r}"
-            )
+        _require_name_or_false(value, "envelope.entity")
         return value
 
     @model_validator(mode="after")
     def entity_name_free(self) -> Self:
-        """A named entity field is non-empty and equals none of the envelope's
-        fixed fields.
+        """A named entity field equals none of the envelope's fixed fields.
 
         Raises:
-            ValueError: The name is empty, or is seq, op, ts, key or after.
+            ValueError: The name is seq, op, ts, key or after.
         """
-        if self.entity is False:
-            return self
-        _require_nonempty_str(self.entity, "envelope.entity")
         if self.entity in _JSONL_FIXED_FIELDS:
             raise ValueError(
                 f"envelope.entity {self.entity!r} is a field the JSONL envelope"

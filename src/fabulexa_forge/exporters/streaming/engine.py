@@ -102,6 +102,7 @@ from fabulexa_forge.errors import (
     StreamChangeScopeUnresolvable,
     StreamIdentityMissingElected,
     StreamIdentityUnavailable,
+    StreamKindFieldRequired,
     StreamOutputNameCollision,
     StreamPropertyNotAddressable,
     StreamRenameUnresolvable,
@@ -1479,7 +1480,7 @@ def _apply_output_columns(
     `identity_values`, keyed by surface name — never from the raw after-image
     dict, and never from a `ref_index__` column (the election's standing
     rule). Every payload entry's value is read verbatim off the raw dict by
-    its fold column name.
+    its fold column name; a kind cell the stream does not publish stays there.
 
     Args:
         after: The raw after-image dict, keyed by fold column name
@@ -1683,7 +1684,7 @@ def _validate_stream_naming(
     election: "Election",
 ) -> None:
     """Run the naming eager gates (StreamRenameUnresolvable,
-    StreamOutputNameCollision) over every declared stream.
+    StreamKindFieldRequired, StreamOutputNameCollision) over every declared stream.
 
     Recomputes each stream's output-column resolution — a pure function of
     (sidecar, stream, identity, election) — purely for its gate side effects; the
@@ -1699,8 +1700,12 @@ def _validate_stream_naming(
 
     Raises:
         StreamRenameUnresolvable: A rename key names no selected property /
-            field of its stream, or an unpublished surface. Message leads
-            with the stream name.
+            field of its stream, or an unpublished surface, or its
+            `{id, kind}` entry no reference pair. Message leads with the
+            stream name.
+        StreamKindFieldRequired: A rename drops the kind field of a reference
+            that may name more than one kind. Message leads with the stream
+            name.
         StreamOutputNameCollision: Two of a stream's output keys collide, or
             one collides with a reserved name. Message leads with the
             stream name.
@@ -1729,7 +1734,11 @@ def _validate_stream_naming(
                     column_elections(stream),
                     election,
                 )
-        except (StreamRenameUnresolvable, StreamOutputNameCollision) as exc:
+        except (
+            StreamRenameUnresolvable,
+            StreamKindFieldRequired,
+            StreamOutputNameCollision,
+        ) as exc:
             raise type(exc)(f"stream '{stream.name}': {exc}") from exc
 
 
@@ -1829,7 +1838,9 @@ def resolve_streams(
         StreamIdentityUnavailable: A stream publishes presentation_id on a
             kind that mints no surrogate.
         StreamRenameUnresolvable: A stream's rename key names no selected
-            property / field.
+            property / field, or its `{id, kind}` entry no reference pair.
+        StreamKindFieldRequired: A stream's rename drops the kind field of a
+            reference that may name more than one kind.
         StreamOutputNameCollision: Two of a stream's output keys collide, or
             one collides with a reserved name.
         StreamKindLabelUnknown: A `kind_labels` key names no sidecar kind.
@@ -2176,10 +2187,18 @@ def _wire_cells(
             text_index=len(col_names) + companions.index(column)
             if column in companions
             else None,
-            wire=seam.wires[column],
+            wire=seam.wires.get(column, STRING_WIRE),
         )
         for source, column in columns.items()
     }
+
+
+def _is_reference_kind_column(column: str) -> bool:
+    """True for the fold column naming a reference's kind: `ref_kind__<p>` or
+    `member__<f>__kind`."""
+    return column.startswith(REF_KIND_PREFIX) or (
+        column.startswith("member__") and column.endswith("__kind")
+    )
 
 
 def _payload_cells(
@@ -2187,9 +2206,24 @@ def _payload_cells(
     col_names: "Sequence[str]",
     output_columns: "Sequence[OutputEntry]",
 ) -> dict[str, _WireCell]:
-    """Every payload entry's cell, by its fold column name (`_wire_cells`)."""
-    sources = _entry_wires(output_columns, "payload")
-    return _wire_cells(seam, col_names, {source: source for source in sources})
+    """Every cell the after-image assembly reads, by its fold column name.
+
+    The payload entries' cells, and every reference's kind cell: a reference's
+    id resolves through its row's kind whether or not the stream publishes it.
+
+    Args:
+        seam: The stream's render seam.
+        col_names: The fold row's column names, in emission order.
+        output_columns: The stream's resolved OutputEntry list.
+
+    Returns:
+        Fold column name -> its cell (`_wire_cells`).
+    """
+    published = _entry_wires(output_columns, "payload")
+    kinds = [name for name in col_names if _is_reference_kind_column(name)]
+    return _wire_cells(
+        seam, col_names, {source: source for source in (*published, *kinds)}
+    )
 
 
 def _render_column_sql(seam: _RenderSeam, column: str) -> str:
@@ -2668,7 +2702,7 @@ def _build_after_image(
 
     Args:
         row: The stream query row.
-        cells: Every payload entry's cell, by fold column name
+        cells: Every cell the assembly reads, by fold column name
             (`_payload_cells`).
 
     Returns:
@@ -3571,7 +3605,9 @@ def iter_stream_events(
         StreamPropertyNotAddressable: A kind-shaped stream's `properties`
             names an identity surface.
         StreamRenameUnresolvable: A stream's rename key names no selected
-            property / field.
+            property / field, or its `{id, kind}` entry no reference pair.
+        StreamKindFieldRequired: A stream's rename drops the kind field of a
+            reference that may name more than one kind.
         StreamOutputNameCollision: Two of a stream's output keys collide, or
             one collides with a reserved name.
         StreamKindLabelUnknown: A `kind_labels` key names no sidecar kind.

@@ -510,11 +510,23 @@ class StreamRenameUnresolvable(ExportError):
     (kind-shaped) or field (membership-shaped) nor a published identity
     surface's contract column name — rename keys are source identities and
     must name a member of the stream's own projection or its published
-    identity set. Message, engine-wrapped with the declaring stream's name:
+    identity set — or its `{id, kind}` object names a key that publishes one
+    field, not a reference pair. Message, engine-wrapped with the declaring
+    stream's name:
     `"stream '{name}': rename key '{key}' names no selected property"`
     (field-variant for membership); when the key is itself a KeySurface name
     this stream simply does not publish, the message appends the published
-    set."""
+    set. For the object: `"stream '{name}': rename key '{key}' takes one output
+    name, not {{id, kind}}: it publishes no reference pair"`."""
+
+
+class StreamKindFieldRequired(ExportError):
+    """A stream's `rename` drops the kind field (`kind: false`) of a reference
+    that may name more than one kind by the bundle's sidecar
+    (`references_kinds`): the id alone could not be joined. Message,
+    engine-wrapped with the declaring stream's name:
+    `"stream '{name}': rename.{key}.kind is false, but '{key}' may name more
+    than one kind ({kinds}): its id cannot be joined without the kind field"`."""
 
 
 class StreamOutputNameCollision(ExportError):

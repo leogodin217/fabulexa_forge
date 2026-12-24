@@ -21,13 +21,19 @@ from typing import Any
 import pytest
 from _support.emit_rows import member_columns
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import identity_column, key_space, partition_key
+from _support.sidecar_builder import (
+    any_kind_reference_columns,
+    identity_column,
+    key_space,
+    partition_key,
+)
 
 from fabulexa_forge.config.models import (
     DebeziumSourceIdentity,
     KindStream,
     MembershipRef,
     MembershipStream,
+    PairRename,
     StreamConfig,
 )
 from fabulexa_forge.errors import (
@@ -51,7 +57,7 @@ from fabulexa_forge.exporters.streaming.presentation import (
 from fabulexa_forge.playback.stream_render import _build_schema_map
 from fabulexa_forge.reader.emit import open_emit
 
-from ._helpers import HOLDERS, write_positional_emit
+from ._helpers import HOLDERS, QUEUE_KIND, write_positional_emit
 
 # ---------------------------------------------------------------------------
 # Fixture builders (0-row sidecars for direct-resolver unit tests)
@@ -78,6 +84,15 @@ _RECORD_COLS: list[dict[str, object]] = [
         "temporal_class": "constant",
     },
 ]
+
+_PAIR_COLS: list[dict[str, object]] = [
+    *_RECORD_COLS,
+    *any_kind_reference_columns(
+        "supply", ("pet",), history_tracked=False, temporal_class="constant"
+    ),
+]
+"""`_RECORD_COLS` with an any-kind `supply` that may name one kind; an engine
+kind's layout."""
 
 _RECORD_COLS_PID: list[dict[str, object]] = [
     identity_column("fork_path", "VARCHAR"),
@@ -771,6 +786,163 @@ class TestResolveMembershipOutputColumns:
             ("payload", "join_index"),
             ("payload", "priority"),
         ]
+
+
+class TestPairRename:
+    @pytest.mark.parametrize(
+        ("target", "expected"),
+        [
+            (None, ["supply", "supply_kind"]),
+            ("book", ["book", "book_kind"]),
+            (PairRename(id="book_id", kind="book_type"), ["book_id", "book_type"]),
+            (PairRename(id="book_id", kind=False), ["book_id"]),
+        ],
+        ids=["default", "string", "pair", "dropped"],
+    )
+    def test_property_pair_keys(
+        self, tmp_path: Path, target: str | PairRename | None, expected: list[str]
+    ) -> None:
+        """An any-kind property's fields follow the scalar ones, id first."""
+        emit_dir = _write_records_sidecar(tmp_path, {QUEUE_KIND: _PAIR_COLS})
+        with open_emit(emit_dir) as emit:
+            entries = resolve_stream_output_columns(
+                emit.sidecar,
+                QUEUE_KIND,
+                ["supply", "label"],
+                None if target is None else {"supply": target},
+                _RECORD_ID_IDENTITY,
+                None,
+                {},
+                None,
+            )
+        assert [e.output_key for e in entries] == ["record_id", "label", *expected]
+
+    @pytest.mark.parametrize("key", ["label", "record_id"])
+    def test_pair_on_one_field_raises(self, tmp_path: Path, key: str) -> None:
+        """A scalar property and an identity surface publish one field each."""
+        emit_dir = _write_records_sidecar(tmp_path, {QUEUE_KIND: _PAIR_COLS})
+        with (
+            open_emit(emit_dir) as emit,
+            pytest.raises(
+                StreamRenameUnresolvable, match=f"'{key}'.*no reference pair"
+            ),
+        ):
+            resolve_stream_output_columns(
+                emit.sidecar,
+                QUEUE_KIND,
+                ["supply", "label"],
+                {key: PairRename(id="book_id", kind="book_type")},
+                _RECORD_ID_IDENTITY,
+                None,
+                {},
+                None,
+            )
+
+    @pytest.mark.parametrize(
+        "pair",
+        [
+            PairRename(id="label", kind="book_type"),
+            PairRename(id="book_id", kind="label"),
+            PairRename(id="record_id", kind=False),
+            PairRename(id="book_id", kind="record_id"),
+            PairRename(id="book_id", kind="made_at"),
+        ],
+        ids=["id-field", "kind-field", "id-identity", "kind-identity", "kind-created"],
+    )
+    def test_property_pair_name_taken_raises(
+        self, tmp_path: Path, pair: PairRename
+    ) -> None:
+        """Either name of a pair collides with a property, an identity surface or
+        the creation instant's name."""
+        emit_dir = _write_records_sidecar(tmp_path, {QUEUE_KIND: _PAIR_COLS})
+        with open_emit(emit_dir) as emit, pytest.raises(StreamOutputNameCollision):
+            resolve_stream_output_columns(
+                emit.sidecar,
+                QUEUE_KIND,
+                ["supply", "label"],
+                {"supply": pair},
+                _RECORD_ID_IDENTITY,
+                "made_at",
+                {"created_sim_time": "timestamp"},
+                None,
+            )
+
+    def test_dropped_kind_name_is_free(self, tmp_path: Path) -> None:
+        """A dropped kind field claims no name: another field may take its
+        default."""
+        emit_dir = _write_records_sidecar(tmp_path, {QUEUE_KIND: _PAIR_COLS})
+        with open_emit(emit_dir) as emit:
+            entries = resolve_stream_output_columns(
+                emit.sidecar,
+                QUEUE_KIND,
+                ["supply", "label"],
+                {
+                    "supply": PairRename(id="supply", kind=False),
+                    "label": "supply_kind",
+                },
+                _RECORD_ID_IDENTITY,
+                None,
+                {},
+                None,
+            )
+        assert [(e.source, e.output_key) for e in entries] == [
+            ("record_id", "record_id"),
+            ("prop__label", "supply_kind"),
+            ("prop__supply", "supply"),
+        ]
+
+    @pytest.mark.parametrize(
+        "pair",
+        [
+            PairRename(id="event", kind=False),
+            PairRename(id="captain", kind="event"),
+            PairRename(id="join_index", kind=False),
+            PairRename(id="captain", kind="record_id"),
+            PairRename(id="captain", kind="captain_kind"),
+        ],
+        ids=["id-event", "kind-event", "id-join-index", "kind-identity", "kind-field"],
+    )
+    def test_member_pair_name_taken_raises(
+        self, tmp_path: Path, pair: PairRename
+    ) -> None:
+        """Either name of a member's pair collides with `event`, `join_index`, the
+        owner's identity or another field."""
+        emit_dir = _write_membership_sidecar(
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_REF_AND_SCALAR_COLS
+        )
+        with open_emit(emit_dir) as emit, pytest.raises(StreamOutputNameCollision):
+            resolve_membership_output_columns(
+                emit.sidecar,
+                MembershipRef(kind="person", property=HOLDERS),
+                ["subject", "captain_kind"],
+                {"subject": pair},
+                _RECORD_ID_IDENTITY,
+                {},
+                None,
+            )
+
+    @pytest.mark.parametrize("key", ["captain_kind", "join_index", "record_id"])
+    def test_pair_on_one_member_field_raises(self, tmp_path: Path, key: str) -> None:
+        """A scalar field, `join_index` and the owner's identity publish one field
+        each."""
+        emit_dir = _write_membership_sidecar(
+            tmp_path, "person", HOLDERS, _MEMBERSHIP_REF_AND_SCALAR_COLS
+        )
+        with (
+            open_emit(emit_dir) as emit,
+            pytest.raises(
+                StreamRenameUnresolvable, match=f"'{key}'.*no reference pair"
+            ),
+        ):
+            resolve_membership_output_columns(
+                emit.sidecar,
+                MembershipRef(kind="person", property=HOLDERS),
+                ["subject", "captain_kind"],
+                {key: PairRename(id="a", kind="b")},
+                _RECORD_ID_IDENTITY,
+                {},
+                None,
+            )
 
 
 # ---------------------------------------------------------------------------

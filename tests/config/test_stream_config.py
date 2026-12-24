@@ -21,6 +21,7 @@ from fabulexa_forge.config.models import (
     KafkaConfig,
     KindStream,
     MembershipStream,
+    PairRename,
     RebaseConfig,
     StreamConfig,
 )
@@ -1344,6 +1345,86 @@ def test_stream_config_keys_kind_existence_not_checked_at_parse_time() -> None:
         _make_stream_config(keys={"no_such_kind": "presentation_id"})
     )
     assert cfg.keys == {"no_such_kind": "presentation_id"}
+
+
+# ---------------------------------------------------------------------------
+# PairRename — a reference pair's two names in either stream shape
+# ---------------------------------------------------------------------------
+
+_STREAM_SHAPES = pytest.mark.parametrize(
+    ("content", "shape"),
+    [
+        ("state-changes", "{name: s, kind: loan, properties: [supply], "),
+        (
+            "membership-events",
+            "{name: s, membership: {kind: loan, property: p}, fields: [supply], ",
+        ),
+    ],
+    ids=["kind", "membership"],
+)
+
+
+def _load_rename(
+    tmp_path: Path, content: str, shape: str, rename_yaml: str
+) -> dict[str, str | PairRename] | None:
+    """The `rename` of a loaded one-stream config that writes `rename_yaml`."""
+    text = f"content: {content}\nstreams: [{shape}rename: {rename_yaml}}}]\n"
+    (stream,) = load_stream_config(_write_config(tmp_path, text)).streams
+    return stream.rename
+
+
+@_STREAM_SHAPES
+@pytest.mark.parametrize(
+    ("written", "kind"),
+    [("book_type", "book_type"), ("false", False), ('"false"', "false")],
+)
+def test_pair_rename_names_or_drops_the_kind_field(
+    tmp_path: Path, content: str, shape: str, written: str, kind: str | bool
+) -> None:
+    """`kind` is a name, the quoted text "false" included, or the boolean."""
+    rename = _load_rename(
+        tmp_path, content, shape, f"{{supply: {{id: book_id, kind: {written}}}}}"
+    )
+    assert rename is not None
+    pair = rename["supply"]
+    assert isinstance(pair, PairRename)
+    assert (pair.id, pair.kind) == ("book_id", kind)
+
+
+@_STREAM_SHAPES
+@pytest.mark.parametrize(
+    ("written", "refusal"),
+    [
+        ("{id: b, kind: 0}", "rename kind must be a field name, or false"),
+        ("{id: b, kind: 0.0}", "rename kind must be a field name, or false"),
+        ("{id: b, kind: true}", "rename kind must be a field name, or false"),
+        ("{id: b, kind: null}", "rename kind must be a field name, or false"),
+        ('{id: b, kind: ""}', "rename kind must be .*non-empty"),
+        ('{id: "", kind: t}', "rename id must be .*non-empty"),
+        ("{id: false, kind: t}", r"supply\.PairRename\.id\s+Input should be"),
+        ("{kind: t}", r"supply\.PairRename\.id\s+Field required"),
+        ("{id: b}", r"supply\.PairRename\.kind\s+Field required"),
+        ("{id: b, kind: t, label: x}", "Extra inputs are not permitted"),
+        ("{id: b, kind: b}", "values must be distinct"),
+    ],
+)
+def test_pair_rename_malformed_refused_at_load(
+    tmp_path: Path, content: str, shape: str, written: str, refusal: str
+) -> None:
+    """A half that is missing, empty, or neither a name nor false for `kind`, a
+    third key, and two halves of one name are refused."""
+    with pytest.raises(ConfigError, match=refusal):
+        _load_rename(tmp_path, content, shape, f"{{supply: {written}}}")
+
+
+@pytest.mark.parametrize("pair", ["{id: b, kind: t}", "{id: t, kind: b}"])
+def test_pair_rename_name_taken_by_another_entry_refused_at_load(
+    tmp_path: Path, pair: str
+) -> None:
+    """Either half equal to another entry's target is refused."""
+    shape = "{name: s, kind: loan, properties: [supply, title], "
+    with pytest.raises(ConfigError, match="values must be distinct"):
+        _load_rename(tmp_path, "state-changes", shape, f"{{title: t, supply: {pair}}}")
 
 
 # ---------------------------------------------------------------------------
