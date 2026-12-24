@@ -21,9 +21,16 @@ config is committed for it.
 
 The command reads one emit (`run.duckdb` + `base.json`, with `ATLAS.md`
 beside them) from `docs/examples/saas-billing/bundle`. The bundle is not
-committed. Build it with the simulation repo's
-`tools/regen_example_bundles.sh saas-billing`, or point the command at any
-saas-billing emit.
+committed. Download the published pack and put its bundle there, from the
+repo root:
+
+```bash
+uv run fabulexa-forge datasets get saas-billing --dir out/saas-billing
+mv out/saas-billing/bundle docs/examples/saas-billing/bundle
+```
+
+The pack also holds the config and its supplement, and `get` prints commands
+that run on it where it is. This README stays in the repository.
 
 ## The configs
 

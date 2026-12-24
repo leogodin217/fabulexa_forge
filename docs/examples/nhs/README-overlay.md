@@ -229,7 +229,7 @@ pathway_number)` plus the `pathway_type` its milestones belong to.
     like any other patient attribute: uniformity is what keeps the join
     honest.
 13. **Consultant utilisation** — per consultant, time-weighted
-    `CAST(caseload AS INTEGER)` over `fact_consultant_caseload` intervals
+    `caseload` over `fact_consultant_caseload` intervals
     (`entered_at` to `exited_at`, or the extract's end) against
     `dim_consultant.case_capacity`. Over the extract the 33 consultants run
     at 13.5% of capacity. A patient gets a consultant picked at random among
