@@ -12,7 +12,8 @@ tape's end; a translated site at `_AT`, before it, or on a membership row.
   a closing version of a type-2 table and one closing `r` of a stream.
 - The key is the one the corrupt run recorded (`STYLES`). Where it recorded
   none, a typed column is NULL and counted by `reference-unrenderable`, and
-  the event log and a stream show the misspelt id.
+  the event log and a stream show the misspelt id, which
+  `stream-value-sent-as-text` counts in a stream's number field.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from _support.dimensional_export import export_dimensional_tables
 from _support.mistyped_world import (
     CHANGED_AT,
     COMMITMENT_KIND,
+    CONSTANT_REFERENCES,
     D01_MISTYPED,
     DEACTIVATED_AT,
     JOINED_AT,
@@ -46,7 +48,7 @@ from _support.mistyped_world import (
     write_mistyped_bundle,
     write_style_bundles,
 )
-from _support.notices import RecordingNoticeSink
+from _support.notices import RecordingNoticeSink, sent_as_text_counts
 from _support.source_export import (
     compile_source_horizon,
     compile_source_window,
@@ -72,6 +74,7 @@ from fabulexa_forge.playback import (
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
     from _support.mistyped_world import KeyStyle
@@ -477,6 +480,23 @@ def _streamed_orphan(style: KeyStyle) -> object:
     return style.orphan_text if style.orphan is None else _streamed_key(style.orphan)
 
 
+def _texts_in_number_fields(
+    style: KeyStyle,
+    stream: str,
+    fields: Sequence[str],
+    images: Sequence[dict[str, object] | None],
+) -> list[tuple[str, str, int]]:
+    """(stream, field, events carrying a string) per field that has some, where
+    the style's key is a number; empty where it is a string itself."""
+    if not isinstance(style.first, int):
+        return []
+    counts = [
+        (stream, field, sum(isinstance(image[field], str) for image in images if image))
+        for field in fields
+    ]
+    return [count for count in counts if count[2]]
+
+
 def _desk_image(constant: object, tracked: object) -> dict[str, object]:
     """d01's after-image: its constant references' value, its tracked ones'."""
     return {
@@ -497,7 +517,8 @@ def test_stream_carries_the_key_and_closes_once(
     """Every after-image of d01 carries the constant references' key; the
     tracked ones follow their trail, then one closing `r` at `slice_at`
     carries both at once. d02 closes with none. No `reference-unrenderable`
-    notice: a stream carries an id no key is known for as itself."""
+    notice: a stream carries an id no key is known for as itself, counted over
+    every event that carries it, the closing `r` included."""
     style = STYLES[style_name]
     first, clean = _streamed_key(style.first), _streamed_key(style.clean)
     orphan = _streamed_orphan(style)
@@ -512,6 +533,10 @@ def test_stream_carries_the_key_and_closes_once(
     ]
     assert [op for op, _at, _after in untouched] == ["c", "u"]
     assert REFERENCE_UNRENDERABLE not in {notice.code for notice in notices}
+    images = [after for _op, _at, after in events]
+    counts = sent_as_text_counts(notices)
+    assert counts == _texts_in_number_fields(style, "desks", REFERENCES, images)
+    assert bool(counts) == (style_name == "none_recorded")
 
 
 @_every_style
@@ -531,27 +556,37 @@ def test_member_stream_carries_the_key_on_join_and_leave(
     }
     assert events == [("join", JOINED_AT, image), ("leave", LEFT_AT, image)]
     assert REFERENCE_UNRENDERABLE not in {notice.code for notice in notices}
+    counts = sent_as_text_counts(notices)
+    assert counts == _texts_in_number_fields(
+        style, "visits", ["visitor_id"], [image, image]
+    )
+    assert bool(counts) == (style_name == "none_recorded")
 
 
 def test_stream_sends_nothing_after_a_delete(tmp_path: Path) -> None:
-    """d03, deactivated before the tape's end, its tracked references
-    mistyped: the stream ends with its `d`."""
-    style = STYLES["record_index"]
+    """d03, deactivated before the tape's end, its every reference mistyped and
+    no key recorded: the stream ends with its `d`, which carries no after-image,
+    so the ids its constant references send as text count in its `c` and `u`
+    alone."""
+    style = STYLES["none_recorded"]
     bundle = write_mistyped_bundle(
         tmp_path / "deleted",
         style,
         [
             mistype(f"records__{COMMITMENT_KIND}", "d03", f"prop__{name}")
-            for name in TRACKED_REFERENCES
+            for name in REFERENCES
         ],
     )
 
-    events, _ = _streamed(bundle, _desk_stream(style), "d03")
+    events, notices = _streamed(bundle, _desk_stream(style), "d03")
 
     assert [(op, at) for op, at, _after in events] == [
         ("c", 0),
         ("u", CHANGED_AT),
         ("d", DEACTIVATED_AT),
+    ]
+    assert sent_as_text_counts(notices) == [
+        ("desks", name, 2) for name in CONSTANT_REFERENCES
     ]
 
 

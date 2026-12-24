@@ -7,7 +7,7 @@ parent_branch: typed-values
 baseline_sha: 88e0c312372995e0c91a9e2d0653b1f5a3e013ba
 # The merge of main fa23e4fe (forge-perf-2, typed-history); the plan was cut from d2e8d682.
 started: 2026-12-23
-current_phase: 2
+current_phase: 3
 tier: standard
 capabilities:
   - streaming: [typed-wire-values, typed-debezium-schema, instant-wire-form, envelope-entity, reference-pair-naming]
@@ -73,7 +73,7 @@ phases:
           - "tests/exporters/streaming/test_encoding.py"
           - "tests/recipes/_harness.py"
   2:
-    status: pending
+    status: complete
     # Decision 7 ruled by the owner, 2026-12-23: the text goes out as it is.
     name: "A stream names the values it sent as text"
     hours: 3

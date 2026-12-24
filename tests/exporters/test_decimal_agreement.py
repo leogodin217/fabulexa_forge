@@ -34,6 +34,7 @@ from _support.typed_places import (
     renders,
     run_export,
     run_one_shot,
+    stream_value,
     type2_config,
     write_bundle,
 )
@@ -161,15 +162,15 @@ _UNREADABLE_TEXT = pytest.mark.nonconformant_emit(
 
 def shown(place: Place, rounded: Sequence[str | None]) -> list[object]:
     """DECIMAL(10,2) texts as the place shows them: a stream carries each as a
-    JSON number, every other place is read as text."""
+    JSON number of the same digits, every other place is read as text."""
     if place is not STREAM:
         return list(rounded)
-    return [None if text is None else float(text) for text in rounded]
+    return [stream_value("price", text) for text in rounded]
 
 
 def last_values(
     place: Place, bundle: Path, out: Path, *, elected: bool
-) -> list[str | None]:
+) -> list[object]:
     """The last `price` the place shows of each gadget, `GADGET_IDS` order."""
     values = place.delivered(bundle, "price", out, elected=elected)
     return [values[gadget][-1] for gadget in GADGET_IDS]

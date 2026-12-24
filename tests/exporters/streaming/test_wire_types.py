@@ -3,7 +3,9 @@
 A stream's after-image values, message keys and references are JSON numbers
 and booleans where the column's declared type is one, in JSONL and Debezium
 alike, and the Debezium value schema types each field to match. A value its
-field's type cannot carry goes out as the text it is.
+field's type cannot carry goes out as the text it is; the notice that counts an
+id sent so is checked against the delivered events here, a `history` value's in
+`tests/exporters/test_history_value_notice.py`.
 
 `_write_world` is the wire world, a conformant emit on a trunk sliced at 100:
 
@@ -21,9 +23,8 @@ field's type cannot carry goes out as the text it is.
 
 from __future__ import annotations
 
-import json
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
 import yaml
@@ -36,7 +37,11 @@ from _support.emit_rows import (
     membership_row,
     structural_row,
 )
-from _support.notices import RecordingNoticeSink, discard_notice_sink
+from _support.notices import (
+    RecordingNoticeSink,
+    discard_notice_sink,
+    sent_as_text_counts,
+)
 from _support.sidecar_builder import (
     EngineKindDecl,
     OriginDecl,
@@ -49,6 +54,7 @@ from _support.sidecar_builder import (
     write_emit,
 )
 from _support.spanning import write_spanning
+from _support.typed_places import stream_object
 from _support.typed_world import write_typed_emit
 
 from fabulexa_forge.config.models import (
@@ -369,14 +375,8 @@ streams:
     )
 
 
-def _parse(line: bytes) -> Json:
-    """One line, every number as an ExactNumber of its own token."""
-    parsed = json.loads(line, parse_float=ExactNumber, parse_int=ExactNumber)
-    return cast(Json, parsed)
-
-
 def _n(text: str) -> ExactNumber:
-    """A parsed number token (`_parse`)."""
+    """A parsed number token (`stream_object`)."""
     return ExactNumber(text)
 
 
@@ -391,7 +391,7 @@ def _rendered(
         anchor = make_anchor()
         render = resolve_stream_render(emit, config, fmt, anchor, discard_notice_sink)
         return [
-            _parse(render.render_bytes(event))
+            stream_object(render.render_bytes(event))
             for event in iter_stream_events(emit, config, anchor, notice_sink)
         ]
 
@@ -723,7 +723,7 @@ def test_membership_debezium_after_is_event_then_the_jsonl_after(world: Path) ->
     for event, (jsonl, debezium) in zip(events, pairs, strict=True):
         after = jsonl.split(b'"after":{', 1)[1].removesuffix(b"}")
         assert b'"after":{"event":"%s",%s' % (event.op.encode(), after) in debezium
-    assert _field_types(_parse(pairs[0][1])) == {
+    assert _field_types(stream_object(pairs[0][1])) == {
         "event": "string",
         "record_id": "string",
         "join_index": "int64",
@@ -748,18 +748,28 @@ def _order_customers(lines: Iterable[Json]) -> dict[str, object]:
 
 def test_recorded_dangle_streams_its_integer_key(tmp_path: Path) -> None:
     """A corrupt run's dangled reference has a recorded key, -1, which is a
-    number like every other key of the surface."""
+    number like every other key of the surface, and is counted by no notice."""
     bundle = run_corrupt(
         presentation_dir(tmp_path / "source"),
         [dangle_order_reference("prop__customer")],
         tmp_path / "out",
         1,
     )
-    lines = _rendered(bundle, _config(_ORDERS, {"customer": "record_index"}), "jsonl")
+    config = _config(_ORDERS, {"customer": "record_index"})
+    sink = RecordingNoticeSink()
 
-    customers = _order_customers(lines)
+    customers = _order_customers(_rendered(bundle, config, "jsonl", sink))
     assert _n("-1") in customers.values()
     assert all(isinstance(value, ExactNumber) for value in customers.values())
+    assert sent_as_text_counts(sink.notices) == []
+
+
+def _texts(lines: Iterable[Json], field: str) -> int:
+    """The JSONL events whose after-image carries `field` as a string."""
+    return sum(
+        line["after"] is not None and isinstance(line["after"][field], str)
+        for line in lines
+    )
 
 
 @pytest.mark.nonconformant_emit(
@@ -768,7 +778,7 @@ def test_recorded_dangle_streams_its_integer_key(tmp_path: Path) -> None:
 )
 def test_unrecorded_id_streams_as_the_id(tmp_path: Path) -> None:
     """An id no step resolves is the id itself, a string in an `int64` field
-    even when it is all digits, and draws no notice."""
+    even when it is all digits, and one notice counts its events."""
     bundle = presentation_dir(tmp_path / "bundle")
     execute_recounted(
         bundle,
@@ -777,10 +787,128 @@ def test_unrecorded_id_streams_as_the_id(tmp_path: Path) -> None:
     config = _config(_ORDERS, {"customer": "record_index"})
     sink = RecordingNoticeSink()
 
-    assert _order_customers(_rendered(bundle, config, "jsonl", sink))["o03"] == "99"
-    assert sink.notices == []
+    lines = _rendered(bundle, config, "jsonl", sink)
+
+    assert _order_customers(lines)["o03"] == "99"
+    (notice,) = sink.notices
+    assert notice.message == (
+        f"stream 'orders' field 'customer': {_texts(lines, 'customer')} event(s)"
+        " carry an id of order.customer that resolves to no BIGINT key through its"
+        " row, sent as the text it is. A consumer that holds the field to its type"
+        " rejects them"
+    )
     schema = _field_types(_rendered(bundle, config, "debezium")[0])
     assert schema["customer"] == "int64"
+
+
+_ALL_INDEXED: dict[str, KeySurface] = {
+    "item": "record_index",
+    "maker": "record_index",
+    "engine__pairing": "record_index",
+}
+_PAIRS_TABLE = "membership__engine__pairing__pairs"
+
+
+def _raw_id_breaks(check: str) -> pytest.MarkDecorator:
+    """The marker of a case whose edit leaves an id no step resolves."""
+    return pytest.mark.nonconformant_emit(
+        checks={check}, reason="an id that goes out raw is the subject"
+    )
+
+
+@pytest.mark.parametrize(
+    ("edit", "config", "field", "source", "raw_id", "count"),
+    [
+        pytest.param(
+            f"UPDATE {_PAIRS_TABLE} SET member__partner__kind = NULL",
+            _pairs(_ALL_INDEXED),
+            "partner_id",
+            "engine__pairing.pairs.partner",
+            "i2",
+            2,
+            id="member-without-a-kind",
+            marks=_raw_id_breaks("C7"),
+        ),
+        pytest.param(
+            f"UPDATE {_PAIRS_TABLE} SET member__partner__id = 'i9'",
+            _pairs(_ALL_INDEXED),
+            "partner_id",
+            "engine__pairing.pairs.partner",
+            "i9",
+            2,
+            id="member-that-is-no-record",
+            marks=_raw_id_breaks("C10"),
+        ),
+        pytest.param(
+            f"UPDATE {_PAIRS_TABLE} SET record_id = 'x9'",
+            _pairs(_ALL_INDEXED),
+            "record_index",
+            "engine__pairing.record_id",
+            "x9",
+            2,
+            id="membership-owner",
+            marks=_raw_id_breaks("C10"),
+        ),
+        pytest.param(
+            "UPDATE records__engine__queue SET ref_kind__subject = 'imte'"
+            " WHERE record_id = 'q0'",
+            _queues(_ALL_INDEXED),
+            "subject",
+            "engine__queue.subject",
+            "i3",
+            1,
+            id="any-kind-of-a-broken-kind",
+            marks=_raw_id_breaks("C17"),
+        ),
+    ],
+)
+def test_every_raw_id_in_a_number_field_counts(
+    tmp_path: Path,
+    edit: str,
+    config: StreamConfig,
+    field: str,
+    source: str,
+    raw_id: str,
+    count: int,
+) -> None:
+    """A member or any-kind id whose own row names no usable kind, one that is
+    no record, and a membership owner that is none go out raw and are counted,
+    event by event."""
+    bundle = _write_world(tmp_path / "emit")
+    execute_recounted(bundle, edit)
+    sink = RecordingNoticeSink()
+
+    lines = _rendered(bundle, config, "jsonl", sink)
+
+    assert raw_id in [line["after"][field] for line in lines]
+    assert _texts(lines, field) == count
+    (notice,) = sink.notices
+    assert notice.message == (
+        f"stream '{config.streams[0].name}' field '{field}': {count} event(s) carry"
+        f" an id of {source} that resolves to no BIGINT key through its row, sent as"
+        " the text it is. A consumer that holds the field to its type rejects them"
+    )
+
+
+@pytest.mark.nonconformant_emit(
+    checks={"C7", "C17"},
+    reason="an any-kind id beside no kind, which streams raw, is the subject",
+)
+def test_string_id_fields_draw_no_notice(tmp_path: Path) -> None:
+    """Under `record_id`, and where declared kinds elect surfaces of two types,
+    the field is a string, so a raw id is what it holds."""
+    bundle = mark_bundle(_write_world(tmp_path / "emit"))
+    execute_recounted(
+        bundle, "UPDATE records__engine__queue SET ref_kind__subject = NULL"
+    )
+    elections: tuple[dict[str, KeySurface], ...] = (
+        {"item": "record_id"},
+        {"item": "record_index"},
+    )
+    for keys in elections:
+        sink = RecordingNoticeSink()
+        assert _texts(_rendered(bundle, _queues(keys), "jsonl", sink), "subject") == 2
+        assert sink.notices == []
 
 
 # ---------------------------------------------------------------------------
@@ -905,6 +1033,58 @@ def test_an_instant_election_shows_a_text_it_cannot_read(tmp_path: Path) -> None
     assert updated["i2"] == updated["i3"] == "2026-01-01 00:00:00"
 
 
+@_damaged
+@pytest.mark.parametrize(
+    ("field", "election", "texts", "connect", "wording"),
+    [
+        pytest.param(
+            "count",
+            "{instant: timestamp}",
+            {"abc", "12,345"},
+            "string",
+            "a value of item.count that is not a BIGINT, sent as the text it is. The"
+            " field is a string, so a consumer gets the raw text in place of the"
+            " instant",
+            id="instant",
+        ),
+        pytest.param(
+            "ratio",
+            "{decimal: [30, 2]}",
+            {"abc"},
+            "float64",
+            "a value of item.ratio that is not a DOUBLE, sent as the text it is. A"
+            " consumer that holds the field to its type rejects them",
+            id="decimal",
+        ),
+    ],
+)
+def test_an_elected_field_words_the_texts_it_cannot_read(
+    tmp_path: Path,
+    field: str,
+    election: str,
+    texts: set[str],
+    connect: str,
+    wording: str,
+) -> None:
+    """The notice counts the events carrying a text the election's source type
+    cannot read, not an untidy one it renders, and speaks of a rejecting
+    consumer only where the schema's field is no string."""
+    bundle = _write_damaged(tmp_path / "emit", marked=True)
+    config = _items(f"[{field}]", f"{{{field}: {election}}}")
+    sink = RecordingNoticeSink()
+
+    lines = _rendered(bundle, config, "debezium", sink)
+
+    images = [line["payload"]["after"] for line in lines]
+    carrying = [image for image in images if image and image[field] in texts]
+    assert {image[field] for image in carrying} == texts
+    assert _field_types(lines[0])[field] == connect
+    (notice,) = sink.notices
+    assert notice.message == (
+        f"stream 'items' field '{field}': {len(carrying)} event(s) carry {wording}"
+    )
+
+
 # ---------------------------------------------------------------------------
 # A clean bundle, and one state read four ways
 # ---------------------------------------------------------------------------
@@ -956,7 +1136,7 @@ def _clean_streams(root: Path) -> list[tuple[str, Path, StreamConfig]]:
 
 
 _JSON_TYPES: dict[str, type] = {"boolean": bool, "string": str}
-"""A Connect type's parsed JSON type (`_parse`); every other one is a number."""
+"""A Connect type's parsed JSON type (`stream_object`); every other one is a number."""
 
 
 def test_clean_bundles_send_no_text_in_a_typed_field(tmp_path: Path) -> None:

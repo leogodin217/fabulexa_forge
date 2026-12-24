@@ -1,12 +1,15 @@
-"""The `history` values a property's declared type cannot read.
+"""The `history` values a property's declared type cannot read or carry.
 
 A reconstructed tracked value renders NULL where its `history` text is no
 value of the property's declared type (`properties.read_history_value`). The
 two questions an exporter asks about those NULLs live here: which properties
 hold such a text at all (`unreadable_properties`, one scan of `history`), and
 which records reconstruct one at an instant (`build_unreadable_ids_sql`, the
-as-of rule's winner there). Both read the physical tables by qualified name
-(`main.`), so neither answer moves under the base_relations shadow wrap.
+as-of rule's winner there). A stream asks a third, about the values it sends as
+text: which properties hold a text their typed field cannot carry
+(`text_carried_properties`, one scan too). All read the physical tables by
+qualified name (`main.`), so no answer moves under the base_relations shadow
+wrap.
 
 Layer-direction invariant: imports only the reader, fabulexa_forge._sql,
 sibling derivations residents, and stdlib. Never imports exporters.* or
@@ -15,9 +18,12 @@ config.
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
@@ -26,6 +32,7 @@ from fabulexa_forge.derivations.properties import (
     build_history_asof_join,
     fold_property_exprs,
     read_history_value,
+    text_not_carried_sql,
 )
 from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
@@ -71,6 +78,68 @@ def _unreadable_predicate(col: "ColumnSpec", value_expr: str) -> str:
     return read_history_value(text_expr, col.type).unreadable
 
 
+def _text_carried_predicate(marked: bool, col: "ColumnSpec", value_expr: str) -> str:
+    """The predicate that a typed stream field sends a tracked column's
+    `history` value as text (`text_not_carried_sql`).
+
+    Args:
+        marked: The bundle carries `forge_corruption`.
+        col: The tracked `prop__<p>` column spec.
+        value_expr: SQL of the `history` value (VARCHAR).
+
+    Returns:
+        A boolean SQL expression, never NULL.
+
+    Raises:
+        SidecarStructureError: The column's type is not a type name.
+    """
+    text_expr, _ = fold_property_exprs(col, value_expr)[0]
+    return f"({text_not_carried_sql(text_expr, col.type, marked)}) IS NOT NULL"
+
+
+def _properties_holding(
+    emit: "Emit", fork_path: str, predicate: "Callable[[ColumnSpec, str], str]"
+) -> frozenset[tuple[str, str]]:
+    """The (kind, property) pairs with a `history` value meeting a predicate.
+
+    Args:
+        emit: The open emit; physical `history` is read whole.
+        fork_path: The sole branch.
+        predicate: (a typed tracked column, SQL of its `history` value) -> a
+            boolean SQL expression.
+
+    Returns:
+        The pairs, property names bare. One scan of `history`, none when no
+        tracked property has a non-VARCHAR type.
+
+    Raises:
+        SidecarStructureError: A tracked column's type is not a type name.
+        RunDatabaseError: The scan fails.
+    """
+    conditions: list[str] = []
+    for table in emit.sidecar.tables():
+        if table.category != "records":
+            continue
+        kind = table.record_kind
+        assert kind is not None  # C1: schema-required for records
+        for name, col in typed_tracked_columns(emit.sidecar, kind).items():
+            condition = predicate(col, 'CAST("value" AS VARCHAR)')
+            conditions.append(
+                f'("kind" = {sql_literal(kind)}'
+                f' AND "property" = {sql_literal(name[len(PROP_PREFIX) :])}'
+                f" AND {condition})"
+            )
+    if not conditions:
+        return frozenset()
+    rows = emit.query(
+        'SELECT DISTINCT "kind", "property" FROM main."history"'
+        f' WHERE "fork_path" = {sql_literal(fork_path)}'
+        f" AND ({' OR '.join(conditions)})",
+        (),
+    )
+    return frozenset((str(kind), str(prop)) for kind, prop in rows)
+
+
 def unreadable_properties(emit: "Emit", fork_path: str) -> frozenset[tuple[str, str]]:
     """The (kind, property) pairs whose `history` holds a value their declared
     type cannot read.
@@ -88,28 +157,32 @@ def unreadable_properties(emit: "Emit", fork_path: str) -> frozenset[tuple[str, 
         SidecarStructureError: A tracked column's type is not a type name.
         RunDatabaseError: The scan fails.
     """
-    conditions: list[str] = []
-    for table in emit.sidecar.tables():
-        if table.category != "records":
-            continue
-        kind = table.record_kind
-        assert kind is not None  # C1: schema-required for records
-        for name, col in typed_tracked_columns(emit.sidecar, kind).items():
-            unreadable = _unreadable_predicate(col, 'CAST("value" AS VARCHAR)')
-            conditions.append(
-                f'("kind" = {sql_literal(kind)}'
-                f' AND "property" = {sql_literal(name[len(PROP_PREFIX) :])}'
-                f" AND {unreadable})"
-            )
-    if not conditions:
-        return frozenset()
-    rows = emit.query(
-        'SELECT DISTINCT "kind", "property" FROM main."history"'
-        f' WHERE "fork_path" = {sql_literal(fork_path)}'
-        f" AND ({' OR '.join(conditions)})",
-        (),
+    return _properties_holding(emit, fork_path, _unreadable_predicate)
+
+
+def text_carried_properties(emit: "Emit", fork_path: str) -> frozenset[tuple[str, str]]:
+    """The (kind, property) pairs whose `history` holds a value a stream field
+    of their declared type sends as text.
+
+    A text the type cannot read; on a bundle `corrupt` marked, also one that is
+    not the type's own text of the value.
+
+    Args:
+        emit: The open emit; physical `history` is read whole.
+        fork_path: The sole branch.
+
+    Returns:
+        The pairs, property names bare; empty on a conformant emit. One scan
+        of `history`, none when no tracked property has a non-VARCHAR type.
+
+    Raises:
+        SidecarStructureError: A tracked column's type is not a type name.
+        RunDatabaseError: The scan fails.
+    """
+    marked = bool(emit.sidecar.forge_corruption)
+    return _properties_holding(
+        emit, fork_path, partial(_text_carried_predicate, marked)
     )
-    return frozenset((str(kind), str(prop)) for kind, prop in rows)
 
 
 def build_unreadable_ids_sql(

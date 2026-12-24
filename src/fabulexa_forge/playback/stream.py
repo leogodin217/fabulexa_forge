@@ -112,7 +112,8 @@ class StreamPlayback:
         """The head's stream identity, built on first use and memoized.
 
         The pre-pass that builds it also reports each `json_keys` key no value
-        has, so a head reports them once, at its first pull.
+        has and each field whose events carry a value as text, so a head
+        reports them once, at its first pull.
 
         Returns:
             `build_stream_identity` over the head's resolution, run once with

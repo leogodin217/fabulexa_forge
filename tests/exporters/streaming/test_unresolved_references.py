@@ -31,11 +31,12 @@ from _support.corrupt_runs import (
     presentation_dir,
     run_corrupt,
 )
-from _support.notices import discard_notice_sink
+from _support.notices import discard_notice_sink, sent_as_text_counts
 
 from fabulexa_forge.config.models import StreamConfig
 from fabulexa_forge.exporters.streaming.engine import iter_stream_events
 from fabulexa_forge.exporters.streaming.jsonl import render_jsonl_object
+from fabulexa_forge.notices import STREAM_VALUE_SENT_AS_TEXT
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
@@ -197,8 +198,9 @@ def test_member_field_dangle_streams_its_recorded_mint(
 def test_unrecorded_orphan_streams_its_raw_id(tmp_path: Path, surface: str) -> None:
     """Step 4: on an unmarked bundle with a hand-dangled reference (o03 ->
     k99) the id is no record and has no recorded key, so it streams raw, a
-    string in a field typed as a number, and streaming delivers no
-    `reference-unrenderable` notice (a stream can carry the id)."""
+    string in a field typed as a number. Its one notice is
+    `stream-value-sent-as-text`, never `reference-unrenderable` (a stream can
+    carry the id)."""
     bundle = presentation_dir(tmp_path / "bundle")
     with duckdb.connect(str(bundle / "run.duckdb")) as con:
         con.execute(
@@ -209,7 +211,10 @@ def test_unrecorded_orphan_streams_its_raw_id(tmp_path: Path, surface: str) -> N
     created = _created(bundle, _config(_ORDERS, surface), notices)
 
     assert created["o03"]["customer"] == "k99"
-    assert notices == []
+    assert {notice.code for notice in notices} == {STREAM_VALUE_SENT_AS_TEXT}
+    assert [site[:2] for site in sent_as_text_counts(notices)] == [
+        ("orders", "customer")
+    ]
 
 
 @pytest.mark.parametrize(

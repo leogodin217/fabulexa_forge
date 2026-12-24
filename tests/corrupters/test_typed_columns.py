@@ -47,6 +47,7 @@ from _support.typed_places import (
     STREAM,
     TYPE2,
     Place,
+    streamed,
 )
 from _support.typed_world import (
     CHANGED_AT,
@@ -71,8 +72,6 @@ from fabulexa_forge.reader import open_emit
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
-
-    from _support.typed_places import Values
 
     Operation = Mapping[str, object]
     Types = dict[tuple[str, str], str]
@@ -1006,29 +1005,6 @@ def damaged(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
             11,
         )
         for prop, damage in DAMAGE.items()
-    }
-
-
-_FROM_TEXT: dict[str, Callable[[str], object]] = {
-    "qty": int,
-    "price": float,
-    "ok": json.loads,
-}
-"""Property -> the number or boolean a stream carries for its text; a stream
-carries every other property as text."""
-
-
-def streamed(prop: str, values: Values) -> dict[str, list[object]]:
-    """`values` as a stream carries them: JSON numbers and booleans by the
-    property's type, the unreadable text as itself."""
-    unreadable = DAMAGE[prop].text
-    read = _FROM_TEXT.get(prop, str)
-    return {
-        gadget: [
-            value if value is None or value == unreadable else read(value)
-            for value in shown
-        ]
-        for gadget, shown in values.items()
     }
 
 

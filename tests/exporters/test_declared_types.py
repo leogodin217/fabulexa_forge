@@ -32,6 +32,8 @@ from _support.notices import discard_notice_sink
 from _support.source_export import export_source_tables
 from _support.typed_places import (
     run_export,
+    stream_object,
+    stream_value,
     text_rows,
 )
 from _support.typed_world import (
@@ -94,20 +96,10 @@ def changed_values(index: int) -> tuple[str, ...]:
     return tuple(tracked.changed[index] for tracked in TRACKED_PROPERTIES.values())
 
 
-_FROM_TEXT: dict[str, Callable[[str], object]] = {
-    "qty": int,
-    "price": float,
-    "ok": json.loads,
-}
-"""Property -> the number or boolean a stream carries for its text; a stream
-carries every other property, the HUGEINT too, as text."""
-
-
 def streamed(texts: tuple[str, ...]) -> tuple[object, ...]:
     """A gadget's tracked values as a stream carries them."""
     return tuple(
-        _FROM_TEXT.get(name, str)(text)
-        for name, text in zip(_TRACKED, texts, strict=True)
+        stream_value(name, text) for name, text in zip(_TRACKED, texts, strict=True)
     )
 
 
@@ -208,7 +200,7 @@ def test_stream_carries_every_typed_value_and_no_reconciliation_event(
     assert main(["stream", str(bundle), str(config_path), *sink]) == 0
 
     events = [
-        json.loads(line)
+        stream_object(line)
         for path in out.rglob("*.jsonl")
         for line in path.read_text(encoding="utf-8").splitlines()
     ]

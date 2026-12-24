@@ -38,6 +38,7 @@ __all__ = [
     "MATCHES_NO_ROW",
     "OMITTED_FROM_OUTPUT",
     "REFERENCE_UNRENDERABLE",
+    "STREAM_VALUE_SENT_AS_TEXT",
     "WINDOW_KEY_DUPLICATE",
     "BundleTableSites",
     "Notice",
@@ -63,6 +64,10 @@ key is knowable for an unresolved id and the column's type cannot hold the id
 HISTORY_VALUE_UNCASTABLE: Final = "history-value-uncastable"
 """The notice code for an output column rendering NULL where a reconstructed
 `history` value is no value of the property's declared type."""
+
+STREAM_VALUE_SENT_AS_TEXT: Final = "stream-value-sent-as-text"
+"""The notice code for a stream field some of whose events carry a value as the
+text it is, because the field's type cannot carry it."""
 
 JSON_KEY_UNSEEN: Final = "json-key-unseen"
 """The notice code for a key a `json_keys` election names and no value of its

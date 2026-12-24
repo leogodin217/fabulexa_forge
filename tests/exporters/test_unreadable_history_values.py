@@ -44,6 +44,7 @@ from _support.typed_places import (
     run_exports,
     run_one_shot,
     source_config,
+    streamed,
     text_rows,
     type2_config,
     write_bundle,
@@ -63,7 +64,7 @@ from fabulexa_forge.playback import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Iterable, Sequence
     from pathlib import Path
 
     from _support.typed_places import Config, Texts, Values
@@ -160,29 +161,6 @@ _PLACES = [
     pytest.param(POINT_FACT, id="point-fact"),
     pytest.param(INTERVAL_FACT, id="interval-fact"),
 ]
-
-
-_FROM_TEXT: dict[str, Callable[[str], object]] = {
-    "qty": int,
-    "price": float,
-    "ok": json.loads,
-}
-"""Property -> the number or boolean a stream carries for its text; a stream
-carries every other property as text."""
-
-
-def streamed(prop: str, values: Values) -> dict[str, list[object]]:
-    """`values` as a stream carries them: JSON numbers and booleans by the
-    property's type, the unreadable text as itself."""
-    unreadable = DAMAGE[prop].text
-    read = _FROM_TEXT.get(prop, str)
-    return {
-        gadget: [
-            value if value is None or value == unreadable else read(value)
-            for value in shown
-        ]
-        for gadget, shown in values.items()
-    }
 
 
 # ---------------------------------------------------------------------------

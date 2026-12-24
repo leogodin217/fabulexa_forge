@@ -1,6 +1,7 @@
-"""The `history-value-uncastable` notice, in every mode that reconstructs a
-tracked property in a typed column, over the typed world
-(`_support.typed_world`) and, for its collections, the bed world.
+"""The notices for a `history` value its property's type cannot hold, over the
+typed world (`_support.typed_world`) and, for its collections, the bed world:
+`history-value-uncastable` in every mode that reconstructs a tracked property
+in a typed column, `stream-value-sent-as-text` in a stream.
 
 Every count is checked against the delivered table, never against the
 compile: the NULLs of the column, less those of records whose `history` value
@@ -17,6 +18,9 @@ is itself NULL or absent.
 - Places that read the records cells or show the text deliver none.
 - The notices follow every `reference-unrenderable` one, in table then column
   order, and one scan of `history` per compile finds the properties.
+- A stream delivers one notice per field with a value it sends as text, its
+  count the delivered events that carry one, once per run or playback head; a
+  conformant bundle takes the one scan and no count.
 """
 
 from __future__ import annotations
@@ -29,12 +33,14 @@ from typing import TYPE_CHECKING
 
 import duckdb
 import pytest
+from _support.corrupted_marker import mark_bundle
 from _support.edited_emit import execute_recounted
-from _support.notices import RecordingNoticeSink
+from _support.notices import RecordingNoticeSink, sent_as_text_counts
 from _support.typed_places import (
     HORIZON,
     execute,
     run_export,
+    run_stream,
 )
 from _support.typed_world import (
     CHANGED_AT,
@@ -47,14 +53,21 @@ from _support.typed_world import (
 from recipes._recipe_fixture import DAY, build_recipe_emit
 
 from fabulexa_forge.anchor import resolve_effective_anchor
-from fabulexa_forge.config.models import ExportConfig, SchemaDrift, Target
-from fabulexa_forge.derivations import unreadable_properties
+from fabulexa_forge.config.models import (
+    ExportConfig,
+    SchemaDrift,
+    StreamConfig,
+    Target,
+)
+from fabulexa_forge.derivations import text_carried_properties, unreadable_properties
 from fabulexa_forge.exporters.history_notice import (
     UncastableSite,
     report_uncastable_history_values,
 )
+from fabulexa_forge.exporters.streaming.engine import iter_stream_events
 from fabulexa_forge.notices import HISTORY_VALUE_UNCASTABLE
 from fabulexa_forge.playback.shaped import open_shaped_playback
+from fabulexa_forge.playback.stream import open_stream_playback
 from fabulexa_forge.reader.emit import Emit, open_emit
 
 from ._corrupted_bundles import write_drifted_bundle
@@ -65,6 +78,7 @@ if TYPE_CHECKING:
 
     from _support.typed_places import Config, Texts
 
+    from fabulexa_forge.exporters.streaming.types import StreamEvent
     from fabulexa_forge.notices import Notice
 
     Row = dict[str, object]
@@ -1170,3 +1184,227 @@ def test_report_counts_only_the_unreadable_properties(
     assert statements[1:] == ["SELECT 1", "SELECT 2", "SELECT 0"]
     assert [notice.code for notice in sink.notices] == [HISTORY_VALUE_UNCASTABLE]
     assert delivered_notices([n.message for n in sink.notices]) == [("t", "parts", 3)]
+
+
+# ---------------------------------------------------------------------------
+# A stream: the values it sends as text
+# ---------------------------------------------------------------------------
+
+_JSON_TYPED = ("qty", "price", "ok")
+"""The properties a stream carries as a number or a boolean."""
+
+_DAY_15 = 15 * DAY_NS
+
+UNTIDY: Texts = {
+    ("g0", "qty", 0): "abc",
+    ("g0", "qty", CHANGED_AT): "12,345",
+    ("g1", "qty", CHANGED_AT): " 7",
+    ("g2", "price", CHANGED_AT): " 7",
+    ("g3", "price", CHANGED_AT): "n/a",
+    ("g3", "ok", CHANGED_AT): "TRUE",
+    ("g0", "big", CHANGED_AT): "lots",
+    ("g1", "due", CHANGED_AT): "soon",
+}
+"""Texts that are not their type's own; a stream carries `big` and `due` as text
+whatever they are."""
+
+
+_TEXT_COUNT = 'COUNT(*) FILTER (WHERE "_site0")'
+"""Present in the statement that counts a stream's events carrying a text."""
+
+
+def gadget_stream(**options: object) -> StreamConfig:
+    """One stream `gadgets` of every tracked scalar, with `options`."""
+    stream: Config = {
+        "name": "gadgets",
+        "kind": "gadget",
+        "properties": list(TRACKED_PROPERTIES),
+        **options,
+    }
+    return StreamConfig.model_validate(
+        {"content": "state-changes", "streams": [stream]}
+    )
+
+
+def played(bundle: Path, config: StreamConfig) -> tuple[list[StreamEvent], Delivered]:
+    """Every event of the stream over `bundle` and its text notices."""
+    sink = RecordingNoticeSink()
+    with open_emit(bundle) as emit:
+        anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
+        events = list(iter_stream_events(emit, config, anchor, sink))
+    return events, sent_as_text_counts(sink.notices)
+
+
+def texts_carried(
+    events: Sequence[StreamEvent], fields: Sequence[str] = _JSON_TYPED
+) -> Delivered:
+    """(stream, field, events whose after-image carries a string there) per
+    number or boolean field that has some."""
+    counts = [
+        (
+            "gadgets",
+            field,
+            sum(isinstance(event.after[field], str) for event in events if event.after),
+        )
+        for field in fields
+    ]
+    return [count for count in counts if count[2]]
+
+
+@_UNREADABLE
+@pytest.mark.parametrize(
+    ("marked", "options", "expected"),
+    [
+        pytest.param(True, {}, {"qty": 3, "price": 2, "ok": 1}, id="marked"),
+        pytest.param(False, {}, {"qty": 2, "price": 1}, id="unmarked"),
+        pytest.param(
+            True,
+            {"render": {"price": {"decimal": [10, 2]}}},
+            {"qty": 3, "price": 1, "ok": 1},
+            id="decimal",
+        ),
+        pytest.param(
+            True,
+            {"where": _BATCH_G0_G2},
+            {"qty": 2, "price": 1},
+            id="where",
+        ),
+    ],
+)
+def test_stream_counts_the_events_that_carry_a_text(
+    tmp_path: Path, marked: bool, options: Config, expected: dict[str, int]
+) -> None:
+    """One notice per field, field order, its count the delivered after-images
+    holding a string: an untidy text on a marked bundle only and never under an
+    election that reads it, and none of an event the selection leaves out."""
+    bundle = write_world(tmp_path / "bundle", UNTIDY)
+    if marked:
+        mark_bundle(bundle)
+
+    events, notices = played(bundle, gadget_stream(**options))
+
+    assert notices == texts_carried(events)
+    assert notices == [("gadgets", field, n) for field, n in expected.items()]
+
+
+@_UNREADABLE
+def test_event_outside_the_change_scope_is_not_counted(tmp_path: Path) -> None:
+    """An unreadable `qty` of day 15 is carried by the update it makes, and by
+    none where the stream ignores `qty`; the closing read shows the cell."""
+    bundle = write_world(tmp_path / "bundle", {("g0", "qty", _DAY_15): "abc"})
+
+    events, notices = played(bundle, gadget_stream())
+    ignoring, ignoring_notices = played(bundle, gadget_stream(ignore=["qty"]))
+
+    assert notices == texts_carried(events) == [("gadgets", "qty", 1)]
+    assert _DAY_15 not in {event.event_sim_time for event in ignoring}
+    assert ignoring_notices == texts_carried(ignoring) == []
+
+
+@_UNREADABLE_COPY
+def test_stream_of_a_duplicated_record_counts_both_copies(tmp_path: Path) -> None:
+    """Each copy of g0 sends its own event with the text."""
+    bundle = duplicate_g0(write_world(tmp_path / "bundle", TWO_QTY))
+
+    events, notices = played(bundle, gadget_stream())
+
+    assert notices == texts_carried(events) == [("gadgets", "qty", 3)]
+
+
+@_UNREADABLE
+def test_head_delivers_the_text_notice_once(two_qty: Path) -> None:
+    """A seek, whose own `r` events carry both texts, then a whole play: one
+    notice, delivered at the first pull and counting the tape's events alone."""
+    sink = RecordingNoticeSink()
+    with open_emit(two_qty) as emit:
+        head = open_stream_playback(emit, gadget_stream(), None, sink)
+        assert sink.notices == []
+        snapshot = list(head.seek(HORIZON, HORIZON + 1))
+        first = list(sink.notices)
+        events = list(head.events(None, None))
+
+    assert texts_carried(snapshot) == [("gadgets", "qty", 2)]
+    assert sink.notices == first
+    assert sent_as_text_counts(first) == texts_carried(events)
+    assert texts_carried(events) == [("gadgets", "qty", 2)]
+
+
+@_UNREADABLE
+def test_stream_text_reaches_stderr(
+    two_qty: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The run exits 0 and prints the whole notice, the field by its output
+    name and the source by the bundle's."""
+    config: Config = {
+        "content": "state-changes",
+        "streams": [
+            {
+                "name": "gadgets",
+                "kind": "gadget",
+                "properties": ["qty"],
+                "rename": {"qty": "quantity"},
+            }
+        ],
+    }
+
+    assert run_stream(two_qty, config, tmp_path / "out") == 0
+
+    lines = capsys.readouterr().err.splitlines()
+    assert [line for line in lines if "quantity" in line] == [
+        "notice: stream 'gadgets' field 'quantity': 2 event(s) carry a value of"
+        " gadget.qty that is not written as a BIGINT, sent as the text it is. A"
+        " consumer that holds the field to its type rejects them"
+    ]
+
+
+@pytest.mark.parametrize("marked", [False, True])
+def test_conformant_values_take_one_scan_and_no_count(
+    tmp_path: Path, statements: list[str], marked: bool
+) -> None:
+    """Two streams over a conformant world, one with a reference typed as a
+    number: one scan of `history`, one look at the reference's ids, no count
+    and no notice. A stream of text alone does not scan."""
+    bundle = write_world(tmp_path / "bundle", {})
+    if marked:
+        mark_bundle(bundle)
+    with open_emit(bundle) as emit:
+        text_carried_properties(emit, "trunk")
+    (scan,) = statements
+    stream = {"kind": "gadget", "properties": ["qty", "ok", "owner"]}
+    config = StreamConfig.model_validate(
+        {
+            "content": "state-changes",
+            "keys": {"owner": "record_index"},
+            "streams": [{"name": "a", **stream}, {"name": "b", **stream}],
+        }
+    )
+
+    statements.clear()
+    _, notices = played(bundle, config)
+    assert notices == []
+    assert statements.count(scan) == 1
+    assert sum(sql.startswith("SELECT EXISTS") for sql in statements) == 2
+    assert not any(_TEXT_COUNT in sql for sql in statements)
+
+    statements.clear()
+    played(bundle, gadget_stream(properties=["due", "big"]))
+    assert scan not in statements
+
+
+@_UNREADABLE
+def test_one_count_per_stream_with_a_text(two_qty: Path, statements: list[str]) -> None:
+    """Only the stream that carries `qty` is counted, in one statement."""
+    config = StreamConfig.model_validate(
+        {
+            "content": "state-changes",
+            "streams": [
+                {"name": name, "kind": "gadget", "properties": [prop]}
+                for name, prop in (("prices", "price"), ("counts", "qty"))
+            ],
+        }
+    )
+
+    _, notices = played(two_qty, config)
+
+    assert notices == [("counts", "qty", 2)]
+    assert sum(_TEXT_COUNT in sql for sql in statements) == 1

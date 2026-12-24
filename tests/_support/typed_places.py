@@ -7,6 +7,8 @@
 - `DAMAGE` names one text per property that its declared type cannot hold.
 - A `Place` is a config, its run and the read of what it delivered: base, a
   source window, a type-2 table, a drip, the event log and a stream.
+- `stream_value` and `streamed` give the JSON value a stream carries for a
+  text; `stream_object` parses a stream's line, its numbers digit for digit.
 """
 
 from __future__ import annotations
@@ -15,12 +17,13 @@ import json
 from collections import defaultdict
 from dataclasses import dataclass
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import duckdb
 
 from _support.typed_world import DAY_NS, GADGET_IDS, write_typed_emit
 from fabulexa_forge.cli import main
+from fabulexa_forge.exporters.streaming.encoding import ExactNumber
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
@@ -29,8 +32,9 @@ if TYPE_CHECKING:
     Config = dict[str, object]
     Texts = dict[tuple[str, str, int], str]
     """(record, property, instant) -> the `history` text written there."""
-    Values = dict[str, list[str | None]]
-    """Each gadget's delivered values of one property, tape order, as text."""
+    Values = dict[str, list[object]]
+    """Each gadget's delivered values of one property, tape order: text or NULL,
+    and in a stream the JSON value of the property's type (`stream_value`)."""
 
 
 def write_world(dest: Path, texts: Texts) -> Path:
@@ -220,7 +224,7 @@ def stream_config(props: Sequence[str], *, elected: bool) -> Config:
 # ---------------------------------------------------------------------------
 
 
-def grouped(pairs: Iterable[tuple[str, str | None]]) -> Values:
+def grouped(pairs: Iterable[tuple[str, object]]) -> Values:
     """(gadget, value) pairs as each gadget's values, in order."""
     values: Values = defaultdict(list)
     for gadget, value in pairs:
@@ -250,11 +254,47 @@ def read_log(out: Path, prop: str) -> Values:
     return grouped((gadget, new[prop][1]) for gadget, new in changes if prop in new)
 
 
+def stream_object(line: str | bytes) -> dict[str, Any]:
+    """One stream line, every number an ExactNumber of its own token."""
+    parsed = json.loads(line, parse_float=ExactNumber, parse_int=ExactNumber)
+    return cast("dict[str, Any]", parsed)
+
+
+_FROM_TEXT: dict[str, Callable[[str], object]] = {
+    "qty": ExactNumber,
+    "price": ExactNumber,
+    "ok": json.loads,
+}
+"""Property -> the number or boolean a stream carries for its text; a stream
+carries every other property, the HUGEINT too, as text."""
+
+
+def stream_value(prop: str, text: str | None) -> object:
+    """A property's readable value as a stream carries it (`stream_object`)."""
+    return None if text is None else _FROM_TEXT.get(prop, str)(text)
+
+
+def streamed(prop: str, values: Values) -> Values:
+    """Text `values` as a stream carries them: JSON numbers and booleans by the
+    property's type, the unreadable text of `DAMAGE` as itself."""
+    unreadable = DAMAGE[prop].text
+    return {
+        gadget: [
+            value
+            if value == unreadable
+            else stream_value(prop, cast("str | None", value))
+            for value in shown
+        ]
+        for gadget, shown in values.items()
+    }
+
+
 def read_stream(out: Path, prop: str) -> Values:
-    """The property in every after-image of the stream."""
+    """The property in every after-image of the stream, as `stream_object`
+    parses it."""
     (path,) = out.rglob("*.jsonl")
     images = [
-        json.loads(line)["after"]
+        stream_object(line)["after"]
         for line in path.read_text(encoding="utf-8").splitlines()
     ]
     return grouped((image["record_id"], image[prop]) for image in images)
@@ -291,10 +331,11 @@ class Place:
         self, prop: str, text: str, created: Sequence[str], changed: Sequence[str]
     ) -> Values:
         """What the place shows when the damaged gadget's value at the change
-        is `text`, the others' values being `created` then `changed`."""
+        is `text`, the others' values being `created` then `changed`: as text,
+        which `streamed` turns into a stream's JSON values."""
         values: Values = {}
         for index, gadget in enumerate(GADGET_IDS):
-            shown: list[str | None] = [created[index]] if self.from_creation else []
+            shown: list[object] = [created[index]] if self.from_creation else []
             if gadget == DAMAGE[prop].gadget:
                 shown.append(None if self.typed else text)
                 if self.closes:
