@@ -144,9 +144,11 @@ def _ensure_bookkeeping_tables(conn: "duckdb_mod.DuckDBPyConnection") -> None:
 
 
 def _table_exists(conn: "duckdb_mod.DuckDBPyConnection", table_name: str) -> bool:
-    """Return True if *table_name* exists in the warehouse catalog."""
+    """Return True if *table_name* exists in the warehouse catalog, whatever
+    other database a caller's connection beside this one has attached."""
     rows = conn.execute(
-        "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = ?",
+        "SELECT COUNT(*) FROM information_schema.tables"
+        " WHERE table_catalog = current_database() AND table_name = ?",
         [table_name],
     ).fetchone()
     return bool(rows and rows[0] > 0)

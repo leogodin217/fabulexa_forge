@@ -51,8 +51,12 @@ def _read_duckdb_cursor(out: Path) -> Cursor | None:
 
     with ExitStack() as stack:
         conn = enter_configured_file(stack, out, "warehouse", IncrementalCursorInvalid)
-        # Check catalog: count all tables and views
-        rows = conn.execute("SELECT COUNT(*) FROM information_schema.tables").fetchone()
+        # Check catalog: count the warehouse's own tables and views, not those of
+        # a database a caller's connection beside this one has attached
+        rows = conn.execute(
+            "SELECT COUNT(*) FROM information_schema.tables"
+            " WHERE table_catalog = current_database()"
+        ).fetchone()
         total_objects = int(rows[0]) if rows else 0
 
         if total_objects == 0:
@@ -61,7 +65,8 @@ def _read_duckdb_cursor(out: Path) -> Cursor | None:
         # Non-empty catalog: _export_meta must exist
         meta_rows = conn.execute(
             "SELECT COUNT(*) FROM information_schema.tables"
-            " WHERE table_name = '_export_meta'"
+            " WHERE table_catalog = current_database()"
+            " AND table_name = '_export_meta'"
         ).fetchone()
         has_meta = bool(meta_rows and meta_rows[0] > 0)
 

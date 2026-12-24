@@ -2391,6 +2391,21 @@ def test_next_advances_beside_an_open_reader(tmp_path: Path) -> None:
         assert reader.execute(_WINDOWS_SQL).fetchone() == (2,)
 
 
+def test_next_reads_its_own_warehouse_beside_an_attached_one(tmp_path: Path) -> None:
+    """Another warehouse the caller attached to its open connection is not this
+    one: its tables make this one neither begun nor not forge's."""
+    emit_dir = _build_emit(tmp_path)
+    other = tmp_path / "other.duckdb"
+    out = tmp_path / "wh.duckdb"
+    assert _advance(emit_dir, other) == "emitted"
+    with duckdb.connect(str(out)) as reader:
+        reader.execute(f"ATTACH '{other}' AS other (READ_ONLY)")
+        assert _advance(emit_dir, out) == "emitted"
+        assert _advance(emit_dir, out) == "emitted"
+        assert reader.execute(_WINDOWS_SQL).fetchone() == (2,)
+        assert reader.execute("SELECT count(*) FROM dim_entity").fetchone() == (2,)
+
+
 # ---------------------------------------------------------------------------
 # Helper for tests
 # ---------------------------------------------------------------------------
