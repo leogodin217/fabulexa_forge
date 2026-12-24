@@ -382,6 +382,10 @@ _CATALOG: ContextVar[_CatalogSnapshot | None] = ContextVar("_CATALOG", default=N
 def _read_catalog(emit: "Emit") -> _CatalogSnapshot:
     """Read the emit's table names and every table's columns, one query each.
 
+    The `run.duckdb` catalog alone: a relation staged on the emit's connection
+    (`Emit.register_staged`) is a table of the temporary catalog, whose schema
+    is named `main` too.
+
     Args:
         emit: An open emit.
 
@@ -389,13 +393,15 @@ def _read_catalog(emit: "Emit") -> _CatalogSnapshot:
         The snapshot the catalog probes serve from.
     """
     tables = emit.query(
-        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'",
+        "SELECT table_name FROM information_schema.tables "
+        "WHERE table_catalog = current_database() AND table_schema = 'main'",
         (),
     )
     columns: dict[str, list[tuple[str, str]]] = {}
     for table_name, column_name, data_type in emit.query(
         "SELECT table_name, column_name, data_type FROM information_schema.columns "
-        "WHERE table_schema = 'main' ORDER BY table_name, ordinal_position",
+        "WHERE table_catalog = current_database() AND table_schema = 'main' "
+        "ORDER BY table_name, ordinal_position",
         (),
     ):
         columns.setdefault(str(table_name), []).append(
