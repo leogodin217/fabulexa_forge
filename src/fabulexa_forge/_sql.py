@@ -840,9 +840,9 @@ def render_date_parse_expr(
 
 # ---------------------------------------------------------------------------
 # Pinned temporal text forms (writers.md § Temporal text forms) — the one
-# SQL spelling of each elected temporal type's text, shared by every codec
-# site that carries a rendered temporal value as a string (the event log's
-# `changes` entries, a stream's after-image entries).
+# SQL spelling of each elected temporal type's text, read by the event log's
+# `changes` entries. A stream spells an instant as its `ts` is spelled
+# (`render_wire_instant_expr`).
 # ---------------------------------------------------------------------------
 
 
@@ -977,6 +977,125 @@ def pinned_temporal_text_sql(
         assert zone is not None, "a TIMESTAMPTZ pin requires the anchor zone"
         return _pinned_timestamptz_text_sql(typed_expr, zone)
     return _pinned_naive_timestamp_text_sql(typed_expr)
+
+
+# ---------------------------------------------------------------------------
+# The stream wire's temporal text form
+# ---------------------------------------------------------------------------
+
+InstantFamily = Literal["DATE", "TIME", "TIMESTAMP", "TIMESTAMPTZ", "TIMESTAMP_NS"]
+"""How a temporal type's value is spelled on the stream wire."""
+
+#: Every spelling of a temporal type a stream publishes as an instant.
+#: TIME WITH TIME ZONE is none: it passes as DuckDB's text.
+_INSTANT_FAMILIES: "dict[str, InstantFamily]" = {
+    "DATE": "DATE",
+    "TIME": "TIME",
+    "TIME WITHOUT TIME ZONE": "TIME",
+    "TIMESTAMP": "TIMESTAMP",
+    "TIMESTAMP WITHOUT TIME ZONE": "TIMESTAMP",
+    "DATETIME": "TIMESTAMP",
+    "TIMESTAMP_S": "TIMESTAMP",
+    "TIMESTAMP_MS": "TIMESTAMP",
+    "TIMESTAMP_US": "TIMESTAMP",
+    "TIMESTAMP_NS": "TIMESTAMP_NS",
+    "TIMESTAMPTZ": "TIMESTAMPTZ",
+    "TIMESTAMP WITH TIME ZONE": "TIMESTAMPTZ",
+}
+
+
+def instant_family(sql_type: str) -> InstantFamily | None:
+    """The family of a temporal type, which decides its stream-wire form.
+
+    Args:
+        sql_type: A DuckDB type name as the sidecar declares it.
+
+    Returns:
+        The family, in any case and word spacing of `sql_type`; None for every
+        other type, TIME WITH TIME ZONE and nested types included.
+    """
+    return _INSTANT_FAMILIES.get(" ".join(sql_type.upper().split()))
+
+
+def _wire_fraction_sql(typed_expr: str) -> str:
+    """A TIMESTAMP's fraction as `isoformat` writes it: `.ffffff`, or nothing
+    when it is zero.
+
+    Args:
+        typed_expr: A naive TIMESTAMP-typed SQL expression.
+
+    Returns:
+        A VARCHAR SQL expression.
+    """
+    return (
+        f"CASE WHEN date_part('microsecond', {typed_expr}) % 1000000 = 0"
+        f" THEN '' ELSE strftime({typed_expr}, '.%f') END"
+    )
+
+
+def _wire_offset_sql(instant_expr: str) -> str:
+    """An instant's UTC offset in the session's zone as `isoformat` writes it:
+    `±HH:MM`, and `:SS` after it where the zone's offset has seconds (a local
+    mean time).
+
+    Args:
+        instant_expr: A TIMESTAMPTZ-typed SQL expression.
+
+    Returns:
+        A VARCHAR SQL expression.
+    """
+    seconds = f"date_part('timezone', {instant_expr})"
+    clock = f"TIMESTAMP '2000-01-01' + to_seconds(abs({seconds}))"
+    return (
+        f"CASE WHEN {seconds} < 0 THEN '-' ELSE '+' END"
+        f" || strftime({clock}, '%H:%M')"
+        f" || CASE WHEN {seconds} % 60 = 0 THEN '' ELSE strftime({clock}, ':%S') END"
+    )
+
+
+def render_wire_instant_expr(typed_expr: str, sql_type: str) -> str:
+    """A temporal value's stream-wire text: Python's `isoformat` form, as `ts`
+    prints.
+
+    Args:
+        typed_expr: SQL of a value of a temporal type (`instant_family`); a
+            zoned one prints in the session's zone.
+        sql_type: Its type.
+
+    Returns:
+        A VARCHAR expression: date `YYYY-MM-DD`; time `HH:MM:SS[.ffffff]`;
+        timestamp `YYYY-MM-DDTHH:MM:SS[.ffffff]`; timestamptz the same plus
+        `±HH:MM[:SS]`, the seconds only where the zone's offset has them. The
+        fraction is six digits when not zero and absent when zero. A value
+        outside Python's range (`infinity`, a year before 1 or after 9999) or
+        of a nanosecond type is DuckDB's text with `T` for the space before
+        the time. NULL gives NULL.
+    """
+    family = instant_family(sql_type)
+    assert family is not None, f"{sql_type} is no temporal type"
+    text = f"CAST({typed_expr} AS VARCHAR)"
+    if family == "DATE":
+        return text
+    if family == "TIME":
+        # strftime has no TIME overload. 24:00:00, which Python cannot hold,
+        # keeps DuckDB's text: only a fraction is reformatted.
+        clock = f"DATE '2000-01-01' + ({typed_expr})"
+        return (
+            f"CASE WHEN date_part('microsecond', {typed_expr}) % 1000000 = 0"
+            f" THEN {text} ELSE strftime({clock}, '%H:%M:%S.%f') END"
+        )
+    with_separator = rf"regexp_replace({text}, ' (\d\d:)', 'T\1')"
+    if family == "TIMESTAMP_NS":
+        return with_separator
+    # A zoned value's cast to TIMESTAMP is its wall clock in the session's zone.
+    wall_clock = f"CAST({typed_expr} AS TIMESTAMP)"
+    offset = f" || {_wire_offset_sql(typed_expr)}" if family == "TIMESTAMPTZ" else ""
+    return (
+        f"CASE WHEN year({wall_clock}) BETWEEN 1 AND 9999"
+        f" THEN strftime({wall_clock}, '%Y-%m-%dT%H:%M:%S')"
+        f" || {_wire_fraction_sql(wall_clock)}{offset}"
+        f" ELSE {with_separator} END"
+    )
 
 
 # ---------------------------------------------------------------------------

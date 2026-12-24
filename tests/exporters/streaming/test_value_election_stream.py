@@ -669,17 +669,16 @@ class TestKindStreamInstantRenderEvents:
             {"stamped_at": InstantElection(instant="timestamp")},
         )
 
-    def test_after_images_carry_pinned_wallclock_text(self, tmp_path: Path) -> None:
+    def test_after_images_carry_the_wallclock_text(self, tmp_path: Path) -> None:
         """An elected sim-instant property's 'c' and 'u' after-image entries
-        carry the pinned naive-TIMESTAMP text of the anchor-rendered instant
-        — the same text the table modes and the event log's `changes`
-        entries carry — in place of the raw ns offset."""
+        carry the anchor-rendered instant's wall clock in `ts`'s form, without
+        its offset, in place of the raw ns offset."""
         events = self._elect(tmp_path)
         by_op = _events_by_op(events, "w1")
         for op in ("c", "u"):
             after = by_op[op].after
             assert after is not None
-            assert after["stamped_at"] == "2024-01-15 13:00:00"
+            assert after["stamped_at"] == "2024-01-15T13:00:00"
 
     def test_null_sim_instant_stays_null(self, tmp_path: Path) -> None:
         """A NULL sim-instant renders NULL under the election — nothing is
@@ -690,7 +689,7 @@ class TestKindStreamInstantRenderEvents:
         assert c.after["stamped_at"] is None
 
     def test_date_rendering_projects_the_wall_clock(self, tmp_path: Path) -> None:
-        """A `date` instant rendering carries the pinned DATE text of the
+        """A `date` instant rendering carries the DATE text of the
         same local wall clock."""
         events = self._run(
             tmp_path, "date", {"stamped_at": InstantElection(instant="date")}
@@ -718,8 +717,8 @@ class TestKindStreamInstantRenderEvents:
 
 
 class TestMembershipStreamInstantRenderEvents:
-    def test_join_and_leave_carry_pinned_wallclock_text(self, tmp_path: Path) -> None:
-        """An elected BIGINT element field renders the pinned wallclock text
+    def test_join_and_leave_carry_the_wallclock_text(self, tmp_path: Path) -> None:
+        """An elected BIGINT element field renders the wallclock text
         on both interval boundaries."""
         emit_dir = _build_membership_render_emit(_scoped_dir(tmp_path, "elect"))
         config = _membership_events_config(
@@ -741,5 +740,5 @@ class TestMembershipStreamInstantRenderEvents:
         for op in ("join", "leave"):
             after = by_op[op].after
             assert after is not None
-            assert after["stamped"] == "2024-01-15 14:00:00"
+            assert after["stamped"] == "2024-01-15T14:00:00"
             assert after["amount"] == 8.2564

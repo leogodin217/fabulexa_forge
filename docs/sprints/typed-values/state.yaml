@@ -7,7 +7,7 @@ parent_branch: typed-values
 baseline_sha: 88e0c312372995e0c91a9e2d0653b1f5a3e013ba
 # The merge of main fa23e4fe (forge-perf-2, typed-history); the plan was cut from d2e8d682.
 started: 2026-12-23
-current_phase: 3
+current_phase: 4
 tier: standard
 capabilities:
   - streaming: [typed-wire-values, typed-debezium-schema, instant-wire-form, envelope-entity, reference-pair-naming]
@@ -78,7 +78,7 @@ phases:
     name: "A stream names the values it sent as text"
     hours: 3
   3:
-    status: pending
+    status: complete
     name: "Instants on the stream wire take ts's form"
     hours: 4
     steps:

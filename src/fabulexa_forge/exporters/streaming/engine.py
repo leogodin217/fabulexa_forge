@@ -17,13 +17,13 @@ election). A declared stream's `render` map (`decimal` / `json_keys` /
 payload `instant`) applies at the render seam — the select list
 `_render_select_list` composes at the stream query's outermost SELECT, ahead
 of the after-image assembly. The folds carry every value as codec text; the
-seam reads each number and boolean back in its wire type (`wire.py`), beside
-one companion column per typed or elected column holding the text its type
+seam reads each number, boolean and instant back in its wire type (`wire.py`),
+beside one companion column per typed or elected column holding the text its type
 cannot carry, which goes out as it is. Elections render through the same
 `fabulexa_forge._sql` / `fabulexa_forge.anchor` rendering authorities the table modes
-compose, an `instant` entry pinned to the writers' temporal text form (design doc
-§ Streaming attach). A kind stream's `created_sim_time` field publishes the
-event's own records row's creation instant, rendered at the same seam.
+compose; every instant prints in the form `ts` has
+(`render_wire_instant_expr`). A kind stream's `created_sim_time` field publishes
+the event's own records row's creation instant, rendered at the same seam.
 Naming, wire types and vocabulary — after-image output keys and types,
 member-kind values, the envelope `kind` — resolve through `presentation.py`,
 the single naming authority also read by the driver's Debezium value-schema
@@ -46,9 +46,9 @@ from typing import TYPE_CHECKING, Iterator, Literal, Sequence, cast
 
 from fabulexa_forge._sql import (
     INSTANT_DENOTED_TYPE,
-    pinned_temporal_text_sql,
     render_decimal_expr,
     render_json_keys_expr,
+    render_wire_instant_expr,
     sql_literal,
 )
 from fabulexa_forge.anchor import anchor_temporal_expr, render_ts
@@ -2007,21 +2007,24 @@ def _stream_order_by_sql(
 def _instant_text_sql(
     anchor: "EffectiveAnchor", ns_expr: str, render: "TemporalRender"
 ) -> str:
-    """A sim-instant as the writers' pinned text of its elected rendering.
+    """A sim-instant's wire text in its elected rendering, as `ts` prints it.
+
+    The sim-time is floored to the microsecond first, as `render_ts` does: the
+    temporal renderer's own division cuts toward zero, a microsecond later for
+    an instant before the anchor.
 
     Args:
         anchor: The resolved effective anchor.
-        ns_expr: The sim-time (ns) expression.
+        ns_expr: The sim-time (ns) expression, integer or its text.
         render: The elected rendering.
 
     Returns:
         A VARCHAR SQL expression.
     """
-    zone = str(anchor.timezone) if render == "timestamptz" else None
-    return pinned_temporal_text_sql(
-        anchor_temporal_expr(anchor, ns_expr, render),
-        INSTANT_DENOTED_TYPE[render],
-        zone,
+    ns = f"CAST({ns_expr} AS BIGINT)"
+    floored = f"({ns} - (({ns} % 1000) + 1000) % 1000)"
+    return render_wire_instant_expr(
+        anchor_temporal_expr(anchor, floored, render), INSTANT_DENOTED_TYPE[render]
     )
 
 

@@ -1,10 +1,11 @@
 """The wire type of every streamed column: the one place it is decided.
 
 A stream carries a number or a boolean where the column's declared type is one,
-and text everywhere else. The presentation resolvers put each after-image
-entry's `WireType` on its `OutputEntry`; the engine's render seam, its
-after-image assembly, its identity index and the Debezium value schema all read
-that answer, so schema and rows agree by construction.
+and text everywhere else, an instant's in the form `ts` has. The presentation
+resolvers put each after-image entry's `WireType` on its `OutputEntry`; the
+engine's render seam, its after-image assembly, its identity index and the
+Debezium value schema all read that answer, so schema and rows agree by
+construction.
 
 Layer-direction invariant: imports derivations, config, the reader, the
 mode-neutral election and the pinned encoder's value types — never the engine,
@@ -18,9 +19,15 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, Literal, cast
 
-from fabulexa_forge._sql import is_declared_type_name, is_integer_type, is_numeric_type
+from fabulexa_forge._sql import (
+    instant_family,
+    is_declared_type_name,
+    is_integer_type,
+    is_numeric_type,
+    render_wire_instant_expr,
+)
 from fabulexa_forge.config.models import DecimalElection, InstantElection
-from fabulexa_forge.derivations.properties import read_history_value
+from fabulexa_forge.derivations.properties import printed_value_sql
 from fabulexa_forge.exporters.election import surface_type
 from fabulexa_forge.exporters.streaming.encoding import ExactNumber
 from fabulexa_forge.reader.errors import SidecarStructureError
@@ -51,7 +58,7 @@ class WireType:
     """The Debezium value schema's field type."""
     read_as: str | None
     """The DuckDB type the column's codec text is read back as at the render
-    seam (`read_history_value`), or None when the cell passes as it is."""
+    seam (`typed_cell_sql`), or None when the cell passes as it is."""
 
 
 STRING_WIRE = WireType(json="string", connect="string", read_as=None)
@@ -84,7 +91,9 @@ def wire_type_for_declared(sql_type: str) -> WireType:
 
     Returns:
         Its wire type; every type outside the numeric and boolean families is a
-        string, and so are the integer types wider than 64 signed bits.
+        string, and so are the integer types wider than 64 signed bits. A
+        temporal type (`instant_family`) is a string that is read back, to be
+        printed in the wire's form.
 
     Raises:
         SidecarStructureError: `sql_type` is not a type name
@@ -105,6 +114,8 @@ def wire_type_for_declared(sql_type: str) -> WireType:
         return WireType(json="number", connect=_FLOAT_CONNECT[upper], read_as=sql_type)
     if is_numeric_type(sql_type) and not is_integer_type(sql_type):
         return WireType(json="exact", connect="float64", read_as=sql_type)
+    if instant_family(sql_type) is not None:
+        return WireType(json="string", connect="string", read_as=sql_type)
     return STRING_WIRE
 
 
@@ -187,22 +198,26 @@ def typed_cell_sql(text_expr: str, wire: WireType) -> str:
     """A codec text read back as the cell `encode_wire_value` takes.
 
     A FLOAT is fetched as the DOUBLE of its own text: Python widens a fetched
-    FLOAT, and the widened value prints digits the FLOAT does not have.
+    FLOAT, and the widened value prints digits the FLOAT does not have. An
+    instant is fetched as its text in the wire's form
+    (`render_wire_instant_expr`).
 
     Args:
         text_expr: SQL of the codec text (VARCHAR).
         wire: The column's wire type.
 
     Returns:
-        `text_expr` when `wire.read_as` is None; else the typed value, NULL
-        where the type cannot read the text.
+        `text_expr` when `wire.read_as` is None; else the typed value, or an
+        instant's text, NULL where the type cannot read the text.
 
     Raises:
         SidecarStructureError: `wire.read_as` is not a type name.
     """
     if wire.read_as is None:
         return text_expr
-    typed = read_history_value(text_expr, wire.read_as).expr
+    typed = printed_value_sql(text_expr, wire.read_as)
+    if instant_family(wire.read_as) is not None:
+        return render_wire_instant_expr(typed, wire.read_as)
     if wire.connect == "float32":
         return f"CAST(CAST({typed} AS VARCHAR) AS DOUBLE)"
     return typed

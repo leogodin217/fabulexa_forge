@@ -165,7 +165,7 @@ def text_carried_properties(emit: "Emit", fork_path: str) -> frozenset[tuple[str
     of their declared type sends as text.
 
     A text the type cannot read; on a bundle `corrupt` marked, also one that is
-    not the type's own text of the value.
+    neither the type's own text of the value nor its stream form.
 
     Args:
         emit: The open emit; physical `history` is read whole.

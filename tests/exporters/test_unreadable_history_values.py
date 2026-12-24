@@ -231,8 +231,10 @@ def test_election_over_an_unreadable_value(
 ) -> None:
     """`decimal` and `instant` render every readable value; the unreadable one
     is the text in the log and a stream, NULL in a typed place. A stream's
-    decimal is a JSON number, its instant a string."""
+    decimal is a JSON number, its instant a string in ISO form."""
     created, changed = _RENDERED[prop]
+    if place is STREAM and "instant" in ELECTIONS[prop]:
+        created = changed = ("2024-01-01T00:00:00",) * 4
 
     values = place.delivered(damaged, prop, tmp_path / "out", elected=True)
 

@@ -21,6 +21,8 @@ and `register_render_functions`).
 Also covers `is_varchar_type`, the one VARCHAR predicate, `holds_zoned_instant`, the
 one test of a type printed in the session's zone, and the producer-declared
 type surface: `is_declared_type_name` and the one cast, `cast_to_declared_type`.
+Also covers `render_wire_instant_expr`, an instant's text on the stream wire,
+against Python's `isoformat`, and `instant_family`, which types it takes.
 """
 
 from __future__ import annotations
@@ -34,11 +36,12 @@ import re
 import subprocess
 import sys
 from collections import Counter
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
+from zoneinfo import ZoneInfo
 
 import duckdb
 import pytest
@@ -53,6 +56,7 @@ from fabulexa_forge._sql import (
     date_parse_denoted_type,
     date_parse_expr,
     holds_zoned_instant,
+    instant_family,
     is_declared_type_name,
     is_integer_type,
     is_signed_integer_type,
@@ -66,6 +70,7 @@ from fabulexa_forge._sql import (
     render_decimal_expr,
     render_json_keys_expr,
     render_predicate_condition,
+    render_wire_instant_expr,
 )
 from fabulexa_forge.config.models import PredicateValue
 from fabulexa_forge.reader.errors import SidecarStructureError
@@ -2151,3 +2156,104 @@ def test_no_admitted_name_changes_the_statement_it_is_spliced_into() -> None:
             assert result.fetchall() == [(None,)], sql_type
         _assert_never_evaluated(conn)
     assert admitted > read_as_type > 0
+
+
+# ---------------------------------------------------------------------------
+# render_wire_instant_expr: an instant's text on the stream wire
+# ---------------------------------------------------------------------------
+
+
+def _wire_instant(text: str | None, sql_type: str, zone: str) -> object:
+    """`text` read as `sql_type` and printed for the wire in a session in `zone`."""
+    with duckdb.connect(":memory:") as conn:
+        conn.execute(f"SET TimeZone = '{zone}'")
+        typed = f"CAST($1 AS {sql_type})"
+        row = conn.execute(
+            f"SELECT {render_wire_instant_expr(typed, sql_type)}", [text]
+        ).fetchone()
+    assert row is not None
+    return row[0]
+
+
+@pytest.mark.parametrize(
+    ("sql_type", "value"),
+    [
+        ("DATE", date(2026, 1, 5)),
+        ("DATE", date(44, 3, 15)),
+        ("TIME", time(8, 0)),
+        ("TIME", time(8, 0, 0, 500000)),
+        ("TIMESTAMP", datetime(2026, 1, 5, 8, 0)),
+        ("TIMESTAMP", datetime(2026, 1, 5, 8, 0, 0, 1)),
+        ("TIMESTAMP", datetime(1960, 2, 29, 23, 59, 59, 120000)),
+        ("TIMESTAMP", datetime(1, 1, 1)),
+        ("TIMESTAMP", datetime(9999, 12, 31, 23, 59, 59, 999999)),
+        ("TIMESTAMP_S", datetime(2026, 1, 5, 8, 0)),
+        ("TIMESTAMP_MS", datetime(2026, 1, 5, 8, 0, 0, 120000)),
+    ],
+)
+def test_wire_instant_is_isoformat(sql_type: str, value: date | time) -> None:
+    """Every type without a zone prints as Python prints the value."""
+    text = value.isoformat()
+    assert _wire_instant(text, sql_type, "America/New_York") == text
+
+
+@pytest.mark.parametrize(
+    ("zone", "instant", "expected"),
+    [
+        ("UTC", "2026-01-05 08:00:00", "2026-01-05T08:00:00+00:00"),
+        ("Asia/Kolkata", "2026-01-05 08:00:00.5", "2026-01-05T13:30:00.500000+05:30"),
+        ("America/St_Johns", "2026-01-05 08:00:00", "2026-01-05T04:30:00-03:30"),
+        ("America/New_York", "2026-11-01 05:30:00", "2026-11-01T01:30:00-04:00"),
+        ("America/New_York", "2026-11-01 06:30:00", "2026-11-01T01:30:00-05:00"),
+        ("Africa/Monrovia", "1960-01-01 00:00:00", "1959-12-31T23:15:30-00:44:30"),
+    ],
+)
+def test_zoned_wire_instant_is_isoformat(
+    zone: str, instant: str, expected: str
+) -> None:
+    """A zoned value prints its wall clock and offset in the session's zone, both
+    passes of a repeated hour and an offset with seconds included."""
+    utc = datetime.fromisoformat(instant).replace(tzinfo=timezone.utc)
+    assert utc.astimezone(ZoneInfo(zone)).isoformat() == expected
+    for sql_type in ("TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE"):
+        assert _wire_instant(f"{instant}+00", sql_type, zone) == expected
+
+
+@pytest.mark.parametrize(
+    ("sql_type", "text", "expected"),
+    [
+        ("TIMESTAMP", "infinity", "infinity"),
+        ("TIMESTAMPTZ", "-infinity", "-infinity"),
+        ("DATE", "infinity", "infinity"),
+        ("TIMESTAMP", "12026-01-05 08:00:00.5", "12026-01-05T08:00:00.5"),
+        ("TIMESTAMP", "0044-03-15 (BC) 08:00:00", "0044-03-15 (BC)T08:00:00"),
+        ("TIMESTAMPTZ", "12026-01-05 08:00:00+00", "12026-01-05T08:00:00+00"),
+        (
+            "TIMESTAMP_NS",
+            "2026-01-05 08:00:00.123456789",
+            "2026-01-05T08:00:00.123456789",
+        ),
+        ("TIME", "24:00:00", "24:00:00"),
+        ("TIMESTAMP", None, None),
+        ("TIMESTAMPTZ", None, None),
+        ("TIME", None, None),
+    ],
+)
+def test_wire_instant_python_cannot_hold(
+    sql_type: str, text: str | None, expected: str | None
+) -> None:
+    """A value outside Python's range, or of a nanosecond type, is DuckDB's text
+    with a `T` before the time; NULL is NULL."""
+    assert _wire_instant(text, sql_type, "UTC") == expected
+
+
+def test_instant_family_names_the_temporal_types() -> None:
+    """Each spelling DuckDB has for a type it can declare, in any case; nothing
+    nested, and no time with a zone."""
+    with duckdb.connect(":memory:") as conn:
+        for sql_type in ("DATE", "time", "Timestamp", "TIMESTAMPTZ", "TIMESTAMP_NS"):
+            row = conn.execute(f"SELECT typeof(CAST(NULL AS {sql_type}))").fetchone()
+            assert row is not None
+            assert instant_family(sql_type) == instant_family(row[0]) is not None
+    for other in ("VARCHAR", "BIGINT", "DATE[]", "TIME WITH TIME ZONE", "TIMETZ"):
+        assert instant_family(other) is None

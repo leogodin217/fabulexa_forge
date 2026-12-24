@@ -212,6 +212,10 @@ Decision 7 are the plan's or the build's (RULES.md § Deciding). **Decision 7 is
      `bool_parse`'s two) is also the text itself in a stream (Decisions 12, 19).
    - **A declared temporal column** (Decision 8) follows the same rule: its `T` form when the text is
      the type's own, else the text.
+     One limit (found at the build): a zoned text is reprinted in the session's zone by the shared
+     fold (`history_value_text`), before the stream sees it, so an untidy but readable
+     `TIMESTAMPTZ` text goes out tidied and uncounted. The event log and tier-1 playback share that
+     reprint, and no producer in the fleet declares a zoned payload column, so the fold stays as it is.
    - **The notice** is `stream-value-sent-as-text`, one per (stream, field), with the count of events
      that carry such a value over the whole tape. It covers the fields the render seam types or
      formats: numbers, booleans, declared temporal columns, elected columns, and references and keys

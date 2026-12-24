@@ -449,15 +449,24 @@ def test_numeric_and_boolean_types_are_read_back(
         "UUID",
         "ENUM('a', 'b')",
         "JSON",
-        "DATE",
-        "TIMESTAMP WITH TIME ZONE",
+        "TIME WITH TIME ZONE",
+        "TIMESTAMP WITH TIME ZONE[]",
         "BIGINT[]",
         "STRUCT(a DECIMAL(10,2))",
     ],
 )
 def test_every_other_type_is_a_string(sql_type: str) -> None:
-    """The three wide integers and every non-numeric type pass as text."""
+    """The three wide integers and every type that is no number, boolean or
+    instant pass as text."""
     assert wire_type_for_declared(sql_type) == STRING_WIRE
+
+
+@pytest.mark.parametrize("sql_type", ["DATE", "timestamp", "TIMESTAMP WITH TIME ZONE"])
+def test_a_temporal_type_is_a_string_read_back(sql_type: str) -> None:
+    """An instant's text is a string field's, printed from the typed value."""
+    assert wire_type_for_declared(sql_type) == WireType(
+        json="string", connect="string", read_as=sql_type
+    )
 
 
 def test_a_string_that_is_no_type_name_is_refused() -> None:
@@ -1030,7 +1039,7 @@ def test_an_instant_election_shows_a_text_it_cannot_read(tmp_path: Path) -> None
     updated = _last(_rendered(bundle, config, "jsonl"), "u", "count")
 
     assert updated["i0"] == "abc"
-    assert updated["i2"] == updated["i3"] == "2026-01-01 00:00:00"
+    assert updated["i2"] == updated["i3"] == "2026-01-01T00:00:00"
 
 
 @_damaged

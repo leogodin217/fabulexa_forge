@@ -1190,8 +1190,11 @@ def test_report_counts_only_the_unreadable_properties(
 # A stream: the values it sends as text
 # ---------------------------------------------------------------------------
 
-_JSON_TYPED = ("qty", "price", "ok")
-"""The properties a stream carries as a number or a boolean."""
+_TYPED_FIELDS = ("qty", "price", "due", "ok")
+"""The properties a stream holds to their type: a number, a date or a boolean."""
+
+_DUE_DATES = {*TRACKED_PROPERTIES["due"].created, *TRACKED_PROPERTIES["due"].changed}
+"""Every `due` of the world, which a stream prints as DuckDB does."""
 
 _DAY_15 = 15 * DAY_NS
 
@@ -1205,8 +1208,8 @@ UNTIDY: Texts = {
     ("g0", "big", CHANGED_AT): "lots",
     ("g1", "due", CHANGED_AT): "soon",
 }
-"""Texts that are not their type's own; a stream carries `big` and `due` as text
-whatever they are."""
+"""Texts that are not their type's own; a stream carries `big` as text
+whatever it is."""
 
 
 _TEXT_COUNT = 'COUNT(*) FILTER (WHERE "_site0")'
@@ -1235,16 +1238,26 @@ def played(bundle: Path, config: StreamConfig) -> tuple[list[StreamEvent], Deliv
     return events, sent_as_text_counts(sink.notices)
 
 
+def is_raw_text(field: str, value: object) -> bool:
+    """Whether a typed field's value is a text its type does not write: any
+    string, or in `due`, itself a string, one that is no date of the world."""
+    return isinstance(value, str) and (field != "due" or value not in _DUE_DATES)
+
+
 def texts_carried(
-    events: Sequence[StreamEvent], fields: Sequence[str] = _JSON_TYPED
+    events: Sequence[StreamEvent], fields: Sequence[str] = _TYPED_FIELDS
 ) -> Delivered:
-    """(stream, field, events whose after-image carries a string there) per
-    number or boolean field that has some."""
+    """(stream, field, events whose after-image carries such a text there) per
+    typed field that has some."""
     counts = [
         (
             "gadgets",
             field,
-            sum(isinstance(event.after[field], str) for event in events if event.after),
+            sum(
+                is_raw_text(field, event.after[field])
+                for event in events
+                if event.after
+            ),
         )
         for field in fields
     ]
@@ -1255,12 +1268,12 @@ def texts_carried(
 @pytest.mark.parametrize(
     ("marked", "options", "expected"),
     [
-        pytest.param(True, {}, {"qty": 3, "price": 2, "ok": 1}, id="marked"),
-        pytest.param(False, {}, {"qty": 2, "price": 1}, id="unmarked"),
+        pytest.param(True, {}, {"qty": 3, "price": 2, "due": 1, "ok": 1}, id="marked"),
+        pytest.param(False, {}, {"qty": 2, "price": 1, "due": 1}, id="unmarked"),
         pytest.param(
             True,
             {"render": {"price": {"decimal": [10, 2]}}},
-            {"qty": 3, "price": 1, "ok": 1},
+            {"qty": 3, "price": 1, "due": 1, "ok": 1},
             id="decimal",
         ),
         pytest.param(
@@ -1275,7 +1288,7 @@ def test_stream_counts_the_events_that_carry_a_text(
     tmp_path: Path, marked: bool, options: Config, expected: dict[str, int]
 ) -> None:
     """One notice per field, field order, its count the delivered after-images
-    holding a string: an untidy text on a marked bundle only and never under an
+    holding a text that is not the field's type's: an untidy text on a marked bundle only and never under an
     election that reads it, and none of an event the selection leaves out."""
     bundle = write_world(tmp_path / "bundle", UNTIDY)
     if marked:
@@ -1387,7 +1400,7 @@ def test_conformant_values_take_one_scan_and_no_count(
     assert not any(_TEXT_COUNT in sql for sql in statements)
 
     statements.clear()
-    played(bundle, gadget_stream(properties=["due", "big"]))
+    played(bundle, gadget_stream(properties=["tag", "big"]))
     assert scan not in statements
 
 

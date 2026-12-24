@@ -6,11 +6,12 @@
 # What a consumer sees:
 #   - `created_sim_time: registered_at` adds one column to the payload. The
 #     value on the right is your name for it. It comes after the id and
-#     before the properties.
-#   - It is the column a source table has as `created_at`, with the same text
-#     as in CSV: the wall clock, no offset. In a source config the same
-#     line sits under `rename:`. `render: {created_sim_time: date}` publishes
-#     the day alone, here as there.
+#     before the properties. In a source config the same line sits under
+#     `rename:`.
+#   - It is the column a source table has as `created_at`: the same wall
+#     clock, spelled as `ts` spells it, with a `T`, and without the offset.
+#     `render: {created_sim_time: timestamptz}` adds the offset; `date`
+#     publishes the day alone.
 #   - It never moves, and it is not always the `ts` of the `c`. This topic holds
 #     a patient while they are in the emergency department, so Bob gets a second
 #     `c` when he comes back on 2024-01-04. His registered_at stays 2024-01-02.
@@ -24,11 +25,11 @@
 #   Alice and Cara are admitted, Bob is sent home and is back on 2024-01-04
 #
 # Output (ed_patients.jsonl, 10 events):
-#   seq  1  c p001  registered 2024-01-02 00:00:00  waiting
-#   seq  4  c p002  registered 2024-01-02 12:00:00  waiting
-#   seq  7  u p002  registered 2024-01-02 12:00:00  in_treatment
+#   seq  1  c p001  registered 2024-01-02T00:00:00  waiting
+#   seq  4  c p002  registered 2024-01-02T12:00:00  waiting
+#   seq  7  u p002  registered 2024-01-02T12:00:00  in_treatment
 #   seq  9  d p002                                  sent home
-#   seq 10  c p002  registered 2024-01-02 12:00:00  waiting, back on 2024-01-04
+#   seq 10  c p002  registered 2024-01-02T12:00:00  waiting, back on 2024-01-04
 
 content: state-changes
 

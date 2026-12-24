@@ -328,9 +328,9 @@ RenderElection = (
 shorthand) or one typed election object. Source identity -> RenderElection."""
 
 StreamRenderElection = DecimalElection | JsonKeysElection | InstantElection
-"""A stream `render`-map value: the typed elections that change value *text*
-only — `decimal`, `json_keys`, and the payload `instant` declaration
-(rendered to the pinned temporal text form at the codec seam). It holds no
+"""A stream `render`-map value: the typed elections a stream admits —
+`decimal`, `json_keys`, and the payload `instant` declaration (printed in the
+form the event's `ts` has). It holds no
 bare structural shorthand, which `KindStream.render` admits beside it for the
 creation instant alone (an event's own instant is `ts`'s separate contract),
 and no `date_parse` (design doc § Streaming attach)."""
