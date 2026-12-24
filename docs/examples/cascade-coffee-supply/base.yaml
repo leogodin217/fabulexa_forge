@@ -81,7 +81,6 @@ source:
     site_card: old_site_card
     return_request: return
     dunning_notice: reminder
-    support_case: case
     case_touch: case_event
     channel_thread: conversation
     thread_member: conversation_member
@@ -231,6 +230,7 @@ source:
       kind: opportunity
       rename:
         prop__about: interest_type
+        prop__business_type: account_type
         created_sim_time: opened_at
         prop__state__pursuit_owner: owner_status
         prop__run__pursuit_owner: pursuit_owner_runs
@@ -327,6 +327,10 @@ source:
           Where the order stands.
         prop__run__order_fulfillment: >-
           How many times order fulfillment has begun.
+        prop__still_to_send: >-
+          Whether the box being picked and packed holds only part of the order, because
+          the rest is out of stock. It turns false once that box is packed; while the rest
+          is on its way, `status` says awaiting_stock.
 
     - name: order_lines
       kind: order_line
@@ -616,7 +620,7 @@ source:
         prop__work_order: work_order_id
         prop__technician: technician_id
         prop__technician_on_call: on_call_technician_id
-        prop__charge_taken_off: delivery_charge_taken_off
+        prop__charge_taken_off: delivery_charge_waived
       descriptions:
         presentation_id: >-
           The case's number.
@@ -790,8 +794,9 @@ source:
         prop__assigned_technician: technician_id
         prop__truck: truck_id
         prop__spoke_to: dispatcher_id
+        prop__asks_team: assigned_team
         prop__needs_part: needs_product_id
-        prop__part_is_in: part_has_come_in
+        prop__part_is_in: part_arrived
         prop__finished_on: finished_at
       render:
         prop__promised_by: {instant: timestamp}
@@ -893,6 +898,7 @@ source:
 
     - name: product_categories
       kind: product_category
+      rename: {prop__cannot_wait: is_critical}
       descriptions:
         record_index: >-
           The product category's number.
@@ -962,9 +968,9 @@ source:
         prop__free_delivery_minimum: free_delivery_minimum_cents
         prop__delivery_charge: delivery_charge_cents
         prop__quote_validity: quote_validity_days
-        prop__low_arrival_window: low_arrival_window_days
-        prop__normal_arrival_window: normal_arrival_window_days
-        prop__priority_arrival_window: priority_arrival_window_days
+        prop__low_arrival_window: low_arrival_target_days
+        prop__normal_arrival_window: normal_arrival_target_days
+        prop__priority_arrival_window: priority_arrival_target_days
       render:
         prop__independent_terms: {duration: days}
         prop__partner_terms: {duration: days}
@@ -1025,7 +1031,7 @@ source:
       kind: job_role
       rename:
         prop__department: department_id
-        prop__starting_pay: starting_pay_cents
+        prop__starting_pay: starting_biweekly_pay_cents
       descriptions:
         record_index: >-
           The job role's number.
