@@ -197,7 +197,10 @@ Decision 7 are the plan's or the build's (RULES.md § Deciding). **Decision 7 is
    - **On a marked bundle** (`forge_corruption`) a value is a JSON number or boolean only when its
      text is exactly the text DuckDB writes for that value. Any other text is a JSON string,
      unchanged: `"abc"`, `"12,345"`, `" 7"`, `"TRUE"`. Nothing is mended, nothing becomes null for
-     this reason. The closing `r` restores the cell.
+     this reason. The closing `r` restores the cell where a text its type cannot read disagrees with
+     it. A readable but untidy one (`" 7"` over a cell of 7) is equal to its cell in the shared fold's
+     typed comparison, so it draws no `r` of its own: the event set does not change (found at the
+     build).
    - **On an unmarked bundle** a value is typed when its type reads it; a text the type cannot read
      goes out as text all the same. The exactness test needs the mark because the contract lets a
      producer spell a value its own way as long as it round-trips (`7.50` for a DOUBLE): a conformant

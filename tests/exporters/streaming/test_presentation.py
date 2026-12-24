@@ -167,12 +167,15 @@ def _write_membership_sidecar(
     owner_kind: str,
     property_name: str,
     cols: list[dict[str, object]],
+    owner_cols: list[dict[str, object]] = _RECORD_COLS,
+    extra: dict[str, object] | None = None,
 ) -> Path:
     """Write a minimal 0-row membership emit plus its owner records shell."""
     return write_positional_emit(
         tmp_path,
-        records={owner_kind: (_RECORD_COLS, [])},
+        records={owner_kind: (owner_cols, [])},
         memberships={(owner_kind, property_name): (cols, [])},
+        extra=extra,
     )
 
 
@@ -212,7 +215,14 @@ class TestResolveStreamOutputColumns:
         emit_dir = _write_records_sidecar(tmp_path, {"item": _RECORD_COLS_PID})
         with open_emit(emit_dir) as emit:
             entries = resolve_stream_output_columns(
-                emit.sidecar, "item", ["status"], None, _RECORD_ID_IDENTITY, None
+                emit.sidecar,
+                "item",
+                ["status"],
+                None,
+                _RECORD_ID_IDENTITY,
+                None,
+                {},
+                None,
             )
         assert [(e.source_kind, e.source, e.output_key) for e in entries] == [
             ("identity", "record_id", "record_id"),
@@ -230,7 +240,14 @@ class TestResolveStreamOutputColumns:
         )
         with open_emit(emit_dir) as emit:
             entries = resolve_stream_output_columns(
-                emit.sidecar, "item", ["status", "label"], None, identity, "placed_at"
+                emit.sidecar,
+                "item",
+                ["status", "label"],
+                None,
+                identity,
+                "placed_at",
+                {"created_sim_time": "timestamp"},
+                None,
             )
         assert [(e.source_kind, e.source, e.output_key) for e in entries] == [
             ("identity", "record_id", "record_id"),
@@ -265,6 +282,8 @@ class TestResolveStreamOutputColumns:
                     rename,
                     _RECORD_ID_IDENTITY,
                     created_name,
+                    {"created_sim_time": "timestamp"},
+                    None,
                 )
 
     def test_bare_defaults_no_rename(self, tmp_path: Path) -> None:
@@ -277,6 +296,8 @@ class TestResolveStreamOutputColumns:
                 ["status", "label"],
                 None,
                 _RECORD_ID_IDENTITY,
+                None,
+                {},
                 None,
             )
         assert {e.output_key: e.source for e in entries} == {
@@ -296,6 +317,8 @@ class TestResolveStreamOutputColumns:
                 {"status": "state"},
                 _RECORD_ID_IDENTITY,
                 None,
+                {},
+                None,
             )
         assert [e.output_key for e in entries] == ["record_id", "state", "label"]
 
@@ -309,7 +332,7 @@ class TestResolveStreamOutputColumns:
         )
         with open_emit(emit_dir) as emit:
             entries = resolve_stream_output_columns(
-                emit.sidecar, "item", ["status"], None, identity, None
+                emit.sidecar, "item", ["status"], None, identity, None, {}, None
             )
         assert [(e.source_kind, e.output_key) for e in entries] == [
             ("identity", "presentation_id"),
@@ -328,7 +351,7 @@ class TestResolveStreamOutputColumns:
         )
         with open_emit(emit_dir) as emit:
             entries = resolve_stream_output_columns(
-                emit.sidecar, "item", ["status"], None, identity, None
+                emit.sidecar, "item", ["status"], None, identity, None, {}, None
             )
         assert [e.output_key for e in entries] == ["record_index", "status"]
 
@@ -342,7 +365,14 @@ class TestResolveStreamOutputColumns:
         )
         with open_emit(emit_dir) as emit:
             entries = resolve_stream_output_columns(
-                emit.sidecar, "item", ["status"], {"record_index": "id"}, identity, None
+                emit.sidecar,
+                "item",
+                ["status"],
+                {"record_index": "id"},
+                identity,
+                None,
+                {},
+                None,
             )
         assert [(e.source_kind, e.output_key) for e in entries] == [
             ("identity", "id"),
@@ -361,6 +391,8 @@ class TestResolveStreamOutputColumns:
                     ["status"],
                     {"bogus": "x"},
                     _RECORD_ID_IDENTITY,
+                    None,
+                    {},
                     None,
                 )
         assert "published" not in str(excinfo.value)
@@ -383,6 +415,8 @@ class TestResolveStreamOutputColumns:
                     {"presentation_id": "pid"},
                     identity,
                     None,
+                    {},
+                    None,
                 )
         assert "record_index" in str(excinfo.value)
 
@@ -398,6 +432,8 @@ class TestResolveStreamOutputColumns:
                     {"status": "x", "label": "x"},
                     _RECORD_ID_IDENTITY,
                     None,
+                    {},
+                    None,
                 )
 
     def test_rename_target_vs_bare_default_collides(self, tmp_path: Path) -> None:
@@ -412,6 +448,8 @@ class TestResolveStreamOutputColumns:
                     {"status": "label"},
                     _RECORD_ID_IDENTITY,
                     None,
+                    {},
+                    None,
                 )
 
     def test_output_key_equals_identity_raises(self, tmp_path: Path) -> None:
@@ -425,6 +463,8 @@ class TestResolveStreamOutputColumns:
                     ["status"],
                     {"status": "record_id"},
                     _RECORD_ID_IDENTITY,
+                    None,
+                    {},
                     None,
                 )
 
@@ -445,6 +485,8 @@ class TestResolveStreamOutputColumns:
                     {"record_index": "status"},
                     identity,
                     None,
+                    {},
+                    None,
                 )
 
     def test_reserved_name_legal_when_surface_unpublished(self, tmp_path: Path) -> None:
@@ -462,6 +504,8 @@ class TestResolveStreamOutputColumns:
                 ["status"],
                 {"status": "record_index"},
                 identity,
+                None,
+                {},
                 None,
             )
         assert [(e.source_kind, e.output_key) for e in entries] == [
@@ -482,7 +526,7 @@ class TestResolveStreamOutputColumns:
         )
         with open_emit(emit_dir) as emit:
             entries = resolve_stream_output_columns(
-                emit.sidecar, "item", ["status"], None, identity, None
+                emit.sidecar, "item", ["status"], None, identity, None, {}, None
             )
         assert [(e.source_kind, e.source, e.output_key) for e in entries] == [
             ("identity", "record_id", "record_id"),
@@ -509,6 +553,8 @@ class TestResolveStreamOutputColumns:
                 ["status"],
                 {"presentation_id": "nhs_number"},
                 identity,
+                None,
+                {},
                 None,
             )
         assert [(e.source_kind, e.output_key) for e in entries] == [
@@ -537,6 +583,8 @@ class TestResolveMembershipOutputColumns:
                 ["priority"],
                 None,
                 _RECORD_ID_IDENTITY,
+                {},
+                None,
             )
         assert [(e.source_kind, e.output_key) for e in entries] == [
             ("identity", "record_id"),
@@ -563,6 +611,8 @@ class TestResolveMembershipOutputColumns:
                 ["priority"],
                 {"record_index": "id"},
                 identity,
+                {},
+                None,
             )
         assert [(e.source_kind, e.output_key) for e in entries] == [
             ("identity", "id"),
@@ -582,6 +632,8 @@ class TestResolveMembershipOutputColumns:
                 ["subject"],
                 {"subject": "captain"},
                 _RECORD_ID_IDENTITY,
+                {},
+                None,
             )
         assert [e.output_key for e in entries] == [
             "record_id",
@@ -605,6 +657,8 @@ class TestResolveMembershipOutputColumns:
                 ["note", "priority"],
                 None,
                 _RECORD_ID_IDENTITY,
+                {},
+                None,
             )
         assert [e.output_key for e in entries] == [
             "record_id",
@@ -625,6 +679,8 @@ class TestResolveMembershipOutputColumns:
                     ["priority"],
                     {"bogus": "x"},
                     _RECORD_ID_IDENTITY,
+                    {},
+                    None,
                 )
 
     def test_renamed_reference_pair_member_collides_with_other_output(
@@ -643,6 +699,8 @@ class TestResolveMembershipOutputColumns:
                     ["subject", "captain_kind"],
                     {"subject": "captain"},
                     _RECORD_ID_IDENTITY,
+                    {},
+                    None,
                 )
 
     def test_output_key_equals_event_raises(self, tmp_path: Path) -> None:
@@ -658,6 +716,8 @@ class TestResolveMembershipOutputColumns:
                     ["priority"],
                     {"priority": "event"},
                     _RECORD_ID_IDENTITY,
+                    {},
+                    None,
                 )
 
     def test_output_key_equals_owner_identity_raises(self, tmp_path: Path) -> None:
@@ -672,6 +732,8 @@ class TestResolveMembershipOutputColumns:
                     ["priority"],
                     {"priority": "record_id"},
                     _RECORD_ID_IDENTITY,
+                    {},
+                    None,
                 )
 
     def test_three_owner_surfaces_publish_ahead_of_element_fields(
@@ -681,7 +743,12 @@ class TestResolveMembershipOutputColumns:
         sidecar column order, ahead of join_index and the selected scalar
         field."""
         emit_dir = _write_membership_sidecar(
-            tmp_path, "person", HOLDERS, _MEMBERSHIP_SCALAR_COLS
+            tmp_path,
+            "person",
+            HOLDERS,
+            _MEMBERSHIP_SCALAR_COLS,
+            owner_cols=_RECORD_COLS_PID,
+            extra={"presentation_keys": {"person": _COUNTER_KEY}},
         )
         identity = IdentityProjection(
             elected="record_index",
@@ -694,6 +761,8 @@ class TestResolveMembershipOutputColumns:
                 ["priority"],
                 None,
                 identity,
+                {},
+                None,
             )
         assert [(e.source_kind, e.output_key) for e in entries] == [
             ("identity", "record_id"),
@@ -932,6 +1001,8 @@ class TestDebeziumSchemaMatchesResolver:
                     {"status": "state"},
                     _RECORD_ID_IDENTITY,
                     None,
+                    {},
+                    None,
                 )
             ]
 
@@ -1010,6 +1081,8 @@ class TestDebeziumSchemaMatchesResolver:
                     ["priority"],
                     {"priority": "prio"},
                     _RECORD_ID_IDENTITY,
+                    {},
+                    None,
                 )
             ]
 

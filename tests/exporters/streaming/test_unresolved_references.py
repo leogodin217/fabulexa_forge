@@ -4,8 +4,10 @@ the S5 design's Claims 5 and 6's streaming parts; spec decision 11).
 
 Streaming renders every reference through its identity index, in the
 translated order: each record's least key at the tape's end, then each
-orphan key a corrupt run recorded, then the raw id (step 4: every streamed
-field is text).
+orphan key a corrupt run recorded, then the raw id (step 4). A key is a JSON
+value of its surface's type (an integer key a number), or text where the
+reference may name kinds whose surfaces differ in type; the raw id is a string
+whatever the field's type.
 
 The main bundle is the presentation variant (`customer` BIGINT 1001/1002,
 `courier` VARCHAR CR-01/CR-02) after one corrupt run, seed 1: customer k02
@@ -139,10 +141,10 @@ def marked(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.mark.parametrize(
     ("surface", "customer", "courier"),
-    [("record_index", "1", "1"), ("presentation_id", "1002", "CR-02")],
+    [("record_index", 1, 1), ("presentation_id", 1002, "CR-02")],
 )
 def test_deleted_target_streams_its_old_keys(
-    marked: Path, surface: str, customer: str, courier: str
+    marked: Path, surface: str, customer: int, courier: int | str
 ) -> None:
     """Claim 5, streaming: o02's reference to the deleted k02 streams k02's
     recorded key, o03's to the deleted r02 r02's (step 3)."""
@@ -154,17 +156,17 @@ def test_deleted_target_streams_its_old_keys(
 
 @pytest.mark.parametrize(
     ("surface", "courier"),
-    [("record_index", "-1"), ("presentation_id", "__dangling__0")],
+    [("record_index", -1), ("presentation_id", "__dangling__0")],
 )
 def test_dangle_streams_its_recorded_mint(
-    marked: Path, surface: str, courier: str
+    marked: Path, surface: str, courier: int | str
 ) -> None:
     """Claim 6, streaming: o01's dangles stream the run's mints — -1 in
     `customer` (BIGINT), and in `courier` -1 or the VARCHAR mint
     `__dangling__0`."""
     created = _created(marked, _config(_ORDERS, surface), [])
 
-    assert created["o01"]["customer"] == "-1"
+    assert created["o01"]["customer"] == -1
     assert created["o01"]["courier"] == courier
 
 
@@ -173,7 +175,8 @@ def test_member_field_dangle_streams_its_recorded_mint(
     marked: Path, surface: str
 ) -> None:
     """Claim 6, the membership stream: q02's dangled customer waiter streams
-    the customer mint -1 under either election."""
+    the customer mint -1 under either election, as text: the field may name an
+    order too, which elects its VARCHAR record_id, so the field is a string."""
     config = _config(_WAITERS, surface)
     with open_emit(marked) as emit:
         joins = [
@@ -193,9 +196,9 @@ def test_member_field_dangle_streams_its_recorded_mint(
 @pytest.mark.parametrize("surface", _SURFACES)
 def test_unrecorded_orphan_streams_its_raw_id(tmp_path: Path, surface: str) -> None:
     """Step 4: on an unmarked bundle with a hand-dangled reference (o03 ->
-    k99) the id is no record and has no recorded key, so it streams raw, and
-    streaming delivers no `reference-unrenderable` notice (every streamed
-    field is text)."""
+    k99) the id is no record and has no recorded key, so it streams raw, a
+    string in a field typed as a number, and streaming delivers no
+    `reference-unrenderable` notice (a stream can carry the id)."""
     bundle = presentation_dir(tmp_path / "bundle")
     with duckdb.connect(str(bundle / "run.duckdb")) as con:
         con.execute(
@@ -210,11 +213,11 @@ def test_unrecorded_orphan_streams_its_raw_id(tmp_path: Path, surface: str) -> N
 
 
 @pytest.mark.parametrize(
-    ("sentinel", "least"), [(999, "999"), (5000, "1001")], ids=["below", "above"]
+    ("sentinel", "least"), [(999, 999), (5000, 1001)], ids=["below", "above"]
 )
 @pytest.mark.parametrize("reordered", [False, True], ids=["as_run", "k01_moved"])
 def test_conflicting_duplicate_streams_the_least_key(
-    tmp_path: Path, sentinel: int, least: str, reordered: bool
+    tmp_path: Path, sentinel: int, least: int, reordered: bool
 ) -> None:
     """Translated least key (cut decision 3): a marked copy of k01 carrying
     `presentation_id` 999 (below k01's 1001) or 5000 (above it) makes every
@@ -231,7 +234,7 @@ def test_conflicting_duplicate_streams_the_least_key(
 
     customers = _order_customers(bundle, "presentation_id")
 
-    assert customers == {"o01": least, "o02": "1002", "o03": least}
+    assert customers == {"o01": least, "o02": 1002, "o03": least}
 
 
 def test_null_least_key_streams_null(tmp_path: Path) -> None:
@@ -258,4 +261,4 @@ def test_null_least_key_streams_null(tmp_path: Path) -> None:
 
     customers = _order_customers(bundle, "presentation_id")
 
-    assert customers == {"o01": None, "o02": "1002", "o03": None}
+    assert customers == {"o01": None, "o02": 1002, "o03": None}

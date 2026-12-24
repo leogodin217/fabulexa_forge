@@ -189,7 +189,7 @@ def test_record_index_election_translates_subject_per_row(
     spanning: Path, record_index_keys: dict[str, KeySurface]
 ) -> None:
     """Claim 20: under a uniform `record_index` election one stream renders
-    x01's subject as k01's record_index (`"0"`) and x02's as o03's (`"1"`),
+    x01's subject as k01's record_index (`0`) and x02's as o03's (`1`),
     each through the kind its row names."""
     events = collect_events(
         spanning,
@@ -197,8 +197,8 @@ def test_record_index_election_translates_subject_per_row(
         discard_notice_sink,
     )
     afters = _afters_by_record(events)
-    assert _pair(afters["x01"], "subject") == ("0", "customer")
-    assert _pair(afters["x02"], "subject") == ("1", "order")
+    assert _pair(afters["x01"], "subject") == (0, "customer")
+    assert _pair(afters["x02"], "subject") == (1, "order")
 
 
 def test_default_election_publishes_base_subject_ids(spanning: Path) -> None:
@@ -298,7 +298,7 @@ def test_seek_r_image_carries_latest_translated_head_pair(
 ) -> None:
     """Claim 23 (pair half): `seek` at T = 40 gives q02's `r` image whose
     `head` / `head_kind` equal the pair of q02's latest `c`/`u` image at or
-    before 40, translated under a `record_index` election (o03 -> `"1"`)."""
+    before 40, translated under a `record_index` election (o03 -> `1`)."""
     config = _config(QUEUE_KIND, ["head"], keys=record_index_keys)
     live = [
         event
@@ -312,7 +312,7 @@ def test_seek_r_image_carries_latest_translated_head_pair(
     assert q02.after is not None
     assert live[-1].after is not None
     assert _pair(q02.after, "head") == _pair(live[-1].after, "head")
-    assert _pair(q02.after, "head") == ("1", "order")
+    assert _pair(q02.after, "head") == (1, "order")
 
 
 def test_unknown_subject_kind_publishes_verbatim(
@@ -329,4 +329,4 @@ def test_unknown_subject_kind_publishes_verbatim(
     )
     afters = _afters_by_record(events)
     assert _pair(afters["x02"], "subject") == ("o03", "ghost")
-    assert _pair(afters["x01"], "subject") == ("0", "customer")
+    assert _pair(afters["x01"], "subject") == (0, "customer")

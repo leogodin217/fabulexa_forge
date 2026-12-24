@@ -164,7 +164,7 @@ def _stream(**options: object) -> Config:
 
 def _images(
     emit_dir: Path, streams: list[Config], out: Path
-) -> dict[str, list[tuple[str, dict[str, str | None]]]]:
+) -> dict[str, list[tuple[str, dict[str, str | int | None]]]]:
     """Each stream's (op, after-image) pairs, by stream name, in `seq` order."""
     config: Config = {"content": "state-changes", "streams": streams}
     assert run_stream(emit_dir, config, out) == 0
@@ -360,7 +360,7 @@ def test_an_election_on_another_column_does_not_change_the_zone(
     electing = _stream(render={"lag": {"instant": "timestamp"}})
     elected = _images(emit_dir, [electing], tmp_path / "elected")["visits"]
 
-    assert {image["lag"] for _, image in plain} == {"1000000000"}
+    assert {image["lag"] for _, image in plain} == {1000000000}
     assert {image["lag"] for _, image in elected} == {"2024-01-01 00:00:01"}
     for images in (plain, elected):
         assert [(image["seen"], image["due"]) for _, image in images] == [

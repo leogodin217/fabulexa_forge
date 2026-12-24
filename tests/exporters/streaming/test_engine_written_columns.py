@@ -40,22 +40,22 @@ def _config(kind: str, properties: list[str]) -> StreamConfig:
         (
             "customer",
             ["state__loyalty", "run__loyalty"],
-            {"record_id": "k01", "state__loyalty": "member", "run__loyalty": "1"},
+            {"record_id": "k01", "state__loyalty": "member", "run__loyalty": 1},
         ),
         (
             "courier",
             ["capacity__units", "capacity__allocated", "capacity__queue"],
             {
                 "record_id": "r01",
-                "capacity__units": "2",
-                "capacity__allocated": "0",
+                "capacity__units": 2,
+                "capacity__allocated": 0,
                 "capacity__queue": "q01",
             },
         ),
         (
             "depot",
             ["booking__next_opening"],
-            {"record_id": "d01", "booking__next_opening": "0"},
+            {"record_id": "d01", "booking__next_opening": 0},
         ),
         ("parcel", ["shipment"], {"record_id": "p01", "shipment": "o01"}),
     ],

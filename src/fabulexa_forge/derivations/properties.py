@@ -12,7 +12,8 @@ rank both folds expand ties with, the any-kind `<kind>:<id>` history-value split
 point-in-time reconstructions share (and its inverse over a records cell), the
 one read of a `history` text as its property's declared type
 (`read_history_value`) with the two forms a text place takes (a zoned value in
-the session's zone, `history_value_text`; an election, `election_or_text`), and
+the session's zone, `history_value_text`; an election, `election_or_text`), the
+text a typed stream field cannot carry (`text_not_carried_sql`), and
 the per-property fold columns (the any-kind id / kind pair) both folds select.
 
 Layer-direction invariant: imports only the reader, `fabulexa_forge._sql`,
@@ -549,10 +550,10 @@ def history_value_text(text_expr: str, sql_type: str) -> str:
 
 
 def election_or_text(text_expr: str, source_type: str, rendered_expr: str) -> str:
-    """An elected rendering inside a text place (the event log, a stream).
+    """An elected rendering inside a text place (the event log).
 
     `rendered_expr` where `text_expr` reads as `source_type`, otherwise the
-    text itself. The log and the streams share it.
+    text itself.
 
     Args:
         text_expr: The codec text (VARCHAR).
@@ -564,6 +565,35 @@ def election_or_text(text_expr: str, source_type: str, rendered_expr: str) -> st
     """
     unreadable = read_history_value(text_expr, source_type).unreadable
     return f"CASE WHEN {unreadable} THEN {text_expr} ELSE {rendered_expr} END"
+
+
+def text_not_carried_sql(text_expr: str, sql_type: str, marked: bool) -> str:
+    """The text a typed field cannot carry, or NULL.
+
+    The contract lets a producer spell a value its own way as long as it round
+    trips (`7.50` for a DOUBLE), so only a marked bundle is held to the type's
+    own text.
+
+    Args:
+        text_expr: SQL of the codec text (VARCHAR).
+        sql_type: The type the field reads it as.
+        marked: The bundle carries `forge_corruption`.
+
+    Returns:
+        A VARCHAR expression: `text_expr` where the type cannot read it, and on
+        a marked bundle also where the typed value's DuckDB text is not
+        `text_expr`; NULL otherwise and for NULL.
+
+    Raises:
+        SidecarStructureError: `sql_type` is not a type name.
+    """
+    value = read_history_value(text_expr, sql_type)
+    if not marked:
+        return f"CASE WHEN {value.unreadable} THEN {text_expr} END"
+    return (
+        f"CASE WHEN CAST({value.expr} AS VARCHAR) IS DISTINCT FROM {text_expr}"
+        f" THEN {text_expr} END"
+    )
 
 
 def records_cell_history_value_sql(col: "ColumnSpec", records_alias: str) -> str:

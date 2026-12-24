@@ -335,6 +335,9 @@ class StreamExpectation(BaseModel):
     contains_events: list[dict[str, Any]] = []
     """Each entry must match at least one event object on every specified field.
 
+    A value matches in type as well as value: ``1.25`` never matches ``'1.25'``,
+    nor ``true`` ``1``.
+
     Field language (one flat YAML map per expected event):
       - ``seq`` / ``op`` / ``ts`` / ``kind`` — matched against the top-level field.
       - ``record_id`` — matched against the message key (``key.record_id``).
@@ -421,6 +424,22 @@ def _dotted_lookup(obj: dict[str, Any], path: str) -> tuple[bool, Any]:
     return True, cursor
 
 
+def _same_value(actual: Any, expected: Any) -> bool:
+    """Return True iff two decoded values are equal and of one type at every depth.
+
+    Python's ``==`` alone equates ``True`` with ``1`` and ``1`` with ``1.0``.
+    """
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(expected, dict):
+        return actual.keys() == expected.keys() and all(
+            _same_value(actual[key], value) for key, value in expected.items()
+        )
+    if isinstance(expected, list):
+        return len(actual) == len(expected) and all(map(_same_value, actual, expected))
+    return bool(actual == expected)
+
+
 def _event_matches(event: dict[str, Any], predicate: dict[str, Any]) -> bool:
     """Return True iff the event object satisfies every field in the predicate.
 
@@ -435,22 +454,24 @@ def _event_matches(event: dict[str, Any], predicate: dict[str, Any]) -> bool:
     """
     for field, expected in predicate.items():
         if field == "record_id":
-            if event.get("key", {}).get("record_id") != expected:
+            if not _same_value(event.get("key", {}).get("record_id"), expected):
                 return False
         elif field == "after":
             after = event.get("after")
             if isinstance(expected, dict):
                 if not isinstance(after, dict):
                     return False
-                if any(after.get(k) != v for k, v in expected.items()):
+                if any(not _same_value(after.get(k), v) for k, v in expected.items()):
                     return False
-            elif after != expected:  # scalar/null equality (e.g. tombstone)
+            elif not _same_value(
+                after, expected
+            ):  # scalar/null equality (e.g. tombstone)
                 return False
         elif field.startswith("after."):
             after = event.get("after")
             if not isinstance(after, dict):
                 return False
-            if after.get(field[len("after.") :]) != expected:
+            if not _same_value(after.get(field[len("after.") :]), expected):
                 return False
         elif "." in field:
             # Generic nested traversal — used by the Debezium envelope to reach
@@ -458,9 +479,9 @@ def _event_matches(event: dict[str, Any], predicate: dict[str, Any]) -> bool:
             # (the key-only delete before-image). A missing segment, or a scalar
             # where a dict was expected, is a non-match.
             found, value = _dotted_lookup(event, field)
-            if not found or value != expected:
+            if not found or not _same_value(value, expected):
                 return False
-        elif event.get(field) != expected:
+        elif not _same_value(event.get(field), expected):
             return False
     return True
 

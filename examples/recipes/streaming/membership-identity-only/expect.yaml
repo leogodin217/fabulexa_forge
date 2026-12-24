@@ -10,11 +10,11 @@ streams:
         record_id: b001
         after:
           record_id: b001
-          join_index: "0"
+          join_index: 0
       - seq: 2
         op: leave
         kind: bed
         record_id: b001
         after:
           record_id: b001
-          join_index: "0"
+          join_index: 0

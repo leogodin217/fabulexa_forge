@@ -20,7 +20,8 @@ def render_jsonl_object(event: "StreamEvent") -> dict[str, object]:
     does not sort). The key is the event's elected
     surface — {record_id} under no election (§ Keying), or one entry keyed by
     the elected surface's contract column name. `after` is the reconstructed
-    row map (all values str-or-null, codec VARCHAR) on c/u/r and null on d.
+    row map (each value a number, boolean or string by its wire type, or null)
+    on c/u/r and null on d.
     On 'r' (the snapshot-read op) `after` is the record's full published
     image: on a seek's snapshot 'r', at the snapshot position — `seq` is the
     shared snapshot position N and `ts` renders its read position T; on a
@@ -31,8 +32,9 @@ def render_jsonl_object(event: "StreamEvent") -> dict[str, object]:
         event: The event to render.
 
     Returns:
-        A JSON-serializable dict for one newline-delimited record (str / int / dict /
-        null leaves only — no native DECIMAL / DATE / float).
+        A JSON-serializable dict for one newline-delimited record (str / int /
+        float / bool / ExactNumber / null leaves only — no native DECIMAL or
+        DATE), for `encode_pinned`.
     """
     return {
         "seq": event.seq,

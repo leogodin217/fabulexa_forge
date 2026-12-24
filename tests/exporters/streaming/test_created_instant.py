@@ -573,11 +573,11 @@ def test_each_copy_streams_its_own_instant_in_one_order(
     live = _copy_values(_events(worlds[bundle], config, None, None))
     seeded = _copy_values(_snapshot(worlds[bundle], config, 45 * TICK_NS))
 
-    copies = [("0", _text(3)), ("0", _text(5)), ("7", _text(2))]
+    copies = [(0, _text(3)), (0, _text(5)), (7, _text(2))]
     creates = [
-        (2, "c", "7", _text(2)),
-        (3, "c", "0", _text(3)),
-        (5, "c", "0", _text(5)),
+        (2, "c", 7, _text(2)),
+        (3, "c", 0, _text(3)),
+        (5, "c", 0, _text(5)),
     ]
     assert [move for move in live if move[1] == "c"] == creates
     for tick in (30, 60):

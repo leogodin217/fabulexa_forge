@@ -94,6 +94,23 @@ def changed_values(index: int) -> tuple[str, ...]:
     return tuple(tracked.changed[index] for tracked in TRACKED_PROPERTIES.values())
 
 
+_FROM_TEXT: dict[str, Callable[[str], object]] = {
+    "qty": int,
+    "price": float,
+    "ok": json.loads,
+}
+"""Property -> the number or boolean a stream carries for its text; a stream
+carries every other property, the HUGEINT too, as text."""
+
+
+def streamed(texts: tuple[str, ...]) -> tuple[object, ...]:
+    """A gadget's tracked values as a stream carries them."""
+    return tuple(
+        _FROM_TEXT.get(name, str)(text)
+        for name, text in zip(_TRACKED, texts, strict=True)
+    )
+
+
 # ---------------------------------------------------------------------------
 # A clean bundle keeps its values in every mode
 # ---------------------------------------------------------------------------
@@ -180,8 +197,8 @@ _VERSION_COLUMNS = ("id", "valid_from", "valid_to", *_TRACKED)
 def test_stream_carries_every_typed_value_and_no_reconciliation_event(
     bundle: Path, tmp_path: Path
 ) -> None:
-    """Each gadget gets its creation and its change, the tracked values as
-    written in both, and no `r` event follows."""
+    """Each gadget gets its creation and its change, the tracked values in
+    their JSON types in both, and no `r` event follows."""
     config_path = tmp_path / "stream.yaml"
     config_path.write_text(_STREAM_CONFIG, encoding="utf-8")
     out = tmp_path / "stream"
@@ -205,10 +222,10 @@ def test_stream_carries_every_typed_value_and_no_reconciliation_event(
         for event in events
     ]
     assert images == [
-        ("c", gadget, GADGET_OWNER_CREATED, *created_values(index))
+        ("c", gadget, GADGET_OWNER_CREATED, *streamed(created_values(index)))
         for index, gadget in enumerate(GADGET_IDS)
     ] + [
-        ("u", gadget, GADGET_OWNER_CHANGED, *changed_values(index))
+        ("u", gadget, GADGET_OWNER_CHANGED, *streamed(changed_values(index)))
         for index, gadget in enumerate(GADGET_IDS)
     ]
 

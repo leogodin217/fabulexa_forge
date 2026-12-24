@@ -19,7 +19,8 @@ head's events.
 
 Layer-direction invariant: tier-2 sibling of `shaped.py` / `stream.py` —
 imports `config` and streaming's pure surfaces only (`engine`'s
-`resolve_streams`, `build_topic_set`; `jsonl`; `debezium`; `encoding`),
+`resolve_streams`, `build_topic_set`; `presentation`; `wire`; `jsonl`;
+`debezium`; `encoding`),
 never `driver`, `kafka_sink`, `pacer`.
 """
 
@@ -40,6 +41,7 @@ from fabulexa_forge.exporters.streaming.encoding import encode_pinned
 from fabulexa_forge.exporters.streaming.engine import StreamResolution, resolve_streams
 from fabulexa_forge.exporters.streaming.jsonl import render_jsonl_object
 from fabulexa_forge.exporters.streaming.presentation import (
+    column_elections,
     resolve_membership_output_columns,
     resolve_stream_output_columns,
 )
@@ -47,6 +49,7 @@ from fabulexa_forge.exporters.streaming.routing import (
     membership_route_attributes,
     route_attributes,
 )
+from fabulexa_forge.exporters.streaming.wire import STRING_WIRE
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -101,7 +104,7 @@ def _build_schema_map_kinds(
     for stream in streams:
         identity = resolution.identity_by_stream[stream.name]
         columns = [
-            entry.output_key
+            (entry.output_key, entry.wire.connect)
             for entry in resolve_stream_output_columns(
                 emit.sidecar,
                 stream.kind,
@@ -109,6 +112,8 @@ def _build_schema_map_kinds(
                 stream.rename,
                 identity,
                 stream.created_sim_time,
+                column_elections(stream),
+                resolution.election,
             )
         ]
         leaf = (
@@ -134,9 +139,10 @@ def _build_schema_map_membership(
 ) -> dict[_SchemaKey, dict[str, object]]:
     """Build the (topic, leaf) -> value schema map for membership-events content.
 
-    Each schema's columns are `event`, then the naming authority's output
-    keys — the owner identity entries, `join_index`, the selected fields — so
-    the schema equals the after-image the engine renders.
+    Each schema's columns are `event` (a string), then the naming authority's
+    entries, each its output key and Connect type — the owner identity entries,
+    `join_index`, the selected fields — so the schema equals the after-image
+    the engine renders.
 
     Args:
         emit: The open emit.
@@ -158,16 +164,18 @@ def _build_schema_map_membership(
         )
         leaf = stream.name if table_identity == "topic" else attrs["route_table"]
         payload_columns = [
-            entry.output_key
+            (entry.output_key, entry.wire.connect)
             for entry in resolve_membership_output_columns(
                 emit.sidecar,
                 stream.membership,
                 stream.fields,
                 stream.rename,
                 owner_identity,
+                column_elections(stream),
+                resolution.election,
             )
         ]
-        columns = ["event", *payload_columns]
+        columns = [("event", STRING_WIRE.connect), *payload_columns]
         schema_map[(stream.name, leaf)] = build_debezium_value_schema(
             table=leaf,
             columns=columns,

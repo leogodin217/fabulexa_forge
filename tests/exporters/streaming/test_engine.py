@@ -1172,6 +1172,8 @@ class TestFoldColOrder:
                 None,
                 _RECORD_ID_IDENTITY,
                 None,
+                {},
+                None,
             )
             events = list(
                 iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)
@@ -1506,8 +1508,8 @@ class TestMembershipStreamEventFields:
 
 
 class TestMembershipAfterImage:
-    """after keys and order match resolve_membership_output_columns; values
-    str-or-None."""
+    """after keys and order match resolve_membership_output_columns; each
+    value has its declared type or is None."""
 
     def test_after_keys_match_resolve_membership_columns_no_fields(
         self, tmp_path: Path
@@ -1530,6 +1532,8 @@ class TestMembershipAfterImage:
                 [],
                 None,
                 _RECORD_ID_IDENTITY,
+                {},
+                None,
             )
             events = list(
                 iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)
@@ -1566,6 +1570,8 @@ class TestMembershipAfterImage:
                 ["priority"],
                 None,
                 _RECORD_ID_IDENTITY,
+                {},
+                None,
             )
             events = list(
                 iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)
@@ -1606,6 +1612,8 @@ class TestMembershipAfterImage:
                 ["subject"],
                 None,
                 _RECORD_ID_IDENTITY,
+                {},
+                None,
             )
             events = list(
                 iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)
@@ -1624,8 +1632,8 @@ class TestMembershipAfterImage:
         assert after["subject_kind"] == "person"
         assert after["subject_id"] == "p1"
 
-    def test_after_values_are_str_or_none(self, tmp_path: Path) -> None:
-        """All after-image values are str or None (never int, bool, etc.)."""
+    def test_after_values_have_declared_type_or_none(self, tmp_path: Path) -> None:
+        """`join_index` is an int; every other after-image value is str or None."""
         emit_dir = _build_single_membership_emit(
             tmp_path,
             "queue",
@@ -1648,8 +1656,9 @@ class TestMembershipAfterImage:
         assert len(events) == 1
         after = events[0].after
         assert after is not None
-        for val in after.values():
-            assert isinstance(val, str) or val is None
+        for key, val in after.items():
+            expected = int if key == "join_index" else str
+            assert type(val) is expected or val is None
 
 
 # ---------------------------------------------------------------------------

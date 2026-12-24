@@ -14,14 +14,17 @@ canonical key whose source-identity component is the declared stream name.
 Also resolves the message-key election (`exporters.election`) and renders the
 elected key and after-image identity through it (design doc § Message-key
 election). A declared stream's `render` map (`decimal` / `json_keys` /
-payload `instant`) applies at the codec seam — the select list
+payload `instant`) applies at the render seam — the select list
 `_render_select_list` composes at the stream query's outermost SELECT, ahead
-of the after-image assembly, through the same `fabulexa_forge._sql` /
-`fabulexa_forge.anchor` rendering authorities the table modes compose, an
-`instant` entry pinned to the writers' temporal text form (design doc
+of the after-image assembly. The folds carry every value as codec text; the
+seam reads each number and boolean back in its wire type (`wire.py`), beside
+one companion column per typed or elected column holding the text its type
+cannot carry, which goes out as it is. Elections render through the same
+`fabulexa_forge._sql` / `fabulexa_forge.anchor` rendering authorities the table modes
+compose, an `instant` entry pinned to the writers' temporal text form (design doc
 § Streaming attach). A kind stream's `created_sim_time` field publishes the
 event's own records row's creation instant, rendered at the same seam.
-Naming and vocabulary — after-image output keys,
+Naming, wire types and vocabulary — after-image output keys and types,
 member-kind values, the envelope `kind` — resolve through `presentation.py`,
 the single naming authority also read by the driver's Debezium value-schema
 builders (design doc § Output-name resolution, § Kind vocabulary). Row
@@ -58,7 +61,6 @@ from fabulexa_forge.config.models import (
 )
 from fabulexa_forge.derivations.guard import branch_slice_at, require_single_branch
 from fabulexa_forge.derivations.membership_events import (
-    JOIN_INDEX_COLUMN,
     MEMBERSHIP_EVENT_COLUMNS,
     build_membership_events_sql,
     field_resolves,
@@ -67,14 +69,13 @@ from fabulexa_forge.derivations.membership_events import (
     fold_row_column_names as membership_fold_row_column_names,
 )
 from fabulexa_forge.derivations.properties import (
-    election_or_text,
     has_presentation_id,
     read_history_value,
+    text_not_carried_sql,
 )
 from fabulexa_forge.derivations.row_state_events import (
     COPY_RANK_COLUMN,
     ROW_ORDINAL_COLUMN,
-    ROW_STATE_EVENT_COLUMNS,
     TIE_ORDINAL_COLUMN,
     TapeEndReconciliation,
     build_copy_rank_sql,
@@ -124,6 +125,8 @@ from fabulexa_forge.exporters.streaming.presentation import (
     IdentityProjection,
     OutputEntry,
     apply_kind_vocabulary,
+    column_elections,
+    property_elections,
     resolve_identity_output_key,
     resolve_membership_output_columns,
     resolve_stream_envelope_kind,
@@ -138,6 +141,14 @@ from fabulexa_forge.exporters.streaming.routing import (
 )
 from fabulexa_forge.exporters.streaming.selection import resolve_stream_selection
 from fabulexa_forge.exporters.streaming.types import StreamEvent
+from fabulexa_forge.exporters.streaming.wire import (
+    STRING_WIRE,
+    WireType,
+    encode_wire_value,
+    typed_cell_sql,
+    wire_type_for_surface,
+    wire_value_text,
+)
 from fabulexa_forge.notices import (
     CONTRIBUTES_NO_UPDATE,
     ENTRY_DROPPED,
@@ -165,6 +176,7 @@ if TYPE_CHECKING:
         StreamRenderElection,
     )
     from fabulexa_forge.exporters.election import Election
+    from fabulexa_forge.exporters.streaming.encoding import WireValue
     from fabulexa_forge.exporters.streaming.selection import StreamSelection
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
@@ -175,17 +187,12 @@ _IDX_RECORD_ID = 0
 _IDX_EVENT_SIM_TIME = 1
 _IDX_EVENT_CLASS = 2
 _IDX_OP = 3
-# The record fold row's first after-image column: past ROW_STATE_EVENT_COLUMNS,
-# so its tie_ordinal never reaches an after-image.
-_FOLD_AFTER_IMAGE_START = len(ROW_STATE_EVENT_COLUMNS)
-# The seek snapshot's state-at row's first after-image column.
-_STATE_AFTER_IMAGE_START = len(STATE_AT_COLUMNS)
 # The membership-events fold's join_index: its first column after the prefix.
 _IDX_JOIN_INDEX = len(MEMBERSHIP_EVENT_COLUMNS)
 # The first after-image column of the rows an after-image order tail reads: the
 # seek snapshot's state-at row and a membership stream's fold, whose fixed
 # prefixes (STATE_AT_COLUMNS, MEMBERSHIP_EVENT_COLUMNS) are equally long.
-_ORDER_TAIL_START = _STATE_AFTER_IMAGE_START
+_ORDER_TAIL_START = len(STATE_AT_COLUMNS)
 
 # Indices into the state-at fold's row (STATE_AT_COLUMNS): the record's creation
 # instant and the seek snapshot phase's liveness flag.
@@ -385,30 +392,11 @@ def _verify_stream_render_key_in_projection(
         )
 
 
-def _property_elections(stream: "KindStream") -> "dict[str, StreamRenderElection]":
-    """A kind stream's `render` entries that address its properties.
-
-    The other entry a stream may hold is its creation instant's: the one bare
-    rendering the config admits.
-
-    Args:
-        stream: The kind-shaped stream declaration.
-
-    Returns:
-        Bare property name -> election, `render` map order; empty when none.
-    """
-    return {
-        key: election
-        for key, election in (stream.render or {}).items()
-        if not isinstance(election, str)
-    }
-
-
 def _validate_kind_stream_render(
     stream: "KindStream", col_types: dict[str, str]
 ) -> None:
     """Run the streaming render-map business rules for one kind-shaped
-    stream's property entries (`_property_elections`).
+    stream's property entries (`property_elections`).
 
     Args:
         stream: The kind-shaped stream declaration.
@@ -421,7 +409,7 @@ def _validate_kind_stream_render(
             fails.
     """
     properties = frozenset(stream.properties)
-    for key, election in _property_elections(stream).items():
+    for key, election in property_elections(stream).items():
         _verify_stream_render_key_in_projection(
             stream.name, key, properties, "property"
         )
@@ -536,7 +524,7 @@ def _present_render_entries(
     """
     if stream.render is None:
         return None
-    dropped = sites.drop(_property_elections(stream), "render", ENTRY_DROPPED)
+    dropped = sites.drop(property_elections(stream), "render", ENTRY_DROPPED)
     return {
         key: election for key, election in stream.render.items() if key not in dropped
     }
@@ -893,6 +881,10 @@ _CELL_PREFIX = "_cell__"
 stream query beside the fold's columns and never published. The creation
 instant's cell is not prefixed (`_cell_column`)."""
 
+_TEXT_PREFIX = "_text__"
+"""A stream query's companion column: `_text__<column>`, after the fold's
+columns, holding the text the column's wire type cannot carry."""
+
 
 @dataclass(frozen=True)
 class StreamIdentity:
@@ -901,17 +893,17 @@ class StreamIdentity:
 
     Attributes:
         keys: For each (kind, non-record_id surface) the streams render, the
-            record_id -> codec-text map of the translated order: each record's
-            least key (`least_key_relation_sql` over the end-of-tape
-            relation, rendered `CAST(... AS VARCHAR)` by DuckDB; None when
+            record_id -> key map of the translated order, each key in the
+            surface's wire type: each record's least key
+            (`least_key_relation_sql` over the end-of-tape relation; None when
             every key of the record is NULL, so a reference to it streams
             null), then each recorded orphan key of the kind in that surface
-            (`build_orphan_key_relation_sql`, rendered the same way) whose
-            record_id names no record. A lookup that misses renders the raw
-            record_id (step 4: every streamed field is text).
+            (`build_orphan_key_relation_sql`) whose record_id names no record.
+            A lookup that misses renders the raw record_id, a string (step 4:
+            a stream can carry the id whatever its field's type).
     """
 
-    keys: "Mapping[tuple[str, str], Mapping[str, str | None]]"
+    keys: "Mapping[tuple[str, str], Mapping[str, WireValue]]"
 
 
 def _add_keyed_surfaces(
@@ -1010,15 +1002,16 @@ def build_elected_identity_index(
     fork_path: str,
     kind: str,
     surface: _KeyedSurface,
-) -> "dict[str, str | None]":
-    """record_id -> codec text of one kind's surface, in the translated order.
+) -> "dict[str, WireValue]":
+    """record_id -> one kind's surface value, in the translated order.
 
     Each record's least key over the end-of-tape identity relation
     (`least_key_relation_sql`; None for a record whose every key is NULL, so
     a reference to it streams null, as base's edge render answers), then
     each orphan key a corrupt run recorded for the kind in `surface`
     (`build_orphan_key_relation_sql`) whose record_id names no record. Every
-    value is rendered `CAST(... AS VARCHAR)` by DuckDB. Runs no guard.
+    value is in the surface's wire type (`wire_type_for_surface`), as the
+    render seam reads a records cell. Runs no guard.
 
     Args:
         emit: The open emit.
@@ -1027,30 +1020,31 @@ def build_elected_identity_index(
         surface: 'record_index' or 'presentation_id'.
 
     Returns:
-        The identity map, every value a str or None (a NULL least key).
+        The identity map; None is a NULL least key.
 
     Raises:
         RunDatabaseError: The query fails.
-        SidecarStructureError: The marker's orphan keys are malformed.
+        SidecarStructureError: The marker's orphan keys are malformed, or the
+            surface's declared type is not a type name.
     """
     sidecar = emit.sidecar
     least_sql = least_key_relation_sql(
         _identity_relation_end_sql(sidecar, fork_path, kind, surface), surface
     )
-    sql = (
-        f'SELECT "_least"."record_id", CAST("_least"."{surface}" AS VARCHAR)'
-        f' FROM ({least_sql}) AS "_least"'
-    )
+    wire = wire_type_for_surface(sidecar, kind, surface)
+    least_key = typed_cell_sql(f'CAST("_least"."{surface}" AS VARCHAR)', wire)
+    sql = f'SELECT "_least"."record_id", {least_key} FROM ({least_sql}) AS "_least"'
     orphan_sql = build_orphan_key_relation_sql(sidecar, kind, surface)
     if orphan_sql is not None:
+        orphan_key = typed_cell_sql(f'CAST("_orphan"."{surface}" AS VARCHAR)', wire)
         sql += (
-            f' UNION ALL SELECT "_orphan"."record_id",'
-            f' CAST("_orphan"."{surface}" AS VARCHAR) FROM ({orphan_sql}) AS "_orphan"'
+            f' UNION ALL SELECT "_orphan"."record_id", {orphan_key}'
+            f' FROM ({orphan_sql}) AS "_orphan"'
             f' WHERE NOT EXISTS (SELECT 1 FROM ({least_sql}) AS "_rec"'
             ' WHERE "_rec"."record_id" = "_orphan"."record_id")'
         )
     return {
-        str(row[0]): None if row[1] is None else str(row[1])
+        str(row[0]): encode_wire_value(row[1], None, wire)
         for row in emit.query(sql, ())
     }
 
@@ -1088,7 +1082,7 @@ def build_stream_identity(
     """
     sidecar = emit.sidecar
     fork_path = resolution.fork_path
-    keys: dict[tuple[str, str], dict[str, str | None]] = {}
+    keys: dict[tuple[str, str], dict[str, WireValue]] = {}
     for kind, surface in _stream_identity_pairs(sidecar, resolution):
         check_elected_key_unique(
             emit,
@@ -1133,13 +1127,17 @@ def _stream_json_keys_reads(
         ref = stream.membership
         source_table = sidecar.membership_table(ref.kind, ref.property).name
     return render_map_reads(
-        sidecar, stream.name, source_table, _column_elections(stream).items()
+        sidecar, stream.name, source_table, column_elections(stream).items()
     )
 
 
 def _translated_key(
-    identity: StreamIdentity, kind: str, surface: "KeySurface", record_id: str
-) -> str | None:
+    identity: StreamIdentity,
+    kind: str,
+    surface: "KeySurface",
+    record_id: str,
+    wire: WireType,
+) -> "WireValue":
     """One id rendered through its kind's identity index.
 
     Args:
@@ -1147,16 +1145,19 @@ def _translated_key(
         kind: The kind the id names.
         surface: That kind's surface.
         record_id: The raw id.
+        wire: The field's wire type.
 
     Returns:
         The id under `record_id`; else its index entry (None for a record
-        whose every key is NULL); else (a miss, or a
+        whose every key is NULL), as text in a string field, whose declared
+        kinds may elect surfaces of different types; else (a miss, or a
         pair no stream declares, such as a kind outside a column's declared
-        targets) the raw id.
+        targets) the raw id, a string whatever the field's type.
     """
     if surface == "record_id":
         return record_id
-    return identity.keys.get((kind, surface), {}).get(record_id, record_id)
+    key = identity.keys.get((kind, surface), {}).get(record_id, record_id)
+    return wire_value_text(key) if wire.json == "string" else key
 
 
 def _indexed_identity_values(
@@ -1164,7 +1165,8 @@ def _indexed_identity_values(
     published: "Sequence[KeySurface]",
     kind: str,
     identity: StreamIdentity,
-) -> "dict[str, str | None]":
+    wires: "Mapping[str, WireType]",
+) -> "dict[str, WireValue]":
     """A membership row's owner value for every published identity surface,
     through the identity index.
 
@@ -1173,12 +1175,13 @@ def _indexed_identity_values(
         published: The stream's published surfaces, sidecar column order.
         kind: The owner kind.
         identity: The prebuilt stream identity.
+        wires: Each published surface's wire type (`_entry_wires`).
 
     Returns:
         Every published surface's value for this row.
     """
     return {
-        surface: _translated_key(identity, kind, surface, record_id)
+        surface: _translated_key(identity, kind, surface, record_id, wires[surface])
         for surface in published
     }
 
@@ -1346,12 +1349,63 @@ def _with_records_cells(
     )
 
 
+def _entry_wires(
+    output_columns: "Sequence[OutputEntry]",
+    source_kind: 'Literal["identity", "payload"]',
+) -> dict[str, WireType]:
+    """The wire types of a stream's identity or payload entries, by source.
+
+    Args:
+        output_columns: The stream's resolved OutputEntry list.
+        source_kind: Which entries.
+
+    Returns:
+        Surface name or fold column name -> wire type, entry order.
+    """
+    return {
+        entry.source: entry.wire
+        for entry in output_columns
+        if entry.source_kind == source_kind
+    }
+
+
+@dataclass(frozen=True)
+class _WireCell:
+    """Where one published value sits in a rendered row, and its wire type."""
+
+    index: int
+    """The column's index in the row."""
+    text_index: int | None
+    """Its companion column's index (`_sent_as_text_sql`), or None when it has
+    none."""
+    wire: WireType
+    """The column's wire type."""
+
+
+def _read_wire_cell(row: tuple[object, ...], cell: _WireCell) -> "WireValue":
+    """One rendered row's value of one published column.
+
+    Args:
+        row: The stream query row.
+        cell: The column's place and wire type.
+
+    Returns:
+        The encoded value; the cell itself when the seam passed it as it is
+        (text, a reference's raw id, a membership's typed join_index).
+    """
+    value = row[cell.index]
+    if cell.wire.read_as is None:
+        return cast("WireValue", value)
+    text = None if cell.text_index is None else row[cell.text_index]
+    return encode_wire_value(value, cast("str | None", text), cell.wire)
+
+
 def _cell_identity_values(
     row: tuple[object, ...],
     record_id: str,
     published: "Sequence[KeySurface]",
-    cell_index: "Mapping[_KeyedSurface, int]",
-) -> "dict[str, str | None]":
+    cells: "Mapping[str, _WireCell]",
+) -> "dict[str, WireValue]":
     """A kind stream row's value for every published identity surface: the
     row's own records cells.
 
@@ -1359,28 +1413,25 @@ def _cell_identity_values(
         row: The stream query row.
         record_id: The row's own record_id.
         published: The stream's published surfaces, sidecar column order.
-        cell_index: Each non-record_id published surface's column index in
-            `row`.
+        cells: Each non-record_id published surface's cell in `row`.
 
     Returns:
-        `record_id` verbatim under record_id; else the row's own cell as
-        text, None when the cell is NULL.
+        `record_id` verbatim under record_id; else the row's own cell in its
+        wire type, None when the cell is NULL.
     """
-    values: dict[str, str | None] = {}
-    for surface in published:
-        if surface == "record_id":
-            values[surface] = record_id
-            continue
-        cell = row[cell_index[surface]]
-        values[surface] = None if cell is None else str(cell)
-    return values
+    return {
+        surface: record_id
+        if surface == "record_id"
+        else _read_wire_cell(row, cells[surface])
+        for surface in published
+    }
 
 
 def _apply_output_columns(
-    after: dict[str, object] | None,
+    after: "dict[str, WireValue] | None",
     output_columns: "Sequence[OutputEntry]",
-    identity_values: "Mapping[str, str | None]",
-) -> dict[str, object] | None:
+    identity_values: "Mapping[str, WireValue]",
+) -> "dict[str, WireValue] | None":
     """Rekey a raw after-image dict to its resolved output keys.
 
     The per-row analog of `presentation.resolve_stream_output_columns` /
@@ -1393,8 +1444,8 @@ def _apply_output_columns(
 
     Args:
         after: The raw after-image dict, keyed by fold column name
-            (record_id, presentation_id when carried, created_sim_time when
-            published, prop__/elem__/member__ columns), or None on a delete.
+            (`_build_after_image`), its references translated, or None on a
+            delete.
         output_columns: The resolved OutputEntry list.
         identity_values: This row's rendered value for every published
             identity surface (`_cell_identity_values` /
@@ -1414,10 +1465,10 @@ def _apply_output_columns(
 
 
 def _apply_kind_vocabulary_to_member_fields(
-    after: dict[str, object],
+    after: "dict[str, WireValue]",
     reference_fields: frozenset[str],
     kind_vocabulary: "Mapping[str, str]",
-) -> dict[str, object]:
+) -> "dict[str, WireValue]":
     """Map every reference field's member__<f>__kind value through the vocabulary.
 
     Applied before output-key renaming (the value-election attach point),
@@ -1425,8 +1476,8 @@ def _apply_kind_vocabulary_to_member_fields(
     name. `rename` and `kind_labels` therefore never interact.
 
     Args:
-        after: The after-image dict (post owner-identity-rekey / reference
-            translation), keyed by fold column names.
+        after: The after-image dict (post reference translation), keyed by fold
+            column names.
         reference_fields: The stream's selected reference-valued field names.
         kind_vocabulary: The resolved config-level kind -> label mapping.
 
@@ -1447,19 +1498,21 @@ def _apply_kind_vocabulary_to_member_fields(
 
 
 def _translate_reference_columns(
-    after: dict[str, object] | None,
+    after: "dict[str, WireValue] | None",
     reference_targets: dict[str, str],
     election: "Election",
     identity: StreamIdentity,
-) -> dict[str, object] | None:
+    wires: "Mapping[str, WireType]",
+) -> "dict[str, WireValue] | None":
     """Translate every reference-valued after-image entry to its target's surface.
 
     Args:
-        after: The after-image dict (post-identity-rekey), or None.
+        after: The after-image dict, or None.
         reference_targets: `prop__<p>` bare property name -> target kind, for
             the stream's selected reference properties.
         election: The resolved election.
         identity: The prebuilt stream identity (`_translated_key`).
+        wires: The payload entries' wire types by fold column.
 
     Returns:
         `after` with every reference-valued entry translated; None unchanged;
@@ -1474,19 +1527,24 @@ def _translate_reference_columns(
         raw_value = result.get(column)
         if raw_value is not None:
             result[column] = _translated_key(
-                identity, target_kind, election.surface_for(target_kind), str(raw_value)
+                identity,
+                target_kind,
+                election.surface_for(target_kind),
+                str(raw_value),
+                wires[column],
             )
     return result
 
 
 def _translate_any_kind_references(
-    after: dict[str, object] | None,
+    after: "dict[str, WireValue] | None",
     any_kind_references: "Sequence[str]",
     known_kinds: frozenset[str],
     election: "Election",
     kind_vocabulary: "Mapping[str, str]",
     identity: StreamIdentity,
-) -> dict[str, object] | None:
+    wires: "Mapping[str, WireType]",
+) -> "dict[str, WireValue] | None":
     """Translate every any-kind `<p>` / `<p>_kind` pair of one after-image.
 
     The target kind varies per row: `prop__<p>` is rendered in the elected
@@ -1504,6 +1562,7 @@ def _translate_any_kind_references(
         election: The resolved election.
         kind_vocabulary: The resolved config-level kind -> label mapping.
         identity: The prebuilt stream identity.
+        wires: The payload entries' wire types by fold column.
 
     Returns:
         `after` with every pair translated; None unchanged; `after`
@@ -1525,18 +1584,20 @@ def _translate_any_kind_references(
                 str(target_kind),
                 election.surface_for(str(target_kind)),
                 str(raw_id),
+                wires[id_col],
             )
         result[kind_col] = apply_kind_vocabulary(str(target_kind), kind_vocabulary)
     return result
 
 
 def _translate_membership_member_fields(
-    after: dict[str, object],
+    after: "dict[str, WireValue]",
     reference_fields: frozenset[str],
     election: "Election",
     identity: StreamIdentity,
     known_kinds: frozenset[str],
-) -> dict[str, object]:
+    wires: "Mapping[str, WireType]",
+) -> "dict[str, WireValue]":
     """Translate every membership reference field to its member row's kind's surface.
 
     The target kind varies per row: it is read from the sibling
@@ -1544,12 +1605,13 @@ def _translate_membership_member_fields(
     junction-member analog of `_translate_reference_columns`).
 
     Args:
-        after: The after-image dict (post owner-identity-rekey).
+        after: The after-image dict.
         reference_fields: The stream's selected reference-valued field names.
         election: The resolved election.
         identity: The prebuilt stream identity.
         known_kinds: Every kind with a declared records table in the emit; a
             member kind outside it renders its id verbatim.
+        wires: The payload entries' wire types by fold column.
 
     Returns:
         `after` with every reference field's `member__<f>__id` entry
@@ -1570,6 +1632,7 @@ def _translate_membership_member_fields(
                     str(target_kind),
                     election.surface_for(str(target_kind)),
                     str(raw_id),
+                    wires[id_col],
                 )
     return result
 
@@ -1578,12 +1641,13 @@ def _validate_stream_naming(
     sidecar: "Sidecar",
     streams: "Sequence[KindStream | MembershipStream]",
     identity_by_stream: dict[str, IdentityProjection],
+    election: "Election",
 ) -> None:
     """Run the naming eager gates (StreamRenameUnresolvable,
     StreamOutputNameCollision) over every declared stream.
 
     Recomputes each stream's output-column resolution — a pure function of
-    (sidecar, stream, identity) — purely for its gate side effects; the
+    (sidecar, stream, identity, election) — purely for its gate side effects; the
     result is discarded here and recomputed again at render time (the
     `resolve_stream_identities` recompute-not-thread posture, extended to
     naming).
@@ -1592,6 +1656,7 @@ def _validate_stream_naming(
         sidecar: The open emit's sidecar view.
         streams: Every declared stream, as resolved.
         identity_by_stream: Every stream's gated identity projection.
+        election: The resolved key election.
 
     Raises:
         StreamRenameUnresolvable: A rename key names no selected property /
@@ -1612,6 +1677,8 @@ def _validate_stream_naming(
                     stream.rename,
                     identity,
                     stream.created_sim_time,
+                    column_elections(stream),
+                    election,
                 )
             else:
                 resolve_membership_output_columns(
@@ -1620,6 +1687,8 @@ def _validate_stream_naming(
                     stream.fields,
                     stream.rename,
                     identity,
+                    column_elections(stream),
+                    election,
                 )
         except (StreamRenameUnresolvable, StreamOutputNameCollision) as exc:
             raise type(exc)(f"stream '{stream.name}': {exc}") from exc
@@ -1747,7 +1816,7 @@ def resolve_streams(
         )
     election = resolve_election(sidecar, config.keys)
     identity_by_stream = resolve_stream_identities(sidecar, election, config)
-    _validate_stream_naming(sidecar, streams, identity_by_stream)
+    _validate_stream_naming(sidecar, streams, identity_by_stream, election)
     kind_vocabulary = resolve_stream_kind_vocabulary(config, sidecar)
     return StreamResolution(
         fork_path=fork_path,
@@ -1896,33 +1965,6 @@ def _stream_order_by_sql(
     return ", ".join(terms)
 
 
-def _column_elections(
-    stream: "KindStream | MembershipStream",
-) -> "dict[str, StreamRenderElection | TemporalRender]":
-    """A stream's render elections by the fold column each addresses.
-
-    Args:
-        stream: The resolved stream.
-
-    Returns:
-        `prop__<key>` / `elem__<key>` -> its typed election, `render` map
-        order; then, when a kind stream publishes the creation instant,
-        `created_sim_time` -> its bare rendering, `timestamp` when unelected
-        (the structural default every mode renders).
-    """
-    if isinstance(stream, MembershipStream):
-        return {f"elem__{key}": value for key, value in (stream.render or {}).items()}
-    elections: dict[str, StreamRenderElection | TemporalRender] = {
-        f"{PROP_PREFIX}{key}": value
-        for key, value in _property_elections(stream).items()
-    }
-    if stream.created_sim_time is not None:
-        elections[CREATED_COLUMN] = (stream.render or {}).get(
-            CREATED_COLUMN, "timestamp"
-        )
-    return elections
-
-
 def _instant_text_sql(
     anchor: "EffectiveAnchor", ns_expr: str, render: "TemporalRender"
 ) -> str:
@@ -1944,86 +1986,211 @@ def _instant_text_sql(
     )
 
 
-def _render_select_list(
-    col_names: "Sequence[str]",
-    elections: "Mapping[str, StreamRenderElection | TemporalRender]",
-    stream_name: str,
+@dataclass(frozen=True)
+class _RenderSeam:
+    """What one stream's render seam reads: how each fold column reaches the
+    wire."""
+
+    stream_name: str
+    """The declaring stream's name, for guard attribution."""
+    anchor: "EffectiveAnchor | None"
+    """The resolved effective anchor — never None when `elections` carries an
+    `instant` entry or a bare rendering (`_check_stream_render_anchor`'s
+    guarantee)."""
+    elections: "Mapping[str, StreamRenderElection | TemporalRender]"
+    """The stream's elections by fold column (`column_elections`)."""
+    wires: "Mapping[str, WireType]"
+    """Each published fold column's wire type; a column without one passes
+    through."""
+    marked: bool
+    """The bundle carries `forge_corruption`."""
+
+
+def _build_render_seam(
+    sidecar: "Sidecar",
+    stream: "KindStream | MembershipStream",
     anchor: "EffectiveAnchor | None",
-) -> str:
-    """The stream's render elections, applied at the codec seam (design doc
-    § Streaming attach): the select list of the stream query's outermost
-    SELECT, which assembles after-images upstream of `_build_after_image` /
-    `_build_membership_after_image`. An elected column's codec-VARCHAR value
-    renders through the shared decimal/instant/json_keys authorities in
-    place — an `instant` entry through the shared temporal renderer, pinned
-    to the writers' temporal text form (the same text the event log's
-    `changes` entries carry); a text a `decimal` or `instant` entry's source
-    type cannot hold is shown itself (`election_or_text`); the creation
-    instant, elected by a bare rendering, renders through the same temporal
-    renderer; every other column passes through verbatim.
+    output_columns: "Sequence[OutputEntry]",
+    surface_columns: "Mapping[str, str]",
+) -> _RenderSeam:
+    """One stream's render seam, from its resolved output entries.
 
     Args:
-        col_names: The fold row's column names, in emission order (the fixed
-            4-column prefix, then the after-image columns); each is read
-            from the fold relation `_STREAM_FOLD_ALIAS`.
-        elections: The stream's elections by fold column
-            (`_column_elections`); a column without one passes through.
-        stream_name: The declaring stream's name, for guard attribution.
-        anchor: The resolved effective anchor — never None when `elections`
-            carries an `instant` entry or a bare rendering
-            (`_check_stream_render_anchor`'s guarantee).
+        sidecar: The open emit's sidecar.
+        stream: The resolved stream.
+        anchor: The resolved effective anchor, or None.
+        output_columns: The stream's resolved OutputEntry list.
+        surface_columns: The fold column carrying each identity surface the
+            stream reads from its own row; empty for a membership stream, whose
+            owner surfaces come from the identity index.
 
     Returns:
-        The comma-separated select list, one item per fold column, each
-        named as its fold column.
+        The seam.
     """
-    select_parts: list[str] = []
-    for name in col_names:
-        qualified = f'"{_STREAM_FOLD_ALIAS}"."{name}"'
-        election = elections.get(name)
-        if election is None:
-            select_parts.append(f'{qualified} AS "{name}"')
-        elif isinstance(election, str):
-            assert anchor is not None, "validated: a creation instant has an anchor"
-            text_expr = _instant_text_sql(anchor, qualified, election)
-            select_parts.append(f'{text_expr} AS "{name}"')
-        elif isinstance(election, DecimalElection):
-            precision, scale = election.decimal
-            double_expr = read_history_value(qualified, "DOUBLE").expr
-            decimal_expr = render_decimal_expr(
-                double_expr, precision, scale, name, stream_name
-            )
-            text_expr = election_or_text(
-                qualified, "DOUBLE", f"CAST({decimal_expr} AS VARCHAR)"
-            )
-            select_parts.append(f'{text_expr} AS "{name}"')
-        elif isinstance(election, InstantElection):
-            assert anchor is not None, "validated: instant election has an anchor"
-            bigint_expr = read_history_value(qualified, "BIGINT").expr
-            text_expr = election_or_text(
-                qualified,
-                "BIGINT",
-                _instant_text_sql(anchor, bigint_expr, election.instant),
-            )
-            select_parts.append(f'{text_expr} AS "{name}"')
-        else:
-            json_expr = render_json_keys_expr(
-                qualified,
-                election.json_keys.keep,
-                election.json_keys.round or {},
-                name,
-                stream_name,
-            )
-            select_parts.append(f'{json_expr} AS "{name}"')
-    return ", ".join(select_parts)
+    surfaces = _entry_wires(output_columns, "identity")
+    return _RenderSeam(
+        stream_name=stream.name,
+        anchor=anchor,
+        elections=column_elections(stream),
+        wires={
+            **_entry_wires(output_columns, "payload"),
+            **{column: surfaces[name] for name, column in surface_columns.items()},
+        },
+        marked=bool(sidecar.forge_corruption),
+    )
+
+
+def _sent_as_text_sql(seam: _RenderSeam, column: str) -> str | None:
+    """One fold column's companion: the text its wire type cannot carry.
+
+    The one place the companion is built, so a count over it and the rendered
+    stream agree. An elected column is held only to its source type's reading:
+    a readable text renders by the election however it is spelled, on a marked
+    bundle too.
+
+    Args:
+        seam: The stream's render seam.
+        column: The fold column, read from `_STREAM_FOLD_ALIAS`.
+
+    Returns:
+        A VARCHAR expression, NULL where the wire type carries the value; None
+        when the column passes as it is, so no value of it can need one.
+
+    Raises:
+        SidecarStructureError: The column's declared type is not a type name.
+    """
+    wire = seam.wires.get(column, STRING_WIRE)
+    if wire.read_as is None:
+        return None
+    return text_not_carried_sql(
+        f'"{_STREAM_FOLD_ALIAS}"."{column}"',
+        wire.read_as,
+        seam.marked and column not in seam.elections,
+    )
+
+
+def _companion_columns(seam: _RenderSeam, col_names: "Sequence[str]") -> list[str]:
+    """The fold columns that have a companion, in fold column order: the order
+    the companions follow the fold's columns in."""
+    return [name for name in col_names if _sent_as_text_sql(seam, name) is not None]
+
+
+def _wire_cells(
+    seam: _RenderSeam, col_names: "Sequence[str]", columns: "Mapping[str, str]"
+) -> dict[str, _WireCell]:
+    """Where a rendered row carries each published value.
+
+    Args:
+        seam: The stream's render seam.
+        col_names: The fold row's column names, in emission order.
+        columns: Source name -> the fold column carrying it.
+
+    Returns:
+        Source name -> its cell, `columns` order.
+    """
+    companions = _companion_columns(seam, col_names)
+    return {
+        source: _WireCell(
+            index=col_names.index(column),
+            text_index=len(col_names) + companions.index(column)
+            if column in companions
+            else None,
+            wire=seam.wires[column],
+        )
+        for source, column in columns.items()
+    }
+
+
+def _payload_cells(
+    seam: _RenderSeam,
+    col_names: "Sequence[str]",
+    output_columns: "Sequence[OutputEntry]",
+) -> dict[str, _WireCell]:
+    """Every payload entry's cell, by its fold column name (`_wire_cells`)."""
+    sources = _entry_wires(output_columns, "payload")
+    return _wire_cells(seam, col_names, {source: source for source in sources})
+
+
+def _render_column_sql(seam: _RenderSeam, column: str) -> str:
+    """One fold column as the render seam reads it.
+
+    A `decimal` or `instant` entry reads the text as its source type and
+    renders through the shared authority, NULL where the type cannot read it
+    (the companion then carries the text); the creation instant, elected by a
+    bare rendering, renders through the same temporal renderer; `json_keys`
+    renders the text; a column with a wire type is read back in it
+    (`typed_cell_sql`); every other column passes through.
+
+    Args:
+        seam: The stream's render seam.
+        column: The fold column, read from `_STREAM_FOLD_ALIAS`.
+
+    Returns:
+        A SQL expression, without its alias.
+
+    Raises:
+        SidecarStructureError: The column's declared type is not a type name.
+    """
+    qualified = f'"{_STREAM_FOLD_ALIAS}"."{column}"'
+    election = seam.elections.get(column)
+    if election is None:
+        return typed_cell_sql(qualified, seam.wires.get(column, STRING_WIRE))
+    if isinstance(election, str):
+        assert seam.anchor is not None, "validated: a creation instant has an anchor"
+        return _instant_text_sql(seam.anchor, qualified, election)
+    if isinstance(election, DecimalElection):
+        precision, scale = election.decimal
+        return render_decimal_expr(
+            read_history_value(qualified, "DOUBLE").expr,
+            precision,
+            scale,
+            column,
+            seam.stream_name,
+        )
+    if isinstance(election, InstantElection):
+        assert seam.anchor is not None, "validated: instant election has an anchor"
+        return _instant_text_sql(
+            seam.anchor, read_history_value(qualified, "BIGINT").expr, election.instant
+        )
+    return render_json_keys_expr(
+        qualified,
+        election.json_keys.keep,
+        election.json_keys.round or {},
+        column,
+        seam.stream_name,
+    )
+
+
+def _render_select_list(seam: _RenderSeam, col_names: "Sequence[str]") -> str:
+    """The select list of a stream query's outermost SELECT: the render seam
+    (design doc § Streaming attach).
+
+    The folds carry codec text; here each column is read as its wire type or
+    rendered by its election (`_render_column_sql`), upstream of the after-image
+    assembly. After the fold's columns comes one companion per column whose
+    type may not carry its text (`_sent_as_text_sql`).
+
+    Args:
+        seam: The stream's render seam.
+        col_names: The fold row's column names, in emission order; each is read
+            from the fold relation `_STREAM_FOLD_ALIAS`.
+
+    Returns:
+        The comma-separated select list: one item per fold column, named as it,
+        then one `_text__<column>` per companion.
+    """
+    rendered = [f'{_render_column_sql(seam, name)} AS "{name}"' for name in col_names]
+    companions = [
+        f'{_sent_as_text_sql(seam, name)} AS "{_TEXT_PREFIX}{name}"'
+        for name in _companion_columns(seam, col_names)
+    ]
+    return ", ".join([*rendered, *companions])
 
 
 def _compose_fold_query(
     fold_sql: str,
     col_names: "Sequence[str]",
-    elections: "Mapping[str, StreamRenderElection | TemporalRender]",
-    stream_name: str,
-    anchor: "EffectiveAnchor | None",
+    seam: _RenderSeam,
     predicates: "Sequence[str]",
     order_by: str,
 ) -> str:
@@ -2031,17 +2198,14 @@ def _compose_fold_query(
 
     The shared shape of the live phase's per-stream query and the seek
     snapshot's per-stream query: the fold (built with ordered=False) under
-    `_STREAM_FOLD_ALIAS`, the render elections as the select list
+    `_STREAM_FOLD_ALIAS`, the render seam as the select list
     (`_render_select_list`), the predicates ANDed into one WHERE, and the
     ORDER BY at the outermost SELECT — so the fold is sorted exactly once.
 
     Args:
         fold_sql: The fold's own SELECT, without its ORDER BY.
         col_names: The fold row's column names, in emission order.
-        elections: The stream's elections by fold column
-            (`_column_elections`).
-        stream_name: The declaring stream's name, for guard attribution.
-        anchor: The resolved effective anchor, or None.
+        seam: The stream's render seam.
         predicates: Row filters over the fold's columns; none composes no
             WHERE.
         order_by: The ORDER BY terms (`_stream_order_by_sql`).
@@ -2049,7 +2213,7 @@ def _compose_fold_query(
     Returns:
         The single SELECT.
     """
-    select_list = _render_select_list(col_names, elections, stream_name, anchor)
+    select_list = _render_select_list(seam, col_names)
     return (
         f'SELECT {select_list} FROM ({fold_sql}) AS "{_STREAM_FOLD_ALIAS}"'
         f"{_where_sql(predicates)} ORDER BY {order_by}"
@@ -2223,25 +2387,20 @@ def _kind_change_scope(sidecar: "Sidecar", stream: KindStream) -> frozenset[str]
 
 def _compose_stream_query(
     fold: _StreamFold,
-    elections: "Mapping[str, StreamRenderElection | TemporalRender]",
-    stream_name: str,
-    anchor: "EffectiveAnchor | None",
+    seam: _RenderSeam,
     tail: _OrderTail,
 ) -> str:
     """Compose one declared stream's query (design doc § The per-stream query).
 
     Built in this order: the stream's fold and selection
-    (`_build_stream_fold`); its render elections (`_render_select_list`); an
+    (`_build_stream_fold`); its render seam (`_render_select_list`); an
     ORDER BY of the fold's order key (`_stream_order_by_sql`) at the outermost
     SELECT, over the fold's values before rendering — so the stream is sorted
     exactly once.
 
     Args:
         fold: The stream's fold and selection.
-        elections: The stream's elections by fold column
-            (`_column_elections`).
-        stream_name: The declaring stream's name, for guard attribution.
-        anchor: The resolved effective anchor, or None.
+        seam: The stream's render seam.
         tail: What follows the order key (`_stream_order_by_sql`).
 
     Returns:
@@ -2250,9 +2409,7 @@ def _compose_stream_query(
     return _compose_fold_query(
         fold.sql,
         fold.col_names,
-        elections,
-        stream_name,
-        anchor,
+        seam,
         fold.predicates,
         _stream_order_by_sql(fold.col_names, fold.order_key, tail),
     )
@@ -2282,9 +2439,7 @@ def _compose_existence_query(fold: _StreamFold) -> str:
 def _compose_snapshot_query(
     state_sql: str,
     col_names: "Sequence[str]",
-    elections: "Mapping[str, StreamRenderElection | TemporalRender]",
-    stream_name: str,
-    anchor: "EffectiveAnchor | None",
+    seam: _RenderSeam,
     selection: "StreamSelection | None",
     state_selected_sql: str | None,
     tail: _OrderTail,
@@ -2292,7 +2447,7 @@ def _compose_snapshot_query(
     """Compose one kind stream's seek-snapshot query (stream-playback.md § Seek).
 
     The state-at fold at horizon T + 1 (the caller builds it with
-    ordered=False), wrapped by the stream's render elections exactly as the
+    ordered=False), wrapped by the stream's render seam exactly as the
     live fold's are, filtered to the rows active at T, to `record_id IN
     (spine)` and, under a `state` selector, to `record_id IN` the records
     selected at T, ordered by `_SNAPSHOT_ORDER_KEY` (record_id) and `tail`,
@@ -2305,10 +2460,7 @@ def _compose_snapshot_query(
         state_sql: The state-at fold's SELECT, without its ORDER BY.
         col_names: The state-at row's column names (STATE_AT_COLUMNS, then
             the after-image columns).
-        elections: The stream's elections by fold column
-            (`_column_elections`).
-        stream_name: The declaring stream's name, for guard attribution.
-        anchor: The resolved effective anchor, or None.
+        seam: The stream's render seam.
         selection: The stream's resolved selection, or None.
         state_selected_sql: The records the stream's `state` selects at T
             (`build_state_selected_at_sql`), or None when it selects none.
@@ -2327,14 +2479,12 @@ def _compose_snapshot_query(
         else (f'{alias}."record_id" IN ({state_selected_sql})',)
     )
     order_by = _stream_order_by_sql(col_names, _SNAPSHOT_ORDER_KEY, tail)
-    if tail is not None and CREATED_COLUMN in elections:
+    if tail is not None and CREATED_COLUMN in seam.elections:
         order_by += f', {alias}."{col_names[_IDX_STATE_CREATED]}"'
     return _compose_fold_query(
         state_sql,
         col_names,
-        elections,
-        stream_name,
-        anchor,
+        seam,
         (active, *_selection_predicates(selection), *state_selected),
         order_by,
     )
@@ -2425,67 +2575,25 @@ def _merge_stream_rows(
 
 
 def _build_after_image(
-    row: tuple[object, ...],
-    col_names: list[str],
-    after_image_start: int,
-) -> dict[str, object]:
-    """Build the raw after-image dict for one row whose after-image columns
-    start at `after_image_start`.
+    row: tuple[object, ...], cells: "Mapping[str, _WireCell]"
+) -> "dict[str, WireValue]":
+    """Build the raw after-image dict of one rendered row.
 
-    Shared by the row-state-events fold's 'c'/'u' rows (from
-    `_FOLD_AFTER_IMAGE_START`, past tie_ordinal) and the seek snapshot
-    phase's state-at fold 'r' rows (from `_STATE_AFTER_IMAGE_START`) — both
-    column layouts carry record_id first (index 0), then after-image
-    columns: presentation_id
-    (when the kind carries one), all prop__<p> columns and, on a live row,
-    its appended records cells (the creation instant among them; the
-    snapshot adds its own), keyed by fold column name. An intermediate
-    value: `_apply_output_columns` re-keys it
-    to the published, output-named after-image; an unpublished raw entry
-    (presentation_id under a record_id/record_index election) never
-    survives that pass. Also adds record_id as the first after-image key.
+    The one assembly of every stream row: a kind fold's 'c'/'u'/'r', the seek
+    snapshot's state-at 'r' and a membership fold's 'join'/'leave'. An
+    intermediate value: its references are still raw ids, and
+    `_apply_output_columns` re-keys it to the published, output-named
+    after-image.
 
     Args:
-        row: The fold output row.
-        col_names: Column names parallel to the row tuple.
-        after_image_start: The row's first after-image column index.
+        row: The stream query row.
+        cells: Every payload entry's cell, by fold column name
+            (`_payload_cells`).
 
     Returns:
-        A dict[str, object] (str-or-null values), record_id first.
+        Fold column name -> value, in its wire type, `cells` order.
     """
-    after: dict[str, object] = {}
-    after["record_id"] = row[_IDX_RECORD_ID]
-    for i in range(after_image_start, len(col_names)):
-        after[col_names[i]] = row[i]
-    return after
-
-
-def _build_membership_after_image(
-    row: tuple[object, ...],
-    col_names: list[str],
-) -> dict[str, object]:
-    """Build the after-image dict for one membership event row.
-
-    Membership events always have a non-null after-image (both join and leave).
-    The after-image includes record_id, join_index — the fold's BIGINT as its
-    digit-form codec text, like every other after-image value — and the
-    payload field columns (elem__/member__).
-
-    Args:
-        row: The membership fold output row.
-        col_names: Column names parallel to the row tuple.
-
-    Returns:
-        A dict[str, object] (str-or-null values) with record_id first, then
-        join_index, then payload field columns in resolve_membership_columns
-        order.
-    """
-    after: dict[str, object] = {}
-    after["record_id"] = row[_IDX_RECORD_ID]
-    after[JOIN_INDEX_COLUMN] = str(row[_IDX_JOIN_INDEX])
-    for i in range(_IDX_JOIN_INDEX + 1, len(col_names)):
-        after[col_names[i]] = row[i]
-    return after
+    return {column: _read_wire_cell(row, cell) for column, cell in cells.items()}
 
 
 def _kind_stream_fold(
@@ -2610,8 +2718,9 @@ def _iter_kind_streams_inner(
     """
     sidecar = emit.sidecar
     sql_by_stream: dict[str, str] = {}
-    col_names_by_stream: dict[str, list[str]] = {}
-    cell_index_by_stream: dict[str, dict[_KeyedSurface, int]] = {}
+    identity_cells_by_stream: dict[str, dict[str, _WireCell]] = {}
+    payload_cells_by_stream: dict[str, dict[str, _WireCell]] = {}
+    payload_wires_by_stream: dict[str, dict[str, WireType]] = {}
     kind_by_stream: dict[str, str] = {}
     reference_targets_by_stream: dict[str, dict[str, str]] = {}
     any_kind_references_by_stream: dict[str, tuple[str, ...]] = {}
@@ -2624,16 +2733,6 @@ def _iter_kind_streams_inner(
         assert isinstance(stream, KindStream)
         kind = stream.kind
         fold, tail = _kind_stream_fold(emit, stream, resolution)
-        sql_by_stream[stream.name] = _compose_stream_query(
-            fold, _column_elections(stream), stream.name, anchor, tail
-        )
-        col_names_by_stream[stream.name] = fold.col_names
-        cell_index_by_stream[stream.name] = {
-            surface: fold.col_names.index(_cell_column(surface))
-            for surface in _cell_surfaces(
-                resolution.identity_by_stream[stream.name].published
-            )
-        }
         kind_by_stream[stream.name] = kind
         reference_targets_by_stream[stream.name] = kind_reference_targets(
             sidecar, kind, stream.properties, known_kinds
@@ -2642,14 +2741,32 @@ def _iter_kind_streams_inner(
             sidecar, kind, stream.properties
         )
         projection = resolution.identity_by_stream[stream.name]
-        output_columns_by_stream[stream.name] = resolve_stream_output_columns(
+        output_columns = resolve_stream_output_columns(
             sidecar,
             kind,
             stream.properties,
             stream.rename,
             projection,
             stream.created_sim_time,
+            column_elections(stream),
+            resolution.election,
         )
+        output_columns_by_stream[stream.name] = output_columns
+        surface_columns: dict[str, str] = {
+            surface: _cell_column(surface)
+            for surface in _cell_surfaces(projection.published)
+        }
+        seam = _build_render_seam(
+            sidecar, stream, anchor, output_columns, surface_columns
+        )
+        sql_by_stream[stream.name] = _compose_stream_query(fold, seam, tail)
+        identity_cells_by_stream[stream.name] = _wire_cells(
+            seam, fold.col_names, surface_columns
+        )
+        payload_cells_by_stream[stream.name] = _payload_cells(
+            seam, fold.col_names, output_columns
+        )
+        payload_wires_by_stream[stream.name] = _entry_wires(output_columns, "payload")
         key_output_key_by_stream[stream.name] = resolve_identity_output_key(
             stream.rename, projection.elected
         )
@@ -2665,25 +2782,25 @@ def _iter_kind_streams_inner(
         record_id = str(row[_IDX_RECORD_ID])
         event_sim_time = cast(int, row[_IDX_EVENT_SIM_TIME])
         kind = kind_by_stream[stream_name]
-
-        col_names = col_names_by_stream[stream_name]
+        wires = payload_wires_by_stream[stream_name]
 
         projection = resolution.identity_by_stream[stream_name]
         identity_values = _cell_identity_values(
-            row, record_id, projection.published, cell_index_by_stream[stream_name]
+            row, record_id, projection.published, identity_cells_by_stream[stream_name]
         )
         key_value = identity_values[projection.elected]
 
         after = (
             None
             if op == "d"
-            else _build_after_image(row, col_names, _FOLD_AFTER_IMAGE_START)
+            else _build_after_image(row, payload_cells_by_stream[stream_name])
         )
         after = _translate_reference_columns(
             after,
             reference_targets_by_stream[stream_name],
             resolution.election,
             identity,
+            wires,
         )
         after = _translate_any_kind_references(
             after,
@@ -2692,6 +2809,7 @@ def _iter_kind_streams_inner(
             resolution.election,
             resolution.kind_vocabulary,
             identity,
+            wires,
         )
         after = _apply_output_columns(
             after, output_columns_by_stream[stream_name], identity_values
@@ -2758,7 +2876,9 @@ def _iter_membership_streams_inner(
     sidecar = emit.sidecar
     known_kinds = frozenset(sidecar.record_kinds())
     sql_by_stream: dict[str, str] = {}
-    col_names_by_stream: dict[str, list[str]] = {}
+    payload_cells_by_stream: dict[str, dict[str, _WireCell]] = {}
+    payload_wires_by_stream: dict[str, dict[str, WireType]] = {}
+    identity_wires_by_stream: dict[str, dict[str, WireType]] = {}
     owner_kind_by_stream: dict[str, str] = {}
     property_by_stream: dict[str, str] = {}
     reference_fields_by_stream: dict[str, frozenset[str]] = {}
@@ -2771,10 +2891,6 @@ def _iter_membership_streams_inner(
         owner_kind = stream.membership.kind
         property_name = stream.membership.property
         fold = _build_stream_fold(sidecar, stream, resolution)
-        sql_by_stream[stream.name] = _compose_stream_query(
-            fold, _column_elections(stream), stream.name, anchor, "after_image"
-        )
-        col_names_by_stream[stream.name] = fold.col_names
         owner_kind_by_stream[stream.name] = owner_kind
         property_by_stream[stream.name] = property_name
         reference_fields_by_stream[stream.name] = frozenset(
@@ -2783,13 +2899,23 @@ def _iter_membership_streams_inner(
             )
         ) & set(stream.fields)
         owner_identity = resolution.identity_by_stream[stream.name]
-        output_columns_by_stream[stream.name] = resolve_membership_output_columns(
+        output_columns = resolve_membership_output_columns(
             sidecar,
             stream.membership,
             stream.fields,
             stream.rename,
             owner_identity,
+            column_elections(stream),
+            resolution.election,
         )
+        output_columns_by_stream[stream.name] = output_columns
+        seam = _build_render_seam(sidecar, stream, anchor, output_columns, {})
+        sql_by_stream[stream.name] = _compose_stream_query(fold, seam, "after_image")
+        payload_cells_by_stream[stream.name] = _payload_cells(
+            seam, fold.col_names, output_columns
+        )
+        payload_wires_by_stream[stream.name] = _entry_wires(output_columns, "payload")
+        identity_wires_by_stream[stream.name] = _entry_wires(output_columns, "identity")
         key_output_key_by_stream[stream.name] = resolve_identity_output_key(
             stream.rename, owner_identity.elected
         )
@@ -2807,27 +2933,31 @@ def _iter_membership_streams_inner(
         owner_kind = owner_kind_by_stream[stream_name]
         property_name = property_by_stream[stream_name]
 
-        col_names = col_names_by_stream[stream_name]
-
         owner_identity = resolution.identity_by_stream[stream_name]
         identity_values = _indexed_identity_values(
-            record_id, owner_identity.published, owner_kind, identity
+            record_id,
+            owner_identity.published,
+            owner_kind,
+            identity,
+            identity_wires_by_stream[stream_name],
         )
         key_value = identity_values[owner_identity.elected]
 
-        after = _build_membership_after_image(row, col_names)
+        after = _build_after_image(row, payload_cells_by_stream[stream_name])
         reference_fields = reference_fields_by_stream[stream_name]
         after = _translate_membership_member_fields(
-            after, reference_fields, resolution.election, identity, known_kinds
+            after,
+            reference_fields,
+            resolution.election,
+            identity,
+            known_kinds,
+            payload_wires_by_stream[stream_name],
         )
         after = _apply_kind_vocabulary_to_member_fields(
             after, reference_fields, resolution.kind_vocabulary
         )
-        after = cast(
-            "dict[str, object]",
-            _apply_output_columns(
-                after, output_columns_by_stream[stream_name], identity_values
-            ),
+        published = _apply_output_columns(
+            after, output_columns_by_stream[stream_name], identity_values
         )
         if start is not None and event_sim_time < start:
             continue
@@ -2842,7 +2972,7 @@ def _iter_membership_streams_inner(
             record_id=record_id,
             event_sim_time=event_sim_time,
             ts=ts,
-            after=after,
+            after=published,
             topic=stream_name,
             route_table=attrs["route_table"],
             key_column=key_output_key_by_stream[stream_name],
@@ -3083,7 +3213,7 @@ def _iter_kind_snapshot_events(
     stream-name order, one query (`_compose_snapshot_query`): the state-at
     fold (`build_state_at_sql`, ordered=False) at the exclusive horizon
     T + 1 — which renders T's own creation, history, and deactivation
-    points inclusive — wrapped by the stream's render elections, filtered
+    points inclusive — wrapped by the stream's render seam, filtered
     in SQL to the rows active at T, to the selection spine and, under a
     `state` selector, to the records selected at T
     (`_snapshot_state_selected_sql`), ordered by
@@ -3142,10 +3272,25 @@ def _iter_kind_snapshot_events(
             sidecar, kind, properties, record_identity
         )
         col_names = list(STATE_AT_COLUMNS) + after_image_cols[1:]
-        cell_index = {
-            surface: col_names.index(surface)
-            for surface in _cell_surfaces(projection.published)
+        output_columns = resolve_stream_output_columns(
+            sidecar,
+            kind,
+            stream.properties,
+            stream.rename,
+            projection,
+            stream.created_sim_time,
+            column_elections(stream),
+            election,
+        )
+        surface_columns: dict[str, str] = {
+            surface: surface for surface in _cell_surfaces(projection.published)
         }
+        seam = _build_render_seam(
+            sidecar, stream, anchor, output_columns, surface_columns
+        )
+        identity_cells = _wire_cells(seam, col_names, surface_columns)
+        payload_cells = _payload_cells(seam, col_names, output_columns)
+        wires = _entry_wires(output_columns, "payload")
 
         state_sql = build_state_at_sql(
             sidecar,
@@ -3160,9 +3305,7 @@ def _iter_kind_snapshot_events(
         sql = _compose_snapshot_query(
             state_sql,
             col_names,
-            _column_elections(stream),
-            stream.name,
-            anchor,
+            seam,
             selection,
             _snapshot_state_selected_sql(
                 sidecar, fork_path, kind, _stream_state(selection), at_sim_time
@@ -3174,14 +3317,6 @@ def _iter_kind_snapshot_events(
             sidecar, kind, stream.properties, known_kinds
         )
         any_kind_references = kind_any_kind_references(sidecar, kind, stream.properties)
-        output_columns = resolve_stream_output_columns(
-            sidecar,
-            kind,
-            stream.properties,
-            stream.rename,
-            projection,
-            stream.created_sim_time,
-        )
         key_output_key = resolve_identity_output_key(stream.rename, projection.elected)
         envelope_kind = resolve_stream_envelope_kind(
             stream.kind_label, resolution.kind_vocabulary, kind
@@ -3191,14 +3326,16 @@ def _iter_kind_snapshot_events(
         for row in _iter_query_rows(emit, sql):
             record_id = str(row[_IDX_RECORD_ID])
             identity_values = _cell_identity_values(
-                row, record_id, projection.published, cell_index
+                row, record_id, projection.published, identity_cells
             )
             key_value = identity_values[projection.elected]
 
-            image = _build_after_image(row, col_names, _STATE_AFTER_IMAGE_START)
-            image[CREATED_COLUMN] = row[_IDX_STATE_CREATED]
             after = _translate_reference_columns(
-                image, reference_targets, election, identity
+                _build_after_image(row, payload_cells),
+                reference_targets,
+                election,
+                identity,
+                wires,
             )
             after = _translate_any_kind_references(
                 after,
@@ -3207,6 +3344,7 @@ def _iter_kind_snapshot_events(
                 election,
                 resolution.kind_vocabulary,
                 identity,
+                wires,
             )
             after = _apply_output_columns(after, output_columns, identity_values)
 
