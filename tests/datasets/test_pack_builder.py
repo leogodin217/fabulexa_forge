@@ -473,6 +473,29 @@ def test_overlay_named_by_two_configs_is_one_member(tmp_path: Path) -> None:
     assert len(names) == len(set(names))
 
 
+def test_page_no_config_names_becomes_archive_member(tmp_path: Path) -> None:
+    """A `README-*.md` beside the configs is packed though no config names it
+    (cascade-coffee-supply's README-traps.md); the repo's README.md is not."""
+    example_dir = tmp_path / "example"
+    _write_full_example(example_dir)
+    page_bytes = b"# Traps\n\nFor teachers.\n"
+    (example_dir / "README-traps.md").write_bytes(page_bytes)
+    (example_dir / "README.md").write_bytes(b"# How to run this in the repo\n")
+
+    out_path = tmp_path / "out" / "demo-pack.tar.gz"
+    pack_builder.build_pack(_entry(), example_dir, out_path)
+
+    with tarfile.open(out_path, mode="r:gz") as archive:
+        names = [m.name for m in archive.getmembers()]
+        member = archive.extractfile("README-traps.md")
+        assert member is not None
+        member_bytes = member.read()
+
+    assert names == sorted(names)
+    assert "README.md" not in names
+    assert member_bytes == page_bytes
+
+
 def test_missing_readme_overlay_names_dataset_config_path(tmp_path: Path) -> None:
     example_dir = tmp_path / "example"
     _write_full_example(example_dir)

@@ -1,23 +1,21 @@
 # ExportConfig — security-logs bundle, source mode (SIEM backing store)
 # ============================================================
-# `uv run fabulexa-forge export <emit_dir> docs/examples/security-logs/source.yaml <out>.duckdb --fmt duckdb`
+# fabulexa-forge export bundle source.yaml <out>.duckdb --fmt duckdb
+# (run from the folder this file is in, with the bundle in bundle/)
 #
-# Every count below was queried on the emit built at composite 4a284c048
-# (world security-logs, base format 19).
-# Counts checked on composite fdd34de09 (base format 20): no row moved.
+# Every count below was queried on the bundle (row_census in base.json, or
+# run.duckdb opened read-only).
 #
 # The UNLABELED tier. This is the database students hunt in: no row names the
-# attack, a session or the generator's intent for one (labels.yaml lists
-# each such value), and `tools/qa/label_free.py --labels labels.yaml` proves
-# it on the written dataset (exit 0). The labeled warehouse (dimensional.yaml) and the
+# attack, a session or the generator's intent for one: a check of
+# the written dataset looks for each such value. The labeled warehouse (dimensional.yaml) and the
 # answer key (base.yaml) are for evaluation. The export's README opens with
 # README-hunt.md (readme_overlay): the student handout, which says what this
 # tier is and asks the no-spoiler questions. Its `## scenario` slot replaces
 # the emit's scenario description (which names the four attacking hosts and
-# their approach) in the README and the manifest; `label_free.py --readme
-# --manifest` checks both against labels.yaml's `prose_tokens`.
+# their approach) in the README and the manifest.
 #
-# Source mode declares its own output shape (docs/architecture/source.md):
+# Source mode declares its own output shape:
 # each `tables[]` entry is a state table (current state, one row per record)
 # over a `kind:`, or a junction over a `membership:`; `events:` is one
 # polymorphic audit log. The shape here is the normalized backing store of a
@@ -29,8 +27,7 @@
 #            bulk-provisioned workstations, ws11 up). managed_hosts and
 #            fleet_hosts split the type by `origin`, and the events block
 #            splits the host audit the same way into two disjoint sources.
-#            The split reads origin and ships it nowhere
-#            (docs/architecture/origin-columns.md); hostname is each table's
+#            The split reads origin and ships it nowhere; hostname is each table's
 #            natural key beside the id.
 #   EVENTS   security_events is the decision kind (438,499 rows), one
 #            immutable row per collected event: when, which host, which event

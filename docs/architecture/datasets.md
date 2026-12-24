@@ -146,7 +146,8 @@ substitutes to the path as given — never absolutized. Behavior cases:
   world published without one, § Pack builder), the
   manifest-named config YAMLs — export, stream and corrupt configs alike — at
   the archive root, and every config-relative file an export config names
-  (file supplements, `readme_overlay`) at its config-relative path. A stream or
+  (file supplements, `readme_overlay`) at its config-relative path, and every
+  `README-*.md` beside the configs. A stream or
   corrupt config is its own member and nothing else: neither names a file. All member paths relative; no wrapper directory; no
   `exports/`, no demo-glue files. Each archive path is one member: a file
   several configs name (security-logs' `dimensional.yaml` and `base.yaml`
@@ -224,6 +225,12 @@ stderr, exit 1. It never talks to the network.
   config-relative path, under the same missing-file and escape refusals as a
   supplement file. The rule behind both: a packed config runs from the
   extracted pack, so every file it names travels with it.
+- **A page no config names is a pack member too.** Every `README-*.md` beside the
+  configs is packed at the archive root, once, whether a config names it or not.
+  Cascade's `README-traps.md` is the case: the answers its lessons let a learner find
+  stand on that page and not in the README an export writes, which points to the page,
+  so the pack is how it reaches a teacher. The world's `README.md` speaks of the repo and
+  is not packed.
 
 Publishing a dataset is: author configs in `docs/examples/<name>/` → run the
 pack builder → upload the archive to the release → commit the manifest entry

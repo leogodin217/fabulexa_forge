@@ -1,13 +1,12 @@
 # StreamConfig: ride-sharing marketplace, the live feed (primary mixer demo)
 # ============================================================
-# uv run fabulexa-forge stream docs/examples/ride-sharing-marketplace/bundle docs/examples/ride-sharing-marketplace/stream.yaml --fmt jsonl --sink file --out <dir> [--fast]
-# uv run fabulexa-forge mixer  docs/examples/ride-sharing-marketplace/bundle docs/examples/ride-sharing-marketplace/stream.yaml --fmt jsonl --bootstrap-servers localhost:9092
+# fabulexa-forge stream bundle stream.yaml --fmt jsonl --sink file --out <dir> [--fast]
+# fabulexa-forge mixer bundle stream.yaml --fmt jsonl --bootstrap-servers localhost:9092
+# (run from the folder this file is in, with the bundle in bundle/)
 #
-# Written from `fabulexa-forge init --mode streaming` on the 4a284c048
-# ride-sharing-marketplace emit, its ATLAS.md and the export-config skill.
-# Every count below was queried on that emit (the sidecar's row_census, and
-# the feed written once with --fast).
-# Counts checked on composite fdd34de09 (base format 20): rows moved (composite #221: rider status, the surge rule); the counts below are of that emit.
+# A first draft of a config like this one comes from `fabulexa-forge init bundle
+# --mode streaming`, and bundle/ATLAS.md describes the world. Every count below was queried
+# on the bundle (row_census in base.json, and the feed written once with --fast).
 #
 # What it teaches: the app database going live in the same words, and the
 # market's surge as it happens: each zone's pressures and the pulls they
@@ -31,8 +30,8 @@
 # number (from 1), a match its creation-order number (from 0), and every
 # payload reference renders the id of the record it names.
 #
-# Topic set (four topics, events on fdd34de09)
-# --------------------------------------------
+# Topic set (four topics, with their events)
+# ------------------------------------------
 #   marketplace.rider   27,483  the demand side (busiest strip): 2,454 c,
 #                               25,029 u; no rider leaves
 #   marketplace.driver  15,902  the supply side: 2,040 c, 11,833 u, 2,029 d

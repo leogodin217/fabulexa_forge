@@ -1,10 +1,10 @@
 # ExportConfig — security-logs bundle, dimensional mode (SIEM star schema)
 # ============================================================
-# `uv run fabulexa-forge export <emit_dir> docs/examples/security-logs/dimensional.yaml <out>.duckdb --fmt duckdb`
+# fabulexa-forge export bundle dimensional.yaml <out>.duckdb --fmt duckdb
+# (run from the folder this file is in, with the bundle in bundle/)
 #
-# Every count below was queried on the emit built at composite 4a284c048
-# (world security-logs, base format 19).
-# Counts checked on composite fdd34de09 (base format 20): no row moved.
+# Every count below was queried on the bundle (row_census in base.json, or
+# run.duckdb opened read-only).
 #
 # The LABELED tier. This warehouse keeps the sessions and the intrusion
 # journeys by name: fact_security_event carries session_type /
@@ -15,7 +15,7 @@
 # exercises and evaluation: label a detector's training set, score a hunt,
 # explain a finding. It is not a student product for unsupervised hunting;
 # students hunt in the unlabeled tier (source.yaml, stream.yaml), where
-# `tools/qa/label_free.py` checks that no row names the attack. The export's
+# no row names the attack. The export's
 # README opens with README-evaluate.md (readme_overlay), the warning the
 # answer key's README carries too.
 #
@@ -66,7 +66,7 @@
 #            provisioned workstations, ws11 up). dim_fleet_host keeps the
 #            generated fleet only (its fleet_host_id is the host's host_id, so
 #            a join to it tells the fleet from the managed hosts; dim_host
-#            ships no origin column, docs/architecture/origin-columns.md);
+#            ships no origin column);
 #            dim_account carries an FK into it, NULL on the 13 accounts owned
 #            by a managed host.
 #   DROPPED  host generator internals no device logs (breadth,
@@ -78,7 +78,7 @@
 #            table has 0 rows.
 #   SCD-2    dim_server: prop__port changes mid-run (mail_maintenance: mail01..03
 #            move 25 -> 9999 on 2026-03-06 and back on 2026-03-07; 48 versions
-#            over 42 servers), checked by the SCD-2 gate. Point-in-time join:
+#            over 42 servers). Point-in-time join:
 #              JOIN dim_server s ON s.server_id = f.dst_server_id
 #                AND f.occurred_at >= s.valid_from
 #                AND (s.valid_to IS NULL OR f.occurred_at < s.valid_to)

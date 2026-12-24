@@ -1,11 +1,10 @@
 # ExportConfig: ride-sharing, base mode (the kind-shaped answer key)
 # =============================================================================
-# uv run fabulexa-forge export docs/examples/ride-sharing/bundle docs/examples/ride-sharing/base.yaml <out>.duckdb --fmt duckdb
+# fabulexa-forge export bundle base.yaml <out>.duckdb --fmt duckdb
+# (run from the folder this file is in, with the bundle in bundle/)
 #
-# Written from the 4a284c048 ride-sharing emit's sidecar, its ATLAS.md and the
-# export-config skill. Every count below was first queried on that emit
-# (row_census, or run.duckdb opened read-only).
-# Counts checked on composite fdd34de09 (base format 20): rows moved (composite #221, 10,000 generated riders); the counts below are of that emit.
+# Every count below was queried on the bundle (row_census in base.json, or
+# run.duckdb opened read-only).
 #
 # What it teaches: the answer key. Base mode reconstructs one flat table per
 # records kind at the tape's end: every tracked property carries its LATEST
@@ -45,10 +44,9 @@
 #            the warehouse leave it out, and the answer key is where it is
 #            read. engine__pairing ships empty: that it is empty is a fact
 #            of this world (nothing is matched pairwise; a trip seizes a
-#            driver instead), and expected-empty.yaml allowlists it with its
-#            census line. Base writes no membership-category table (a flat
+#            driver instead). Base writes no membership-category table (a flat
 #            projection has no junctions), so the empty trip.roles__output
-#            reaches no output and needs no allowlist entry, and the waits,
+#            reaches no output, and the waits,
 #            holds and role bindings are read from source.yaml's
 #            dispatch_queue_waits, driver_assignments, trip_pickup_zones and
 #            trip_drivers.
@@ -74,7 +72,7 @@
 #            words where it renames one (rider_id, requested_at, ended_at,
 #            trip_capacity, busy, is_deactivating, waiting_for,
 #            priority_rule, region); a trip's status is its lifecycle state, as in
-#            source, and the producer's own status property, which base cannot
+#            source, and the trip's own status property, which base cannot
 #            leave out, is reported_status (equal on every trip at the end of
 #            the data, but it never reads matching); created_sim_time is the row's creation instant under
 #            the table's own word; each table's identity takes a domain name

@@ -1,9 +1,7 @@
 # CorruptConfig: retail, TechMart's extract as a real shop's data arrives
 # ============================================================
-# uv run fabulexa-forge corrupt docs/examples/retail/bundle --config docs/examples/retail/corrupt.yaml --out <corrupt_dir>
-#
-# Written with the corrupt-config skill against the 4a284c048 retail emit
-# (populations from its sidecar's row_census) and its ATLAS.md.
+# fabulexa-forge corrupt bundle --config corrupt.yaml --out <corrupt_dir>
+# (run from the folder this file is in, with the bundle in bundle/)
 #
 # The clean emit is too clean for a data-quality lesson: every customer has a
 # phone and an address, no action fires twice, and the storefront's health
@@ -13,15 +11,15 @@
 # corrupted base emit that every export config reads, so compose it with any
 # of them:
 #
-#   uv run fabulexa-forge corrupt docs/examples/retail/bundle --config docs/examples/retail/corrupt.yaml --out <corrupt_dir>
-#   uv run fabulexa-forge export <corrupt_dir> docs/examples/retail/dimensional.yaml <out>.duckdb --fmt duckdb
+#   fabulexa-forge corrupt bundle --config corrupt.yaml --out <corrupt_dir>
+#   fabulexa-forge export <corrupt_dir> dimensional.yaml <out>.duckdb --fmt duckdb
 #
 # `defects.json` in <corrupt_dir> names every injected defect, the record it
 # hit and the conformance checks it breaks: hand it to students as the
 # answer key, or withhold it as the exercise.
 #
-# The dose (what the run hits on 140088cdf)
-# -----------------------------------------
+# The dose (what the run hits on the bundle)
+# ------------------------------------------
 #   - Missing contact data, missing not at random: 457 of the 11,447
 #     customers (4%) lose their phone, drawn with a budget-segment shopper
 #     weighted four times any other: 298 of 3,915 budget shoppers (7.6%)

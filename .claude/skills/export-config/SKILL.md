@@ -996,7 +996,9 @@ convention. **Every factual claim in it must be re-derived against this emit's o
 sidecar and data**: a claim copied from a sibling config becomes a confident
 falsehood that survives review because it reads authoritative. If you write a count,
 you ran the query that shows it; if you write "empty", the census says 0. A stale
-decision log is worse than none.
+decision log is worse than none. A config that a pack carries is read by the person who
+downloaded it: commits, pull requests, tags, repo paths and what is left out on purpose go
+to `docs/qa/example-configs.md`, never into the header.
 
 A worked header, for the bed-world config in § Decision rules (collections), with
 every count from step 1's reports run on the recipe fixture (which has no

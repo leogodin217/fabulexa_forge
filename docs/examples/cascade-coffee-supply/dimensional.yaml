@@ -1,12 +1,14 @@
 # ExportConfig: Cascade Coffee Supply, dimensional mode (the data warehouse)
 # =============================================================================
-# uv run fabulexa-forge export <emit_dir> docs/examples/cascade-coffee-supply/dimensional.yaml <out>.duckdb --fmt duckdb
+# fabulexa-forge export bundle dimensional.yaml <out>.duckdb --fmt duckdb
+# (run from the folder this file is in, with the bundle in bundle/)
 #
 # What it teaches: one company in one warehouse, for five levels of learner. Seven
 # tables are a tidy star; the rest holds what a plain star does not: a funnel, an
 # order that gathers dates over months, a case worked by several people, a job
 # that needs a person and a truck, a roster. README-overlay.md is the learner's page
 # and lists the tables of each level; the tables stand in that order here.
+# README-traps.md is the teacher's: what is easy to get wrong, with the answers.
 #
 # The world (base.json): a wholesaler of coffee equipment in Portland, Oregon. 44
 # types; sales, warehouse, finance, support, field service and people share one set of
@@ -57,7 +59,7 @@
 #   roles__bound (each repeats a column or a hold), and engine__commitment,
 #   engine__decision and engine__pairing (0 rows).
 # - Not shipped, and in source.yaml: prospects, applicants, the old site cards, who was in
-#   which conversation, regions. In the published emit alone: outside_cause.
+#   which conversation, regions.
 # - department and job_role are two columns of dim_employee.
 # - origin stays out of every table.
 # - No measure a learner can work out: a customer's running balance, days to pay,
@@ -182,8 +184,7 @@ dimensional:
           description: >-
             The representative who looks after the customer now. Empty on a customer
             nobody looks after: an account that is closed, or one whose representative
-            has left and nobody has taken over yet. An inner join to `dim_employee`
-            drops those customers.
+            has left and nobody has taken over yet.
         - name: won_by_opportunity_id
           fk: {to: dim_opportunity, via: reference, path: [prop__won_from]}
           description: >-
@@ -239,8 +240,7 @@ dimensional:
           fk: {to: dim_product_category, via: reference, path: [prop__fits]}
           description: >-
             The kind of machine a part is for, or a service plan covers; empty on
-            a few generic parts and on everything else. A second key to the same table:
-            join `dim_product_category` once for each.
+            a few generic parts and on everything else. A second key to the same table.
         - name: list_price_cents
           from: prop__list_price
           description: >-
@@ -656,8 +656,7 @@ dimensional:
       scd: type2
       description: >-
         One version of one company policy, for as long as it stood. Five policies share the
-        table, so a column is empty on the policies it does not belong to. Read a policy as
-        it was on the day of the thing you judge by it.
+        table, so a column is empty on the policies it does not belong to.
       source: {grain: records, kind: policy}
       key: [policy_id, valid_from]
       columns:
@@ -956,8 +955,7 @@ dimensional:
         - name: balance_cents
           from: prop__amount_outstanding
           description: >-
-            What is still owed on it now, in cents. Falls when a payment is posted, a
-            credit note is written or the bill is written off.
+            What is still owed on it now, in cents.
         - name: aging_bucket_days
           from: prop__days_past_due
           description: >-
@@ -973,8 +971,7 @@ dimensional:
       role: fact
       description: >-
         One product on a bill. An order is on one bill and a line keeps its number, so
-        order_id and line_number find the same line in `fact_order_line`. Orders that were
-        called off, or whose last box has not left, have no bill yet, and bills carried over
+        order_id and line_number find the same line in `fact_order_line`. Bills carried over
         from before 2025-10-01 have no lines.
       source: {grain: records, kind: invoice_line}
       key: [invoice_id, line_number]
@@ -1005,8 +1002,7 @@ dimensional:
       role: fact
       description: >-
         One status of one bill in one of three processes that run side by side: collection
-        (the money), aging (in its terms or past due) and dunning (the reminders). Keep one
-        process, or a bill is counted three times.
+        (the money), aging (in its terms or past due) and dunning (the reminders).
       source: {grain: journey, kind: invoice, lifecycles: [collection, aging, dunning]}
       key: [invoice_id, process, began_at]
       columns:
@@ -1068,8 +1064,7 @@ dimensional:
     - name: fact_payment_application
       role: fact
       description: >-
-        How much of one payment went to one bill. A payment may cover several bills, and a
-        bill may take two payments.
+        How much of one payment went to one bill.
       source: {grain: records, kind: payment_application}
       key: [payment_id, invoice_id]
       columns:

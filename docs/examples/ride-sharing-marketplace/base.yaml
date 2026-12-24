@@ -1,11 +1,10 @@
 # ExportConfig: ride-sharing marketplace, base mode (the kind-shaped answer key)
 # =============================================================================
-# uv run fabulexa-forge export docs/examples/ride-sharing-marketplace/bundle docs/examples/ride-sharing-marketplace/base.yaml <out>.duckdb --fmt duckdb
+# fabulexa-forge export bundle base.yaml <out>.duckdb --fmt duckdb
+# (run from the folder this file is in, with the bundle in bundle/)
 #
-# Written from the 4a284c048 ride-sharing-marketplace emit's sidecar, its
-# ATLAS.md and the export-config skill. Every count below was queried on that
-# emit (row_census, or run.duckdb opened read-only).
-# Counts checked on composite fdd34de09 (base format 20): rows moved (composite #221: rider status, the surge rule); the counts below are of that emit.
+# Every count below was queried on the bundle (row_census in base.json, or
+# run.duckdb opened read-only).
 #
 # What it teaches: the answer key. Base mode reconstructs one flat table per
 # records kind at the tape's end: every tracked property carries its LATEST
@@ -36,11 +35,9 @@
 # ----------------
 #   EXCLUDE  nothing, so every kind ships, the engine kinds included.
 #            engine__decision ships empty: that it is empty is a fact of
-#            this world (it decides nothing; its events are the matches),
-#            and expected-empty.yaml allowlists it with its census line.
+#            this world (it decides nothing; its events are the matches).
 #            Base writes no membership-category table (a flat projection has
-#            no junctions), so the five empty collections reach no output
-#            and need no allowlist entry.
+#            no junctions), so the five empty collections reach no output.
 #   NAMES    every table takes the plural noun the source extract and the
 #            live feed use for the same rows: riders, drivers, zones,
 #            matches. An answer key read beside a student's extract uses the
@@ -65,8 +62,7 @@
 #            rider_pull, driver_pull); created_sim_time is the
 #            row's creation instant under the table's own word; each table's
 #            identity and integer key take domain names.
-#   ORIGIN   origin and origin_number are left out, as base does by default
-#            (docs/architecture/origin-columns.md).
+#   ORIGIN   origin and origin_number are left out, as base does by default.
 #   RENDER   date_of_birth is a %Y-%m-%d string on every rider and driver:
 #            rendered a DATE, as source does.
 #   KEEP     the columns the extract drops: the rider's propensity and the

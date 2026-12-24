@@ -1,6 +1,7 @@
 # ExportConfig: Cascade Coffee Supply, source mode (the app database)
 # =============================================================================
-# uv run fabulexa-forge export <emit_dir> docs/examples/cascade-coffee-supply/source.yaml <out>.duckdb --fmt duckdb
+# fabulexa-forge export bundle source.yaml <out>.duckdb --fmt duckdb
+# (run from the folder this file is in, with the bundle in bundle/)
 #
 # What it teaches: the operational systems the warehouse (dimensional.yaml) is
 # built from. Each thing is a row at its current state, who had what in hand are
@@ -15,8 +16,6 @@
 #   dim_order.sales_rep_id. A table's identity is `id`, the app-database idiom.
 # - keys: account, employee, order, invoice and support_case elect the
 #   presentation_id they mint; every other kind elects record_index.
-# - Every type of the world is a table but outside_cause; the two columns that point
-#   at it are left out with it. The published emit has them.
 # - A lifecycle's current state is one column, `status` for the one the thing is
 #   about. run__<L> is left out, and so are the lifecycles that are the machinery of a
 #   process the tables already show: the account's billing, paying, tier-review and

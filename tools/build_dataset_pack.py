@@ -6,8 +6,9 @@ venv (`uv run python tools/build_dataset_pack.py <name> --out DIR`), since it
 imports `open_emit`. Builds `<out>/<name>.tar.gz` from
 `docs/examples/<name>/`: `bundle/{run.duckdb,base.json,ATLAS.md}` plus the
 manifest entry's `configs` YAMLs (export, stream and corrupt configs) at the
-example directory's root, and every config-relative file an export config
-names (file supplements, `readme_overlay`).
+example directory's root, every config-relative file an export config
+names (file supplements, `readme_overlay`), and every `README-*.md` beside the
+configs, named by one or not (cascade-coffee-supply's README-traps.md).
 
 Print, never edit: the stamped fields (sha256, size_bytes,
 base_format_version) are printed as a paste-ready YAML fragment for the
@@ -53,6 +54,7 @@ if TYPE_CHECKING:
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _BUNDLE_FILES = ("run.duckdb", "base.json")
 _ATLAS_FILE = "ATLAS.md"
+_PAGES = "README-*.md"
 _FILE_MODE = 0o644
 _HASH_CHUNK_SIZE = 65536
 
@@ -205,6 +207,10 @@ def _packed_config_members(
     supplement and the config's `readme_overlay` resolves beside it, exactly
     as the CLI resolves them at export time; each is a member at its
     config-relative path, so the packed config runs from the extracted pack.
+    Every `README-*.md` beside the configs is a member too: a page no config
+    names (what a teacher reads and an export's README leaves out) reaches its
+    reader only here. The example's own `README.md` speaks of the repo and is
+    not packed.
 
     Args:
         entry: The authored manifest entry naming the configs.
@@ -213,7 +219,8 @@ def _packed_config_members(
     Returns:
         (archive path, source path) pairs, one per archive path: each config
         in the entry's authored order, then each of its supplement files in
-        declaration order, then its overlay. A file two configs name (one
+        declaration order, then its overlay; last the pages no config names.
+        A file two configs name (one
         overlay shared by `dimensional.yaml` and `base.yaml`) is one member.
         Determinism is unaffected — `_write_deterministic_archive` sorts
         members by path.
@@ -278,6 +285,8 @@ def _packed_config_members(
                     resolved_example_dir,
                 )
             )
+    for page in sorted(example_dir.glob(_PAGES)):
+        add(page.name, page)
     return list(members.items())
 
 
@@ -364,8 +373,8 @@ def build_pack(
     the entry's stamped fields (sha256, size_bytes, base_format_version) are
     ignored on read and recomputed. Archive layout: bundle/run.duckdb,
     bundle/base.json, bundle/ATLAS.md (with `atlas`), the configs
-    (export, stream, corrupt) at the archive root, and
-    (for an export config) any file supplement's source at its
+    (export, stream, corrupt) and the example's `README-*.md` pages at the
+    archive root, and (for an export config) any file supplement's source at its
     config-relative path — all member paths relative, no wrapper directory.
     Loaded through the loader its top-level shape names
     (`_packed_config_members`) — a config the loader refuses fails the build.

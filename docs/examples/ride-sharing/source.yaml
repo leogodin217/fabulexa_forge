@@ -1,11 +1,11 @@
 # ExportConfig: ride-sharing, source mode (the platform's app database)
 # =============================================================================
-# uv run fabulexa-forge export docs/examples/ride-sharing/bundle docs/examples/ride-sharing/source.yaml <out>.duckdb --fmt duckdb
+# fabulexa-forge export bundle source.yaml <out>.duckdb --fmt duckdb
+# (run from the folder this file is in, with the bundle in bundle/)
 #
-# Written from `fabulexa-forge init --mode source` on the 4a284c048 ride-sharing
-# emit, its ATLAS.md and the export-config skill. Every count below was first
-# queried on that emit (row_census, or run.duckdb opened read-only).
-# Counts checked on composite fdd34de09 (base format 20): rows moved (composite #221, 10,000 generated riders); the counts below are of that emit.
+# A first draft of a config like this one comes from `fabulexa-forge init bundle
+# --mode source`, and bundle/ATLAS.md describes the world. Every count below was queried
+# on the bundle (row_census in base.json, or run.duckdb opened read-only).
 #
 # What it teaches: a normalized app schema. The trip's own rider is a column
 # (each rider makes their own trips, numbered per rider), the pickup zone and
@@ -18,7 +18,7 @@
 # shares one dispatch queue, so when all six are busy a trip waits in
 # `matching` until a driver frees up. The atlas's headline is that wait.
 #
-# Source mode declares its own output shape (docs/architecture/source.md): each
+# Source mode declares its own output shape: each
 # `tables[]` entry is a state table (current state, one row per record) over a
 # `kind:`, or a junction over a `membership:`; `events:` is the one polymorphic
 # audit log. The shape here is the ride platform's operational database: its
@@ -43,8 +43,8 @@
 #   and junction id renders its target's key, so trips.rider_id joins
 #   riders.id and trip_drivers.trip_id joins trips.id.
 #
-# Tables (rows on fdd34de09)
-# --------------------------
+# Tables (rows in the bundle)
+# ---------------------------
 #   trips                  1,531  records__trip (completed 1,316, cancelled
 #                                 212, 3 underway at the horizon)
 #   riders                10,000  records__rider (1,406 with a trip)
@@ -61,11 +61,11 @@
 #   the trip's own link, fixed at creation), requested_at, ended_at and
 #   status (completed or cancelled, or on_trip on the 3 trips underway at the
 #   horizon). status is the trip lifecycle's state. Not shipped: the
-#   producer's own status property, which says the same on every trip and at
+#   trip's own status property, which says the same on every trip and at
 #   every change but never records `matching` (two status columns side by side
 #   would only differ by the wait); run__trip (1 on every trip: a trip runs its
 #   lifecycle once), origin and origin_number (which step of the simulation
-#   made the row; docs/architecture/origin-columns.md: a trip's place in its
+#   made the row: a trip's place in its
 #   rider's chain is the learner's ROW_NUMBER), and updated_at (equal to ended_at on every
 #   ended trip: nothing changes a trip after it ends). surge_tier and
 #   entered__trip are slice_only: source omits them with a notice.
@@ -107,7 +107,7 @@
 # - versions: the audit log of tracked changes, create and update rows: trip
 #   8,465 (1,531 creates; 5,406 status changes; 1,528 updates that
 #   end the trip, carrying active and deactivated_at), driver 1,009 (6
-#   creates; 1,003 busy changes). run__trip and the producer's status
+#   creates; 1,003 busy changes). run__trip and the trip's own status
 #   property are ignored, as on trips. Neither
 #   riders nor zones are audited: zones have no tracked property, and a
 #   rider's one, name, is written once at the start (10,000 history rows,
