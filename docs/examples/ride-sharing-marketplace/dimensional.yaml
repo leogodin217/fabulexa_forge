@@ -172,7 +172,7 @@
 #   not the whole wait, which starts at the request.
 # - The pressures do not show every surge. A zone with no available driver
 #   surges even when nobody waits, and then both pressures read 1.0:
-#   of Downtown's 53 pulled hours only 13 have demand pressure above supply
+#   of Downtown's 53 boosted hours only 13 have demand pressure above supply
 #   (Midtown 41 of 115, Riverside 43 of 139). The multipliers say when a zone
 #   surges.
 # - idle is not the end of a rider: the restart may recycle it into a new

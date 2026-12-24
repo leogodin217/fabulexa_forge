@@ -1684,8 +1684,8 @@ SELECT bool_and(m.milestone IN ('pre_op_assessment', 'surgery_performed')) AND c
 FROM dimensional.fact_procedure JOIN dimensional.fact_surgical_pathway m USING (event_id);
 
 -- @ dimensional.yaml
--- > {one row per operation, with the theatre it used}.
-SELECT count(*) = count(theatre_id) AND count(*) = (SELECT count(DISTINCT (patient_id, pathway_number))
+-- > {One row per operation, with the patient and the theatre it used}.
+SELECT count(*) = count(theatre_id) AND count(*) = count(patient_id) AND count(*) = (SELECT count(DISTINCT (patient_id, pathway_number))
   FROM dimensional.fact_surgical_pathway WHERE milestone = 'surgery_performed')
 FROM dimensional.fact_operation;
 

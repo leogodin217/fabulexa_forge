@@ -284,7 +284,7 @@ the table's heading.
 - **Selected rows.** A table whose `where` or `state` selects rows says that it leaves some
   records out. The change log says, when any one of its sources is filtered, that at least one
   `item_type` covers only the records that meet a condition: it does not say that records are
-  missing, since two filtered sources may cover a kind between them (security-logs' managed
+  missing, since two filtered sources may cover a kind between them (security-logs' named
   and fleet hosts are every host). Every other table leaves the line
   out where the author describes it: the line names no condition, and a condition put into
   words from the plan would name the emit's columns and ids (`prop__service` is not

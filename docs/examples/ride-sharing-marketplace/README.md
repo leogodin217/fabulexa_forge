@@ -209,7 +209,7 @@ Result:
 The zone that surges most is the zone that matches least: Riverside's riders
 outrun its drivers more than three times as long as Downtown's. That is not
 all of the surge. A zone with no free driver surges even when nobody waits,
-and then both pressures read 1.0: the multipliers below are off 1.0 for 53
+and then both pressures read 1.0: the multipliers below are at work for 53
 hours in Downtown, 115 in Midtown and 139 in Riverside, about three to four
 times the hours the pressures show. The pressures say why a zone surges; the
 multipliers say when.
@@ -230,13 +230,13 @@ select zone_name,
        round(riders / sum(riders) over (), 3) as rider_share_made,
        driver_share,
        round(drivers / sum(drivers) over (), 3) as driver_share_made,
-       pulled_hours
+       boosted_hours
 from dim_zone
 join (select pickup_zone_id as zone_id, count(*) as riders from dim_rider group by 1) using (zone_id)
 join (select base_zone_id as zone_id, count(*) as drivers from dim_driver group by 1) using (zone_id)
 join (select zone_id,
              round(sum(epoch(coalesce(exited_at, timestamp '2026-02-08') - entered_at))
-                   filter (where cast(driver_logon_multiplier as double) > 1) / 3600, 1) as pulled_hours
+                   filter (where cast(driver_logon_multiplier as double) > 1) / 3600, 1) as boosted_hours
       from fact_zone_driver_logon_multiplier
       group by 1) using (zone_id)
 order by zone_name;
@@ -244,14 +244,14 @@ order by zone_name;
 
 Result:
 
-| zone_name | rider_share | rider_share_made | driver_share | driver_share_made | pulled_hours |
+| zone_name | rider_share | rider_share_made | driver_share | driver_share_made | boosted_hours |
 |---|---:|---:|---:|---:|---:|
 | Downtown | 0.4 | 0.411 | 0.4 | 0.372 | 53.0 |
 | Midtown | 0.35 | 0.352 | 0.35 | 0.361 | 115.0 |
 | Riverside | 0.25 | 0.237 | 0.25 | 0.267 | 139.0 |
 
-Riverside, pulled longest, made fewer riders and more drivers than its
-share; Downtown, pulled least, the reverse.
+Riverside, boosted longest, made fewer riders and more drivers than its
+share; Downtown, boosted least, the reverse.
 
 Where do the deserts come from? A trip leaves its driver in the rider's
 drop-off zone, and not every driver goes straight home. `fact_driver_zone`

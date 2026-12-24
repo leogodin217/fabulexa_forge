@@ -186,7 +186,7 @@ on a corrupted bundle's export without counting it
   customer and an order alike, so any entry stated there would pair wrong rows. An entry
   with a warning on it would put the trap in the manifest.
 - **An item type points at the table that selects alike.** Pointing each item type at every
-  table of its kind sends a reader of security-logs' `managed_host` changes to `fleet_hosts`,
+  table of its kind sends a reader of security-logs' `named_host` changes to `fleet_hosts`,
   which holds none of them, and calls a complete join partial. Proving any two selections
   disjoint would need a predicate solver; equal selections cover what people write. A
   published config whose log and tables split a kind along different lines would reopen this.

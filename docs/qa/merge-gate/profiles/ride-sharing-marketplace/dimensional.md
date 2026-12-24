@@ -14,8 +14,8 @@
 | fact_rider_loyalty | 4897 | 5 | 2454 |
 | fact_rider_state_history | 36337 | 5 | 2454 |
 | fact_zone_demand_pressure | 206 | 5 | 3 |
-| fact_zone_driver_pull | 447 | 5 | 3 |
-| fact_zone_rider_pull | 447 | 5 | 3 |
+| fact_zone_driver_logon_multiplier | 447 | 5 | 3 |
+| fact_zone_rider_signup_multiplier | 447 | 5 | 3 |
 | fact_zone_supply_pressure | 1409 | 5 | 3 |
 
 ## Signatures
@@ -27,8 +27,8 @@
 - fact_rider_loyalty: 4897 rows over 2454 distinct rider_id
 - fact_rider_state_history: 36337 rows over 2454 distinct rider_id
 - fact_zone_demand_pressure: 206 rows over 3 distinct zone_id
-- fact_zone_driver_pull: 447 rows over 3 distinct zone_id
-- fact_zone_rider_pull: 447 rows over 3 distinct zone_id
+- fact_zone_driver_logon_multiplier: 447 rows over 3 distinct zone_id
+- fact_zone_rider_signup_multiplier: 447 rows over 3 distinct zone_id
 - fact_zone_supply_pressure: 1409 rows over 3 distinct zone_id
 
 ## Columns over 30 % NULL

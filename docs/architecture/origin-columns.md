@@ -50,7 +50,7 @@ config's tables).
 - **The bundle.** A dataset pack ships the published bundle beside the configs, so
   whoever opens `run.duckdb` reads `origin`. Known and accepted (owner, 2026-12-21).
 - **Selecting rows by origin.** `where: {origin: …}` in every mode reads the column and
-  shows none: security-logs splits its hosts into `managed_hosts` and `fleet_hosts` so.
+  shows none: security-logs splits its hosts into `named_hosts` and `fleet_hosts` so.
 - **Tier-1 playback.** `open_playback` is a player's raw view of the bundle, not an
   export: its `identity` surfaces include both columns by default
   ([`playback.md`](playback.md) § tier 1).

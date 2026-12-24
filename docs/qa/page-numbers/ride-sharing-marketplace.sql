@@ -416,7 +416,7 @@ FROM surge_hours JOIN by_zone USING (zone_name);
 
 -- @ README.md
 -- > {A zone with no free driver surges even when nobody waits, and then both pressures read 1.0}: the
---   multipliers below are off 1.0 for {} hours in Downtown, {} in Midtown and {} in Riverside, {about three to four
+--   multipliers below are at work for {} hours in Downtown, {} in Midtown and {} in Riverside, {about three to four
 --   times the hours the pressures show}.
 SELECT
   (SELECT bool_and(driver_logon_multiplier > 1) FILTER (WHERE drivers = 0 AND riders = 0)
@@ -441,7 +441,7 @@ SELECT min(rider_signup_multiplier) < 1 AND max(rider_signup_multiplier) = 1, ma
 FROM surge;
 
 -- @ README.md
--- > {Riverside, pulled longest, made fewer riders and more drivers than its share}; {Downtown, pulled
+-- > {Riverside, boosted longest, made fewer riders and more drivers than its share}; {Downtown, boosted
 --   least, the reverse}.
 SELECT arg_max(zone_name, pulled) = 'Riverside'
     AND bool_and(riders < rider_share AND drivers > driver_share) FILTER (WHERE zone_name = 'Riverside'),
