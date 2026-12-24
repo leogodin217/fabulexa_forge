@@ -215,14 +215,14 @@ pathway_number)` plus the `pathway_type` its milestones belong to.
    | WARD_006 | 2025-12-15 | 8 | 8 | 100.0 |
    | WARD_002 | 2025-12-16 | 8 | 8 | 100.0 |
 
-9. **Theatre utilisation** — `fact_theatre_session` rows per theatre per
-   `fact_theatre_session.used_date_key` against
+9. **Theatre utilisation** — `fact_operation` rows per theatre per
+   `fact_operation.used_date_key` against
    `dim_theatre.sessions_per_day`.
-10. **Casemix income** — `dim_procedure.tariff` × performed procedures:
+10. **Casemix income** — `dim_procedure.tariff_gbp` × performed procedures:
     `fact_surgical_pathway.procedure_id` joined to `dim_procedure`, keeping
     `milestone = 'surgery_performed'` only (see the traps).
 11. **Bed-day cost** — stay-interval days (`assigned_at` to `left_at`, or
-    the extract's end) × `dim_ward.cost_per_bed_day`.
+    the extract's end) × `dim_ward.cost_per_bed_day_gbp`.
 12. **Inequalities stratification** — `dim_patient.imd_decile` (1 most
     deprived … 10 least), quintile = `ceil(imd_decile / 2.0)`.
     The decile is constant per patient, but read it through the as-of join
@@ -261,11 +261,11 @@ metric) is unique, so set-diff verification against a known-good pack works row-
   of the consultant holding the patient at the event's instant
   (`fact_consultant_allocation` interval join on `patient_id`,
   `allocated_at <= instant AND (released_at IS NULL OR instant <
-  released_at)`, then `dim_consultant.main_specialty`), `unattributed` when
+  released_at)`, then `dim_consultant.main_specialty_code`), `unattributed` when
   no hold covers it. Families with a native specialty surface
   (`dim_procedure`, `dim_diagnostic_test`, `dim_ward`,
   `dim_outpatient_clinic`, `dim_cancer_clinic`, `dim_operating_list`,
-  `dim_specialty_queue` all carry `main_specialty`) may use their own; the reference query documents
+  `dim_specialty_queue` all carry `main_specialty_code`) may use their own; the reference query documents
   which rule each family uses. Specialties are NHS treatment-function codes
   held as text (`'110'`, `'180'`, `'300'`, `'301'`, `'320'`, `'340'`,
   `'501'`). Obstetrics (`'501'`) has consultants and a
@@ -411,7 +411,7 @@ December 2025.
 
 ```sql
 -- on the dimensional.yaml export
-SELECT q.waiting_for, q.main_specialty, w.allocation_reason,
+SELECT q.waiting_for, q.main_specialty_code, w.allocation_reason,
        count(*) AS waits,
        round(median(epoch(w.left_at - w.enqueued_at)) / 3600, 1) AS median_hours,
        round(max(epoch(w.left_at - w.enqueued_at)) / 3600, 1) AS longest_hours,
@@ -425,7 +425,7 @@ ORDER BY waits DESC;
 
 Result:
 
-| waiting_for | main_specialty | allocation_reason | waits | median_hours | longest_hours | winter_waits |
+| waiting_for | main_specialty_code | allocation_reason | waits | median_hours | longest_hours | winter_waits |
 |---|---|---|---:|---:|---:|---:|
 | consultant | 300 | inpatient_admission | 23 | 24.2 | 94.4 | 9 |
 | consultant | 300 | operation | 10 | 62.0 | 92.0 | 3 |
@@ -522,7 +522,7 @@ admission wait's delay is a whole number of them.
   `milestone` per pass.
 - **An operation is two milestone rows.** Each operation records two
   `surgery_performed` events at one instant, one naming the procedure
-  (`fact_procedure`) and one the theatre (`fact_theatre_session`), and each
+  (`fact_procedure`) and one the theatre (`fact_operation`), and each
   pre-op assessment two `pre_op_assessment` events: 3,494
   `surgery_performed` rows are 1,747 operations. Count distinct
   `(patient_id, pathway_number)` for operations. The filled key tells the

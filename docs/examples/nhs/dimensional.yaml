@@ -59,7 +59,7 @@
 #   obstetrics' 501 among them) and one per ward specialty (5), each by `priority`. dim_specialty_queue
 #   names each by what its patients wait for and the specialty that shares them. The
 #   capacity__queue reference on consultant and ward is stamped once at
-#   creation and adds nothing main_specialty does not say: left off the dims.
+#   creation and adds nothing main_specialty_code does not say: left off the dims.
 # - Waits: engine__queue.waiters (42 rows) is fact_specialty_queue_wait, one row
 #   per patient who found every consultant or bed of a specialty taken. It is
 #   thin, and only half of it is winter pressure (21 waits start in November
@@ -154,15 +154,15 @@
 # | fact_medication_administration  | kept    | 5,889  | admitted_meds bindings, up to several per decision |
 # | fact_diagnostic_test            | kept    | 10,585 | dx_test bindings on order (5,295) and test (5,290) |
 # | fact_procedure                  | kept    | 3,623  | surgery_procedure bindings on pre-op (1,876) and operation (1,747) |
-# | fact_theatre_session            | kept    | 1,747  | surgery_theatre bindings |
-# | fact_booking                    | kept    | 9,580  | one row per booking; book_id becomes three fks, one per book type |
+# | fact_theatre_session            | renamed | 1,747  | fact_operation: one row per operation (surgery_theatre bindings) |
+# | fact_booking                    | kept    | 9,580  | one row per booking; diary_id becomes three fks, one per diary type |
 # | fact_consultant_allocation      | kept    | 13,130 | consultant.capacity__holders: one row per hold |
 # | fact_consultant_caseload        | kept    | 26,047 | consultant.capacity__allocated intervals |
 # | fact_hai_status                 | kept    | 15,445 | patient.hai_status intervals |
 # | fact_patient_status             | kept    | 46,614 | patient.status intervals |
 # | fact_pathway_state              | kept    | 187,135 | the journey grain over the nine lifecycles; episode_id becomes (patient_id, pathway_type, pathway_number) |
 #
-# Kept 30, renamed 1, dropped 0. New, with no old name: dim_specialty_queue
+# Kept 29, renamed 2, dropped 0. New, with no old name: dim_specialty_queue
 # (12) and fact_specialty_queue_wait (42), the queues and the waits, and
 # dim_clinical_event (119,757), one row per event.
 #
@@ -202,7 +202,7 @@
 #     dim_cancer_clinic: the 62-day cancer standard (referral to the state
 #     treatment_started), the 31-day one (from the decision to treat) and the
 #     two-week wait (a standard until 1 October 2023)
-#   fact_surgical_pathway, fact_procedure, fact_theatre_session,
+#   fact_surgical_pathway, fact_procedure, fact_operation,
 #     dim_operating_list: referral-to-treatment for surgery, theatre use, tariff
 #   fact_consultant_allocation, fact_consultant_caseload: consultant
 #     utilisation against case_capacity
@@ -278,7 +278,7 @@ dimensional:
       columns:
         - {name: consultant_id, from: presentation_id}
         - {name: consultant_code, from: prop__entity_code}
-        - {name: main_specialty, from: prop__main_specialty}
+        - {name: main_specialty_code, from: prop__main_specialty}
         - {name: grade, from: prop__grade}
         - {name: quality_rating, from: prop__quality_rating}
         - name: case_capacity
@@ -294,10 +294,12 @@ dimensional:
         - {name: ward_id, from: presentation_id}
         - {name: ward_code, from: prop__entity_code}
         - {name: name, from: prop__name}
-        - {name: main_specialty, from: prop__main_specialty}
+        - {name: main_specialty_code, from: prop__main_specialty}
         - {name: ward_type, from: prop__ward_type}
         - {name: total_beds, from: prop__total_beds}
-        - {name: cost_per_bed_day, from: prop__cost_per_bed_day}
+        - name: cost_per_bed_day_gbp
+          from: prop__cost_per_bed_day
+          description: "Cost of one occupied bed for one day on this ward, in pounds."
         - {name: site_code, from: prop__site_code}
 
     - name: dim_theatre
@@ -309,7 +311,7 @@ dimensional:
         - {name: theatre_id, from: presentation_id}
         - {name: theatre_code, from: prop__entity_code}
         - {name: name, from: prop__name}
-        - {name: main_specialty, from: prop__main_specialty}
+        - {name: main_specialty_code, from: prop__main_specialty}
         - {name: theatre_specialty, from: prop__theatre_specialty}
         - {name: sessions_per_day, from: prop__sessions_per_day}
 
@@ -322,10 +324,12 @@ dimensional:
         - {name: diagnostic_test_id, from: presentation_id}
         - {name: test_code, from: prop__entity_code}
         - {name: name, from: prop__name}
-        - {name: main_specialty, from: prop__main_specialty}
+        - {name: main_specialty_code, from: prop__main_specialty}
         - {name: test_type, from: prop__test_type}
         - {name: turnaround_days, from: prop__turnaround_days}
-        - {name: cost, from: prop__cost}
+        - name: cost_gbp
+          from: prop__cost
+          description: "Cost of performing the test, in pounds."
 
     - name: dim_procedure
       role: dim
@@ -336,10 +340,12 @@ dimensional:
         - {name: procedure_id, from: presentation_id}
         - {name: opcs4_code, from: prop__entity_code}
         - {name: name, from: prop__name}
-        - {name: main_specialty, from: prop__main_specialty}
+        - {name: main_specialty_code, from: prop__main_specialty}
         - {name: specialty_group, from: prop__specialty_group}
         - {name: hrg_code, from: prop__hrg_code}
-        - {name: tariff, from: prop__tariff}
+        - name: tariff_gbp
+          from: prop__tariff
+          description: "National tariff price for the procedure's HRG, in pounds."
         - {name: complexity, from: prop__complexity}
 
     - name: dim_medication
@@ -351,7 +357,7 @@ dimensional:
         - {name: medication_id, from: presentation_id}
         - {name: medication_code, from: prop__entity_code}
         - {name: name, from: prop__name}
-        - {name: main_specialty, from: prop__main_specialty}
+        - {name: main_specialty_code, from: prop__main_specialty}
         - {name: specialty_group, from: prop__specialty_group}
         - {name: drug_class, from: prop__drug_class}
 
@@ -363,7 +369,7 @@ dimensional:
       key: [outpatient_clinic_id]
       columns:
         - {name: outpatient_clinic_id, from: record_index}
-        - {name: main_specialty, from: prop__main_specialty}
+        - {name: main_specialty_code, from: prop__main_specialty}
 
     - name: dim_cancer_clinic
       role: dim
@@ -373,7 +379,7 @@ dimensional:
       key: [cancer_clinic_id]
       columns:
         - {name: cancer_clinic_id, from: record_index}
-        - {name: main_specialty, from: prop__main_specialty}
+        - {name: main_specialty_code, from: prop__main_specialty}
 
     - name: dim_operating_list
       role: dim
@@ -383,7 +389,7 @@ dimensional:
       key: [operating_list_id]
       columns:
         - {name: operating_list_id, from: record_index}
-        - {name: main_specialty, from: prop__main_specialty}
+        - {name: main_specialty_code, from: prop__main_specialty}
 
     - name: dim_specialty_queue
       role: dim
@@ -396,9 +402,9 @@ dimensional:
         - name: waiting_for
           from: prop__serves
           description: "What its patients wait for: consultant (a consultant of the specialty) or ward (a bed on a ward of the specialty)."
-        - name: main_specialty
+        - name: main_specialty_code
           from: prop__shared__main_specialty
-          description: "The specialty whose consultants or wards share this queue; joins dim_consultant.main_specialty or dim_ward.main_specialty."
+          description: "Code of the specialty whose consultants or wards share this queue; joins dim_consultant.main_specialty_code or dim_ward.main_specialty_code."
         - name: priority_rule
           from: prop__discipline
           description: "The order waiting patients are taken in: priority (sickest first)."
@@ -635,9 +641,9 @@ dimensional:
         - {name: recorded_at, derived: {timestamp: {source: joined_sim_time}}}
         - {name: recorded_date_key, date_ref: {source: joined_sim_time}}
 
-    - name: fact_theatre_session
+    - name: fact_operation
       role: fact
-      description: "Theatre use: one row per operation, with the theatre it used."
+      description: "One row per operation, with the patient and the theatre it used."
       source:
         grain: membership
         kind: engine__decision

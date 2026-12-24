@@ -6,7 +6,7 @@ CREATE VIEW bookings AS
 SELECT b.*, year(requested_at) AS asked_in,
   CASE WHEN outpatient_clinic_id IS NOT NULL THEN 'outpatient_clinic'
     WHEN cancer_clinic_id IS NOT NULL THEN 'cancer_clinic' ELSE 'operating_list' END AS book,
-  coalesce(o.main_specialty, c.main_specialty, l.main_specialty) AS specialty,
+  coalesce(o.main_specialty_code, c.main_specialty_code, l.main_specialty_code) AS specialty,
   epoch(opening_at - requested_at) / 86400 AS wait_days
 FROM dimensional.fact_booking b
 LEFT JOIN dimensional.dim_outpatient_clinic o USING (outpatient_clinic_id)
@@ -15,7 +15,7 @@ LEFT JOIN dimensional.dim_operating_list l USING (operating_list_id);
 
 -- Respiratory medicine's extra sessions, one row per book, with the day they begin.
 CREATE VIEW extra_sessions AS
-SELECT book, c.main_specialty, make_timestamp(window_start // 1000) + INTERVAL 19358 DAY AS begins,
+SELECT book, c.main_specialty_code, make_timestamp(window_start // 1000) + INTERVAL 19358 DAY AS begins,
   make_timestamp(window_end // 1000) + INTERVAL 19358 DAY AS ends
 FROM (
   SELECT 'outpatient_clinic' AS book, record_id, elem__window_start AS window_start,
@@ -26,7 +26,7 @@ FROM (
   UNION ALL SELECT 'operating_list', record_id, elem__window_start, elem__window_end
   FROM bundle.membership__operating_list__booking__supply_modulations
 ) m JOIN (
-  SELECT record_id, prop__main_specialty AS main_specialty FROM bundle.records__outpatient_clinic
+  SELECT record_id, prop__main_specialty AS main_specialty_code FROM bundle.records__outpatient_clinic
   UNION ALL SELECT record_id, prop__main_specialty FROM bundle.records__cancer_clinic
   UNION ALL SELECT record_id, prop__main_specialty FROM bundle.records__operating_list
 ) c USING (record_id);
@@ -83,17 +83,17 @@ WHERE (defect ->> 'class') = 'duplicate_row';
 -- Each wait for a bed: the beds of the specialty's wards, and how many were taken as it began.
 CREATE VIEW bed_waits AS
 SELECT w.enqueued_at,
-  (SELECT sum(total_beds) FROM dimensional.dim_ward d WHERE d.main_specialty = q.main_specialty)
+  (SELECT sum(total_beds) FROM dimensional.dim_ward d WHERE d.main_specialty_code = q.main_specialty_code)
     AS beds,
   (SELECT count(*) FROM dimensional.fact_ward_stay s JOIN dimensional.dim_ward d USING (ward_id)
-    WHERE d.main_specialty = q.main_specialty AND s.assigned_at <= w.enqueued_at
+    WHERE d.main_specialty_code = q.main_specialty_code AND s.assigned_at <= w.enqueued_at
       AND (s.left_at IS NULL OR s.left_at > w.enqueued_at)) AS taken
 FROM dimensional.fact_specialty_queue_wait w
 JOIN dimensional.dim_specialty_queue q USING (specialty_queue_id) WHERE q.waiting_for = 'ward';
 
 -- Each consultant's caseload intervals, the open ones closed at the end of the data.
 CREATE VIEW caseloads AS
-SELECT f.*, c.main_specialty, c.case_capacity, coalesce(exited_at, TIMESTAMP '2025-12-31') AS ended_at,
+SELECT f.*, c.main_specialty_code, c.case_capacity, coalesce(exited_at, TIMESTAMP '2025-12-31') AS ended_at,
   epoch(coalesce(exited_at, TIMESTAMP '2025-12-31') - entered_at) AS held_for
 FROM dimensional.fact_consultant_caseload f JOIN dimensional.dim_consultant c USING (consultant_id);
 
@@ -102,7 +102,7 @@ CREATE VIEW consultant_waits AS
 SELECT w.enqueued_at, sum(c.case_capacity) AS capacity, sum(c.caseload) AS carried
 FROM dimensional.fact_specialty_queue_wait w
 JOIN dimensional.dim_specialty_queue q USING (specialty_queue_id)
-JOIN caseloads c ON c.main_specialty = q.main_specialty AND c.entered_at <= w.enqueued_at
+JOIN caseloads c ON c.main_specialty_code = q.main_specialty_code AND c.entered_at <= w.enqueued_at
   AND c.ended_at > w.enqueued_at
 WHERE q.waiting_for = 'consultant' GROUP BY w.specialty_queue_id, w.sequence_number, w.enqueued_at;
 
@@ -153,11 +153,11 @@ SELECT
   (SELECT count(*) FROM dimensional.dim_ward),
   (SELECT bool_and(queues = 1) AND count(DISTINCT queue) = count(*) AND bool_and(in_priority)
     FROM (
-      SELECT u.main_specialty, resource, count(DISTINCT specialty_queue_id) AS queues,
+      SELECT u.main_specialty_code, resource, count(DISTINCT specialty_queue_id) AS queues,
         min(specialty_queue_id) AS queue, bool_and(q.priority_rule = 'priority') AS in_priority
       FROM (
-        SELECT 'consultant' AS resource, main_specialty, specialty_queue_id FROM source.consultants
-        UNION ALL SELECT 'ward', main_specialty, specialty_queue_id FROM source.wards
+        SELECT 'consultant' AS resource, main_specialty_code, specialty_queue_id FROM source.consultants
+        UNION ALL SELECT 'ward', main_specialty_code, specialty_queue_id FROM source.wards
       ) u JOIN source.specialty_queues q ON q.id = specialty_queue_id
       GROUP BY ALL));
 
@@ -769,17 +769,17 @@ FROM caseloads;
 --   specialty {}, whose {} consultants carry {one or two patients each}).
 SELECT
   (SELECT count(*) > 0 FROM caseloads a WHERE a.caseload = a.case_capacity AND NOT EXISTS (
-    FROM caseloads b WHERE b.main_specialty = a.main_specialty AND b.consultant_id <> a.consultant_id
+    FROM caseloads b WHERE b.main_specialty_code = a.main_specialty_code AND b.consultant_id <> a.consultant_id
       AND b.entered_at <= a.entered_at AND b.ended_at > a.entered_at AND b.caseload > 0)),
-  count(DISTINCT main_specialty) FILTER (WHERE caseload >= case_capacity),
-  count(DISTINCT main_specialty),
+  count(DISTINCT main_specialty_code) FILTER (WHERE caseload >= case_capacity),
+  count(DISTINCT main_specialty_code),
   count(*) FILTER (WHERE caseload >= case_capacity),
-  count(*) FILTER (WHERE caseload >= case_capacity AND main_specialty = '300'),
-  (SELECT main_specialty FROM caseloads WHERE caseload >= case_capacity
+  count(*) FILTER (WHERE caseload >= case_capacity AND main_specialty_code = '300'),
+  (SELECT main_specialty_code FROM caseloads WHERE caseload >= case_capacity
     GROUP BY 1 ORDER BY count(*) DESC LIMIT 1),
-  count(DISTINCT consultant_id) FILTER (WHERE main_specialty = '300'),
-  min(case_capacity) FILTER (WHERE main_specialty = '300') = 1
-    AND max(case_capacity) FILTER (WHERE main_specialty = '300') = 2
+  count(DISTINCT consultant_id) FILTER (WHERE main_specialty_code = '300'),
+  min(case_capacity) FILTER (WHERE main_specialty_code = '300') = 1
+    AND max(case_capacity) FILTER (WHERE main_specialty_code = '300') = 2
 FROM caseloads;
 
 -- @ README-overlay.md
@@ -787,9 +787,9 @@ FROM caseloads;
 --   specialty is full}, and {that happens only in specialty 300} (see the waits below).
 SELECT
   (SELECT count(*) > 0 AND bool_and(carried = capacity) FROM consultant_waits),
-  (SELECT list(DISTINCT main_specialty) = ['300'] FROM (
-    SELECT c.main_specialty, c.entered_at, sum(o.caseload) AS carried, sum(o.case_capacity) AS capacity
-    FROM caseloads c JOIN caseloads o ON o.main_specialty = c.main_specialty
+  (SELECT list(DISTINCT main_specialty_code) = ['300'] FROM (
+    SELECT c.main_specialty_code, c.entered_at, sum(o.caseload) AS carried, sum(o.case_capacity) AS capacity
+    FROM caseloads c JOIN caseloads o ON o.main_specialty_code = c.main_specialty_code
       AND o.entered_at <= c.entered_at AND o.ended_at > c.entered_at
     GROUP BY ALL HAVING carried >= capacity));
 
@@ -807,9 +807,9 @@ FROM dimensional.dim_date;
 
 -- @ README-overlay.md
 -- > (`dim_procedure`, `dim_diagnostic_test`, `dim_ward`, `dim_outpatient_clinic`,
---   `dim_cancer_clinic`, `dim_operating_list`, `dim_specialty_queue` {all carry `main_specialty`})
+--   `dim_cancer_clinic`, `dim_operating_list`, `dim_specialty_queue` {all carry `main_specialty_code`})
 SELECT count(*) = 7 FROM duckdb_columns()
-WHERE database_name = 'dimensional' AND column_name = 'main_specialty'
+WHERE database_name = 'dimensional' AND column_name = 'main_specialty_code'
   AND table_name IN ('dim_procedure', 'dim_diagnostic_test', 'dim_ward', 'dim_outpatient_clinic',
     'dim_cancer_clinic', 'dim_operating_list', 'dim_specialty_queue');
 
@@ -818,19 +818,19 @@ WHERE database_name = 'dimensional' AND column_name = 'main_specialty'
 --   (`'501'`) has {consultants and a consultant queue but no ward, clinic or operating list of its
 --   own}: {its patients' beds, clinics and operating lists are general medicine's (`'300'`)}.
 SELECT
-  (SELECT list(DISTINCT main_specialty ORDER BY main_specialty)
+  (SELECT list(DISTINCT main_specialty_code ORDER BY main_specialty_code)
       = ['110', '180', '300', '301', '320', '340', '501'] FROM dimensional.dim_consultant),
   (SELECT list(DISTINCT waiting_for) = ['consultant'] FROM dimensional.dim_specialty_queue
-      WHERE main_specialty = '501')
+      WHERE main_specialty_code = '501')
     AND (SELECT count(*) = 0 FROM (
-      SELECT main_specialty FROM dimensional.dim_ward
-      UNION ALL SELECT main_specialty FROM dimensional.dim_outpatient_clinic
-      UNION ALL SELECT main_specialty FROM dimensional.dim_cancer_clinic
-      UNION ALL SELECT main_specialty FROM dimensional.dim_operating_list)
-      WHERE main_specialty = '501'),
+      SELECT main_specialty_code FROM dimensional.dim_ward
+      UNION ALL SELECT main_specialty_code FROM dimensional.dim_outpatient_clinic
+      UNION ALL SELECT main_specialty_code FROM dimensional.dim_cancer_clinic
+      UNION ALL SELECT main_specialty_code FROM dimensional.dim_operating_list)
+      WHERE main_specialty_code = '501'),
   (SELECT count(DISTINCT place) = 4 AND bool_and(specialty = '300') FROM (
     SELECT book AS place, specialty, patient_id FROM bookings
-    UNION ALL SELECT 'ward', main_specialty, patient_id
+    UNION ALL SELECT 'ward', main_specialty_code, patient_id
     FROM dimensional.fact_ward_stay JOIN dimensional.dim_ward USING (ward_id))
     JOIN source.patients p ON p.id = patient_id WHERE p.primary_condition = 'obstetric');
 
@@ -908,7 +908,7 @@ SELECT
   (SELECT count(*) = 0 FROM bed_waits WHERE taken < beds)
     AND (SELECT count(*) = 0 FROM dimensional.fact_ward_stay s
       JOIN dimensional.dim_ward w USING (ward_id) JOIN source.patients p ON p.id = s.patient_id
-      WHERE w.main_specialty <> CASE p.primary_condition WHEN 'ortho' THEN '110'
+      WHERE w.main_specialty_code <> CASE p.primary_condition WHEN 'ortho' THEN '110'
         WHEN 'GI' THEN '301' WHEN 'cardiac' THEN '320' WHEN 'neuro' THEN '300'
         WHEN 'obstetric' THEN '300' ELSE '340' END),
   (SELECT count(*) = 0 FROM dimensional.fact_ward_stay s ANTI JOIN dimensional.fact_pathway_state p
@@ -940,7 +940,7 @@ SELECT (SELECT count(*) FROM dimensional.fact_ward_stay),
 --   consultant or every bed of their specialty taken waits in that queue}, {sickest first}
 -- No patient left the queue while a patient of higher priority went on waiting in it.
 SELECT
-  (SELECT count(*) = count(DISTINCT (waiting_for, main_specialty))
+  (SELECT count(*) = count(DISTINCT (waiting_for, main_specialty_code))
     FROM dimensional.dim_specialty_queue),
   (SELECT count(*) FROM dimensional.dim_specialty_queue),
   (SELECT count(*) > 0 AND bool_and(taken = beds) FROM bed_waits)
@@ -1005,16 +1005,16 @@ FROM w;
 -- > Specialty {}'s consultants make {} of the waits: {} admitted patients waiting to be triaged in
 --   (a median {} hours, the longest {}) and {} on the day of surgery (median {}, longest {}). {The 9
 --   bed waits are all on specialty 340's wards} (median {} hours).
-SELECT min(main_specialty) FILTER (WHERE waiting_for = 'consultant'),
-  count(*) FILTER (WHERE waiting_for = 'consultant' AND main_specialty = '300'),
-  count(*) FILTER (WHERE main_specialty = '300' AND allocation_reason = 'inpatient_admission'),
-  median(hours) FILTER (WHERE main_specialty = '300' AND allocation_reason = 'inpatient_admission'),
-  max(hours) FILTER (WHERE main_specialty = '300' AND allocation_reason = 'inpatient_admission'),
-  count(*) FILTER (WHERE main_specialty = '300' AND allocation_reason = 'operation'),
-  median(hours) FILTER (WHERE main_specialty = '300' AND allocation_reason = 'operation'),
-  max(hours) FILTER (WHERE main_specialty = '300' AND allocation_reason = 'operation'),
+SELECT min(main_specialty_code) FILTER (WHERE waiting_for = 'consultant'),
+  count(*) FILTER (WHERE waiting_for = 'consultant' AND main_specialty_code = '300'),
+  count(*) FILTER (WHERE main_specialty_code = '300' AND allocation_reason = 'inpatient_admission'),
+  median(hours) FILTER (WHERE main_specialty_code = '300' AND allocation_reason = 'inpatient_admission'),
+  max(hours) FILTER (WHERE main_specialty_code = '300' AND allocation_reason = 'inpatient_admission'),
+  count(*) FILTER (WHERE main_specialty_code = '300' AND allocation_reason = 'operation'),
+  median(hours) FILTER (WHERE main_specialty_code = '300' AND allocation_reason = 'operation'),
+  max(hours) FILTER (WHERE main_specialty_code = '300' AND allocation_reason = 'operation'),
   count(*) FILTER (WHERE waiting_for = 'ward') = 9
-    AND bool_and(main_specialty = '340') FILTER (WHERE waiting_for = 'ward'),
+    AND bool_and(main_specialty_code = '340') FILTER (WHERE waiting_for = 'ward'),
   median(hours) FILTER (WHERE waiting_for = 'ward')
 FROM (
   SELECT *, epoch(left_at - enqueued_at) / 3600 AS hours
@@ -1210,7 +1210,7 @@ SELECT count(*), count(DISTINCT (patient_id, pathway_number)) FROM dimensional.f
 -- @ README-overlay.md
 -- > {An operation is two milestone rows}.** {Each operation records two `surgery_performed` events at
 --   one instant}, {one naming the procedure (`fact_procedure`) and one the theatre
---   (`fact_theatre_session`)}, and {each pre-op assessment two `pre_op_assessment` events}: {}
+--   (`fact_operation`)}, and {each pre-op assessment two `pre_op_assessment` events}: {}
 --   `surgery_performed` rows are {} operations.
 SELECT
   bool_and(events = 2) FILTER (WHERE milestone = 'surgery_performed'),
@@ -1224,7 +1224,7 @@ FROM (
     count(p.event_id) AS procedures, count(t.event_id) AS theatres
   FROM dimensional.fact_surgical_pathway m
   LEFT JOIN dimensional.fact_procedure p USING (event_id)
-  LEFT JOIN dimensional.fact_theatre_session t USING (event_id)
+  LEFT JOIN dimensional.fact_operation t USING (event_id)
   GROUP BY m.patient_id, m.pathway_number, m.milestone
 );
 
@@ -1267,8 +1267,8 @@ SELECT
 --   ({} vs {} in tariff).
 SELECT count(*), count(*) FILTER (WHERE m.milestone = 'pre_op_assessment'),
   count(*) FILTER (WHERE m.milestone = 'surgery_performed'),
-  sum(tariff) > 2 * sum(tariff) FILTER (WHERE m.milestone = 'surgery_performed'),
-  sum(tariff), sum(tariff) FILTER (WHERE m.milestone = 'surgery_performed')
+  sum(tariff_gbp) > 2 * sum(tariff_gbp) FILTER (WHERE m.milestone = 'surgery_performed'),
+  sum(tariff_gbp), sum(tariff_gbp) FILTER (WHERE m.milestone = 'surgery_performed')
 FROM dimensional.fact_procedure p JOIN dimensional.dim_procedure USING (procedure_id)
 LEFT JOIN dimensional.fact_surgical_pathway m USING (event_id);
 
@@ -1283,7 +1283,7 @@ SELECT max(sessions - sessions_per_day) = 0,
   max(100 * sessions / sessions_per_day) = 100
 FROM (
   SELECT theatre_id, used_date_key, count(*) AS sessions
-  FROM dimensional.fact_theatre_session GROUP BY ALL
+  FROM dimensional.fact_operation GROUP BY ALL
 ) JOIN dimensional.dim_theatre USING (theatre_id);
 
 -- @ README-overlay.md
@@ -1365,7 +1365,7 @@ WITH waits AS (
 SELECT
   (SELECT count(*) = 0 FROM duckdb_columns() WHERE database_name = 'dimensional'
     AND (column_name LIKE '%modulation%' OR column_name LIKE '%factor%' OR column_name LIKE '%extra%')),
-  (SELECT min(main_specialty) FROM extra_sessions HAVING count(DISTINCT main_specialty) = 1),
+  (SELECT min(main_specialty_code) FROM extra_sessions HAVING count(DISTINCT main_specialty_code) = 1),
   (SELECT min(begins)::DATE FROM extra_sessions WHERE book IN ('cancer_clinic', 'operating_list')
     HAVING count(DISTINCT begins) = 1),
   (SELECT begins::DATE FROM extra_sessions WHERE book = 'outpatient_clinic'),
@@ -1687,7 +1687,7 @@ FROM dimensional.fact_procedure JOIN dimensional.fact_surgical_pathway m USING (
 -- > {one row per operation, with the theatre it used}.
 SELECT count(*) = count(theatre_id) AND count(*) = (SELECT count(DISTINCT (patient_id, pathway_number))
   FROM dimensional.fact_surgical_pathway WHERE milestone = 'surgery_performed')
-FROM dimensional.fact_theatre_session;
+FROM dimensional.fact_operation;
 
 -- @ dimensional.yaml
 -- > {one row each time a waiting patient's condition worsened, on a cancer, outpatient or surgical
@@ -1945,7 +1945,7 @@ SELECT bool_and((fft_invited = 'yes') = (fft_survey_count > 0)) FROM base.patien
 -- @ base.yaml
 -- > {consultants of a specialty share one priority queue}.
 SELECT max(queues) = 1 FROM (
-  SELECT count(DISTINCT specialty_queue_key) AS queues FROM base.consultants GROUP BY main_specialty);
+  SELECT count(DISTINCT specialty_queue_key) AS queues FROM base.consultants GROUP BY main_specialty_code);
 
 -- @ base.yaml, source.yaml
 -- > {its beds are its capacity, so occupied_beds never exceeds total_beds}
@@ -1957,7 +1957,7 @@ WHERE item_type = 'ward' AND json_exists(changes, '$.occupied_beds');
 -- @ base.yaml
 -- > {wards of a specialty share one bed queue}.
 SELECT max(queues) = 1 FROM (
-  SELECT count(DISTINCT specialty_queue_key) AS queues FROM base.wards GROUP BY main_specialty);
+  SELECT count(DISTINCT specialty_queue_key) AS queues FROM base.wards GROUP BY main_specialty_code);
 
 -- @ base.yaml
 -- > {equals total_beds}.
@@ -1993,7 +1993,7 @@ FROM base.clinical_events e;
 SELECT count(*) = (SELECT count(*) FROM source.appointments) AND count(*) = count(s.id)
 FROM base.appointments b LEFT JOIN source.appointments s ON s.id = b.appointment_key
   AND s.patient_id = b.patient_id AND s.appointment_at = b.appointment_at AND s.status = b.status
-  AND s.book_type = b.book_type AND s.book_id = b.book_key;
+  AND s.diary_type = b.diary_type AND s.diary_id = b.diary_key;
 
 -- @ base.yaml
 -- > Time the appointment was requested; {equals created_at}.
@@ -2011,7 +2011,7 @@ FROM source.appointments;
 
 -- @ base.yaml, source.yaml
 -- > {outpatient_clinic, cancer_clinic or operating_list}
-SELECT list(DISTINCT book_type ORDER BY book_type)
+SELECT list(DISTINCT diary_type ORDER BY diary_type)
   = ['cancer_clinic', 'operating_list', 'outpatient_clinic'] FROM source.appointments;
 
 -- @ base.yaml

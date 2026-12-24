@@ -91,7 +91,7 @@
 #            source.yaml's column words where it renames one (consultant_code,
 #            case_capacity, active_cases, occupied_beds, the diary settings,
 #            occurred_at, pathway, pathway_number, event_type, appointment_at,
-#            book_type); created_sim_time is otherwise created_at; each table's
+#            diary_type); created_sim_time is otherwise created_at; each table's
 #            identity takes a domain name (patient_id / patient_key, event_key,
 #            the key clinical_event_resources.event_id names in the extract;
 #            appointment_key; specialty_queue_key, which consultants' and
@@ -302,7 +302,7 @@ base:
         prop__capacity__retiring: closing_to_new_patients
         ref_index__capacity__queue: specialty_queue_key
         prop__entity_code: consultant_code
-        prop__main_specialty: main_specialty
+        prop__main_specialty: main_specialty_code
         prop__grade: grade
         prop__quality_rating: quality_rating
       descriptions:
@@ -332,14 +332,15 @@ base:
         prop__capacity__retiring: closing_to_new_patients
         ref_index__capacity__queue: specialty_queue_key
         prop__entity_code: ward_code
-        prop__main_specialty: main_specialty
+        prop__main_specialty: main_specialty_code
         prop__ward_type: ward_type
         prop__total_beds: total_beds
-        prop__cost_per_bed_day: cost_per_bed_day
+        prop__cost_per_bed_day: cost_per_bed_day_gbp
         prop__site_code: site_code
         prop__name: name
       descriptions:
         prop__capacity__units: The ward's capacity in beds; equals total_beds.
+        prop__cost_per_bed_day: Cost of one occupied bed for one day on this ward, in pounds.
         prop__capacity__allocated: How many of the ward's beds are taken at the end of the data.
         prop__capacity__retiring: >-
           Whether the ward is taking no new patients while those already in its
@@ -354,7 +355,7 @@ base:
         presentation_id: theatre_id
         created_sim_time: created_at
         prop__entity_code: theatre_code
-        prop__main_specialty: main_specialty
+        prop__main_specialty: main_specialty_code
         prop__theatre_specialty: theatre_specialty
         prop__sessions_per_day: sessions_per_day
         prop__name: name
@@ -366,11 +367,12 @@ base:
         presentation_id: diagnostic_test_id
         created_sim_time: created_at
         prop__entity_code: test_code
-        prop__main_specialty: main_specialty
+        prop__main_specialty: main_specialty_code
         prop__test_type: test_type
         prop__turnaround_days: turnaround_days
-        prop__cost: cost
+        prop__cost: cost_gbp
         prop__name: name
+      descriptions: {prop__cost: "Cost of performing the test, in pounds."}
 
     - table: records__procedure
       name: procedures
@@ -378,12 +380,13 @@ base:
         presentation_id: procedure_id
         created_sim_time: created_at
         prop__entity_code: opcs4_code
-        prop__main_specialty: main_specialty
+        prop__main_specialty: main_specialty_code
         prop__hrg_code: hrg_code
-        prop__tariff: tariff
+        prop__tariff: tariff_gbp
         prop__complexity: complexity
         prop__specialty_group: specialty_group
         prop__name: name
+      descriptions: {prop__tariff: "National tariff price for the procedure's HRG, in pounds."}
 
     - table: records__medication
       name: medications
@@ -391,7 +394,7 @@ base:
         presentation_id: medication_id
         created_sim_time: created_at
         prop__entity_code: medication_code
-        prop__main_specialty: main_specialty
+        prop__main_specialty: main_specialty_code
         prop__drug_class: drug_class
         prop__specialty_group: specialty_group
         prop__name: name
@@ -411,7 +414,7 @@ base:
         prop__booking__window: working_window
         prop__booking__next_opening: next_opening_at
         prop__booking__retiring: closing_to_new_patients
-        prop__main_specialty: main_specialty
+        prop__main_specialty: main_specialty_code
       descriptions: &diary_descriptions
         prop__booking__slot_interval: >-
           Working time from one slot in the diary to the next, in nanoseconds;
@@ -488,8 +491,8 @@ base:
         prop__subject: patient_id
         ref_kind__subject: subject_kind
         ref_index__subject: patient_key
-        ref_kind__supply: book_type
-        ref_index__supply: book_key
+        ref_kind__supply: diary_type
+        ref_index__supply: diary_key
         prop__requested_at: requested_at
         prop__opening_at: appointment_at
         prop__status: status
@@ -506,8 +509,8 @@ base:
           Which diary the appointment was booked in: outpatient_clinic,
           cancer_clinic or operating_list.
         ref_index__supply: >-
-          Integer key of that diary: join to the <book_type>_key of the
-          diary table book_type names (outpatient_clinics,
+          Integer key of that diary: join to the <diary_type>_key of the
+          diary table diary_type names (outpatient_clinics,
           cancer_clinics, operating_lists).
         prop__requested_at: Time the appointment was requested; equals created_at.
         prop__opening_at: >-
@@ -527,7 +530,7 @@ base:
         prop__serves: waiting_for
         prop__discipline: priority_rule
         prop__on_full: on_full
-        prop__shared__main_specialty: main_specialty
+        prop__shared__main_specialty: main_specialty_code
       descriptions:
         record_index: >-
           Integer key of this queue; consultants' and wards'
@@ -535,7 +538,7 @@ base:
         prop__serves: What its patients wait for, a consultant or a bed on a ward.
         prop__discipline: The order waiters are served in; priority on every row.
         prop__on_full: What a request does when none is free; queue on every row.
-        prop__shared__main_specialty: The specialty whose consultants or wards share this queue.
+        prop__shared__main_specialty: Code of the specialty whose consultants or wards share this queue.
 
     # ---- the empty engine kinds (contract names) ------------------------------
     - table: records__engine__pairing
@@ -556,8 +559,8 @@ base:
         ref_kind__subject: subject_kind
         ref_index__subject: patient_key
         prop__supply_type: supply_type
-        ref_kind__supply: book_type
-        ref_index__supply: book_key
+        ref_kind__supply: diary_type
+        ref_index__supply: diary_key
         prop__source: source
         prop__requested_at: requested_at
         prop__priority: priority
