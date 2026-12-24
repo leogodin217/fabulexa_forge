@@ -396,11 +396,18 @@ FROM dimensional.fact_booking WHERE status = 'confirmed';
 -- @ README.md
 -- > `slot_interval_ns` is `slot_interval_minutes` times {}, and `booking_horizon_ns` is
 --   `booking_horizon_days` times {}
-SELECT any_value(b.slot_interval_ns / s.slot_interval_minutes),
-  any_value(b.booking_horizon_ns / s.booking_horizon_days)
-FROM base.outpatient_clinics b JOIN source.outpatient_clinics s
-  ON s.id = b.outpatient_clinic_key AND b.slot_interval_ns = s.slot_interval_minutes * 60000000000
-    AND b.booking_horizon_ns = s.booking_horizon_days * 86400000000000;
+-- One ratio on all fifteen diaries, or none.
+SELECT CASE WHEN count(*) = 15 AND min(slot) = max(slot) THEN min(slot) END,
+  CASE WHEN count(*) = 15 AND min(horizon) = max(horizon) THEN min(horizon) END
+FROM (
+  SELECT b.slot_interval_ns / s.slot_interval_minutes AS slot,
+    b.booking_horizon_ns / s.booking_horizon_days AS horizon
+  FROM base.outpatient_clinics b JOIN source.outpatient_clinics s ON s.id = b.outpatient_clinic_key
+  UNION ALL SELECT b.slot_interval_ns / s.slot_interval_minutes, b.booking_horizon_ns / s.booking_horizon_days
+  FROM base.cancer_clinics b JOIN source.cancer_clinics s ON s.id = b.cancer_clinic_key
+  UNION ALL SELECT b.slot_interval_ns / s.slot_interval_minutes, b.booking_horizon_ns / s.booking_horizon_days
+  FROM base.operating_lists b JOIN source.operating_lists s ON s.id = b.operating_list_key
+);
 
 -- @ README.md
 -- > On the live feed, {an `nhs.ward` update says a bed was taken, or some freed},
