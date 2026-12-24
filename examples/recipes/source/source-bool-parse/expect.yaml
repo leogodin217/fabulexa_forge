@@ -1,0 +1,12 @@
+tables:
+  teams:
+    columns: [id, name, on_nights]
+    row_count: 2
+    contains_rows:
+      # shift `night` is TRUE, `day` is FALSE
+      - id: t001
+        name: Alpha
+        on_nights: true
+      - id: t002
+        name: Bravo
+        on_nights: false

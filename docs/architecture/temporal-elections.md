@@ -267,7 +267,7 @@ elections ([`value-rendering-elections.md`](value-rendering-elections.md)
 | source | declared table (`state` / `junction`) | unified `render:` map — bare shorthand (structural instant) / `{date_parse: …}` entry (payload) | [`source.md`](source.md) § Wallclock timestamps |
 | source | event log | `render:` map, keyed on the log's one instant column `event_sim_time` — a constant of the log's published contract, not a reader question | [`source.md`](source.md) § The event log |
 | base | per-table render declaration | unified `render:` map keyed on the same pre-default column identities the mode's `rename` uses | [`base.md`](base.md) § Presentation, typing, and ordering |
-| streaming | declared stream | per-stream `render:` map keyed by bare property / element-field names — the payload `{instant: …}` form, rendered to pinned text at the codec seam; and the bare shorthand at the key `created_sim_time`, when the kind stream publishes the record's creation instant ([`streaming.md`](streaming.md) § The record's creation instant) | [`value-rendering-elections.md`](value-rendering-elections.md) § Streaming attach |
+| streaming | declared stream | per-stream `render:` map keyed by bare property / element-field names — the payload `{instant: …}` form, spelled as the event's `ts` is (§ An instant on a stream); and the bare shorthand at the key `created_sim_time`, when the kind stream publishes the record's creation instant ([`streaming.md`](streaming.md) § The record's creation instant) | [`value-rendering-elections.md`](value-rendering-elections.md) § Streaming attach |
 
 Which columns are legal `render` keys on a declared table or base entry is
 the reader's answer — an instant-carrying structural column of the table's
@@ -292,6 +292,29 @@ version ordering is unaffected); the open interval's `NULL` `valid_to` stays
 `NULL` under every election. The bound-shape `date_ref` is this same `date`
 election keyed into `dim_date`, so the key and the date-elected window agree
 by construction ([`date-dimension.md`](date-dimension.md)).
+
+### An instant on a stream
+
+JSON has no temporal type, so a stream carries an instant as a
+string, in the one form its `ts` has: Python's `isoformat`. It is the same value the table
+modes render, in another spelling, and an `instant` election, the record's creation instant
+and a declared temporal column all take it:
+
+| Rendering | On a stream | In a table's CSV |
+|---|---|---|
+| `timestamp` | `2026-01-05T08:00:00` | `2026-01-05 08:00:00` |
+| `timestamp`, a fraction | `2026-01-05T08:00:00.500000` | `2026-01-05 08:00:00.500000` |
+| `timestamptz` | `2026-01-05T08:00:00+00:00` | [`writers.md`](writers.md) § Pinned text forms |
+| `date` | `2026-01-05` | `2026-01-05` |
+| `time` | `08:00:00` | [`writers.md`](writers.md) § Pinned text forms |
+
+The meaning does not move: a `timestamp` is the anchor's wall clock and has no offset, though
+the `ts` beside it has one. An event of a stream with `created_sim_time: raised_at` and
+`render: {issued_on: {instant: date}, due_on: {instant: timestamp}}`:
+
+```json
+{"seq":1,"op":"c","ts":"2024-01-02T00:00:00+00:00","entity":"invoice","key":{"record_id":"i001"},"after":{"record_id":"i001","raised_at":"2024-01-02T00:00:00","currency":"USD","issued_on":"2024-01-02","due_on":"2024-01-16T00:00:00","amount":12000}}
+```
 
 ## Invariants
 
@@ -334,7 +357,7 @@ by construction ([`date-dimension.md`](date-dimension.md)).
 | Rule | Checks | Error |
 |---|---|---|
 | `TemporalRenderRequiresAnchor` | Every explicitly-elected instant rendering (dimensional `as`, `scd_window` object form, source/base `render` entries, a stream `render` map's `instant` entries — payload `instant` elections included, [`value-rendering-elections.md`](value-rendering-elections.md)) has a resolved effective anchor. The source mode's global anchor requirement subsumes its entries; the rule still names the offending column (streaming's shape names the stream and key) | `"column '{column}': temporal rendering '{render}' requires a resolved anchor; this emit declares no runtime calendar and none was supplied"` |
-| `DateParseSourceColumn` | Each declared parse source resolves per its mode's addressing convention and carries a declared VARCHAR type, and is not `slice_only` | `"date_parse column '{column}' on '{table}': source must be an existing VARCHAR column (got {type})"` |
+| `DateParseSourceColumn` | Each declared parse source resolves per its mode's addressing convention and carries a declared VARCHAR type, and is not `slice_only`. In a source state table a reference is refused too (`got a reference`): its cells are keys | `"date_parse column '{column}' on '{table}': source must be an existing VARCHAR column (got {type})"` |
 | Grain requires an anchor | A `rebase.grain` election resolves to an anchor or refuses: with no origin anywhere (no `base_date`, no sidecar runtime) the anchor resolver raises rather than dropping the election (§ The grain election) | `RebaseOriginUnresolvable`: `"a rebase override was supplied but there is no origin (no base_date and no sidecar anchor)"` |
 | `RenderKeyResolves` | A declared-table or base-entry `render` key resolves in its value form's domain. The bare-shorthand form names an instant-carrying structural column of the table's category (reader-sourced, never hardcoded); the event log's one legal key, `event_sim_time`, is mode-definitional. A key must also name a column the render emits. The typed forms' domains are the value elections' ([`value-rendering-elections.md`](value-rendering-elections.md) § Validation Rules) | `"render key '{column}' on '{table}': not an instant-carrying structural column of this table"` (shorthand form; per-form shapes for the typed forms) |
 | Windowed ordinal invariance (amended) | The delivery classifier's reading is election-aware: an `ordinal.order_by` over the grain's raw time key counts as horizon-invariant only if its rendering is also window-monotone; a `time`-elected column is excluded, so the table is delivered `upsert` rather than `append` — never refused ([`incremental.md`](incremental.md) § Horizon windowing) | — (a classification, not a refusal) |
@@ -404,17 +427,14 @@ byte-identically for the same election.
 ## Boundaries
 
 - **Streaming carries one structural-column temporal election and no
-  `date_parse`.** The streaming mode's payloads are string-typed by codec
-  (JSONL / Debezium carry no SQL type surface) and its `ts` rendering is a
-  separate Python-side contract ([`streaming.md`](streaming.md)), so the
+  `date_parse`.** JSON has no temporal type for a parse to deliver, and a stream's `ts`
+  rendering is a separate Python-side contract ([`streaming.md`](streaming.md)), so the
   bare structural shorthand attaches only to the one structural instant a
   stream can publish, the record's creation, and `date_parse`
-  re-reads a producer string the wire carries as-is. The elections that do
-  attach per stream are the ones that change value *text* only: the
-  numeric value elections and the payload `instant` declaration, rendered
-  through this family's shared renderer and pinned to the writers'
-  temporal text form at the codec seam
-  ([`value-rendering-elections.md`](value-rendering-elections.md)
+  re-reads a producer string the wire carries as-is. The payload `instant`
+  declaration does attach per stream, beside the value elections, rendered
+  through this family's shared renderer and spelled as `ts` is
+  (§ An instant on a stream; [`value-rendering-elections.md`](value-rendering-elections.md)
   § Streaming attach). The other temporal election that reaches streaming
   is the anchor-borne grain (§ The grain election): `ts` truncates to the
   elected grain because the rendering clock, not a column, carries it.

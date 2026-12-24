@@ -48,6 +48,7 @@ __all__ = [
     "column_absent_notice",
     "record_notice",
     "render_notice_stderr",
+    "text_place",
 ]
 
 COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE: Final = "column-absent-from-corrupted-bundle"
@@ -65,7 +66,8 @@ key is knowable for an unresolved id and the column's type cannot hold the id
 
 HISTORY_VALUE_UNCASTABLE: Final = "history-value-uncastable"
 """The notice code for an output column rendering NULL where a reconstructed
-`history` value is no value of the property's declared type."""
+`history` value is no value of the property's declared type, or, where a corrupt
+run dropped the property's column, none the column's election takes."""
 
 DURATION_NOT_WHOLE: Final = "duration-not-whole"
 """The notice code for an output column of a marked bundle rendering NULL where a
@@ -157,6 +159,22 @@ def record_notice(
     """
     recorded.append(notice)
     notice_sink(notice)
+
+
+def text_place(column_dropped: bool, shown: str) -> str:
+    """Where the source of a value a table renders NULL can still be read.
+
+    Args:
+        column_dropped: A corrupt run dropped the property's records column, so
+            no log or stream shows the property.
+        shown: What is read there ("text", "nanoseconds").
+
+    Returns:
+        A NULL notice's closing sentence, without its full stop.
+    """
+    if column_dropped:
+        return f"The bundle's history holds the {shown}"
+    return f"The event log and a stream carry the {shown}"
 
 
 def column_absent_notice(table: str, column: str, site: str, result: str) -> Notice:

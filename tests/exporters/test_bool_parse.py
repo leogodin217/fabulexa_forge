@@ -49,6 +49,7 @@ from _support.typed_places import (
     HORIZON,
     execute,
     grouped,
+    retype,
     run_export,
     run_stream,
     write_bundle,
@@ -101,23 +102,6 @@ NEITHER = "neither 'yes' nor 'no'"
 """What a refusal and a notice say of any other text."""
 
 
-def as_varchar(bundle: Path, table: str, column: str) -> Path:
-    """The bundle with one column retyped VARCHAR, in the database and the
-    sidecar."""
-    execute(bundle, f'ALTER TABLE "{table}" ALTER "{column}" TYPE VARCHAR')
-    sidecar_path = bundle / "base.json"
-    sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
-    (entry,) = (
-        entry
-        for declared in sidecar["tables"]
-        for entry in declared["columns"]
-        if (declared["name"], entry["name"]) == (table, column)
-    )
-    entry["type"] = "VARCHAR"
-    sidecar_path.write_text(json.dumps(sidecar), encoding="utf-8")
-    return bundle
-
-
 def write_flags(
     root: Path, created: Sequence[str | None], changed: Sequence[str | None]
 ) -> Path:
@@ -131,7 +115,7 @@ def write_flags(
     bundle = write_bundle(
         root, {key: "<null>" if text is None else text for key, text in texts.items()}
     )
-    as_varchar(bundle, "records__gadget", "prop__tag")
+    retype(bundle, "records__gadget", "prop__tag", "VARCHAR")
     execute(
         bundle,
         "UPDATE history SET value = NULL WHERE property = 'tag' AND value = '<null>'",
@@ -364,7 +348,7 @@ def test_element_field_renders_in_every_place(
     the log and a stream; on a marked bundle the text that is neither is NULL or
     itself, counted per delivered row or event."""
     bundle = write_typed_pairs_emit(tmp_path)
-    as_varchar(bundle, PAIRS_TABLE, "elem__token")
+    retype(bundle, PAIRS_TABLE, "elem__token", "VARCHAR")
     odd = "maybe" if marked else "no"
     execute(
         bundle,

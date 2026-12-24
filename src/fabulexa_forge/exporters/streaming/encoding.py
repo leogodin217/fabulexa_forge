@@ -8,7 +8,9 @@ across all sinks.
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import dataclass
+from operator import add
 
 
 @dataclass(frozen=True)
@@ -22,28 +24,50 @@ class ExactNumber:
 WireValue = str | int | float | bool | ExactNumber | None
 """One after-image or key value, as the encoder writes it."""
 
-_ENCODER = json.JSONEncoder(
-    separators=(",", ":"), ensure_ascii=False, sort_keys=False, allow_nan=False
-)
-"""The pinned settings."""
+_EXACT_PLACE = '[""]'
+"""The text that holds an ExactNumber's place in the encoder's output. No string
+can contain it, its quotes being escaped there, and no object forge encodes has a
+list of one empty string."""
 
 
-def _encode(value: object) -> str:
-    """One JSON value's text, an ExactNumber leaf written as its own digits.
+class _SetAside(threading.local):
+    """The ExactNumber texts of the object the calling thread is encoding."""
 
-    `json` writes no custom number, so an object holding an ExactNumber is
-    written member by member, and only the members holding one are; every other
-    value is the encoder's own text.
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+        """In output order; `encode_pinned` empties it before each object."""
+
+
+_SET_ASIDE = _SetAside()
+
+
+def _set_aside(value: object) -> list[str]:
+    """Keep an ExactNumber's text in `_SET_ASIDE` and encode `_EXACT_PLACE` for
+    it: `json` writes no custom number.
+
+    Args:
+        value: The value `json` has no form for.
+
+    Returns:
+        The list whose JSON text is `_EXACT_PLACE`.
+
+    Raises:
+        TypeError: `value` is no ExactNumber.
     """
-    if isinstance(value, ExactNumber):
-        return value.text
-    try:
-        return _ENCODER.encode(value)
-    except TypeError:
-        if not isinstance(value, dict):
-            raise
-    members = (f"{_ENCODER.encode(key)}:{_encode(item)}" for key, item in value.items())
-    return "{" + ",".join(members) + "}"
+    if not isinstance(value, ExactNumber):
+        raise TypeError(f"{type(value).__name__} is not a JSON value")
+    _SET_ASIDE.texts.append(value.text)
+    return [""]
+
+
+_ENCODER = json.JSONEncoder(
+    separators=(",", ":"),
+    ensure_ascii=False,
+    sort_keys=False,
+    allow_nan=False,
+    default=_set_aside,
+)
+"""The one encoder: `encode_pinned`'s settings."""
 
 
 def encode_pinned(obj: dict[str, object]) -> str:
@@ -73,5 +97,12 @@ def encode_pinned(obj: dict[str, object]) -> str:
         ValueError: A float leaf is not finite (`encode_wire_value` turns
             non-finite floats into strings, so one reaching here is a forge
             defect).
+        TypeError: A leaf is no JSON value and no ExactNumber.
     """
-    return _encode(obj)
+    texts = _SET_ASIDE.texts
+    texts.clear()
+    encoded = _ENCODER.encode(obj)
+    if not texts:
+        return encoded
+    first, *rest = encoded.split(_EXACT_PLACE)
+    return first + "".join(map(add, texts, rest))

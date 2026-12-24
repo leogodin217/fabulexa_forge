@@ -80,6 +80,7 @@ from fabulexa_forge.exporters.dimensional.columns import (
     elapsed_value_types,
     history_grain_value_type,
     history_value_type,
+    is_untyped_history_value,
     other_where_property,
     partial_derivation,
     resolve_carried_source_column,
@@ -633,7 +634,9 @@ def check_decimal_source_column(
     Existence/resolution is ProjectionColumnExists' (`from` resolves off the
     grain's projectable surface exactly as `value_map.from` does); this rule
     additionally requires the resolved column carry a declared DOUBLE type —
-    the contract's one floating-point type.
+    the contract's one floating-point type. A history grain's `value` whose
+    property a corrupt run dropped has no type and is read as DOUBLE
+    (`is_untyped_history_value`).
 
     Args:
         col_decl: The column declaration potentially containing a decimal spec.
@@ -649,6 +652,8 @@ def check_decimal_source_column(
         return
 
     dec_from = col_decl.derived.decimal.from_
+    if is_untyped_history_value(table_decl.source, sidecar, dec_from):
+        return
     resolved_type = _resolve_grain_source_type(
         dec_from, table_decl, source_table_name, sidecar
     )
@@ -671,7 +676,9 @@ def check_partial_source_column(
     one of the declared type VARCHAR.
 
     Existence/resolution is ProjectionColumnExists'. A structural column is
-    refused whatever its type: it is an instant, an index or an id.
+    refused whatever its type: it is an instant, an index or an id. A history
+    grain's `value` whose property a corrupt run dropped has no type and is read
+    as the election's source type (`is_untyped_history_value`).
 
     Args:
         col_decl: The column declaration potentially containing a duration or
@@ -691,6 +698,8 @@ def check_partial_source_column(
         return
 
     source_column, election = partial
+    if is_untyped_history_value(table_decl.source, sidecar, source_column):
+        return
     form = "duration" if isinstance(election, DurationElection) else "bool_parse"
     subject = f"{form} column '{col_decl.name}' on '{table_decl.name}'"
     is_payload = source_column.startswith(("prop__", "elem__")) or (

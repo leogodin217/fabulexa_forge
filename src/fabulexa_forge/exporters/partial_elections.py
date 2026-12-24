@@ -12,10 +12,13 @@ column, beside its `history-value-uncastable` sites, and reports them through
 `report_unpublishable_values`. The event log and a stream show the value's own
 text, so neither is a site.
 
+`election_gate_types` is the same reference rule for `json_keys` and
+`date_parse`, whose source gates each mode words itself.
+
 Layer-direction invariant: mode-neutral; imports the reader (TYPE_CHECKING
 only), derivations.reference_resolution, fabulexa_forge._sql, config, errors and
-notices. Never imports
-exporters.dimensional.*, exporters.source.* or exporters.streaming.*.
+notices. Never imports exporters.dimensional.*, exporters.source.* or
+exporters.streaming.*.
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
 
     from fabulexa_forge.config.models import SourceRenderElection
     from fabulexa_forge.notices import NoticeSink
@@ -39,10 +42,20 @@ from fabulexa_forge._sql import (
     render_bool_parse_expr,
     render_duration_expr,
 )
-from fabulexa_forge.config.models import DurationElection, PartialElection
+from fabulexa_forge.config.models import (
+    DateParseElection,
+    DurationElection,
+    JsonKeysElection,
+    PartialElection,
+)
 from fabulexa_forge.derivations.reference_resolution import column_target_kinds
 from fabulexa_forge.errors import BoolParseSourceIsVarchar, DurationSourceIsInteger
-from fabulexa_forge.notices import BOOL_TEXT_UNMATCHED, DURATION_NOT_WHOLE, Notice
+from fabulexa_forge.notices import (
+    BOOL_TEXT_UNMATCHED,
+    DURATION_NOT_WHOLE,
+    Notice,
+    text_place,
+)
 
 
 def _source_requirement(
@@ -68,6 +81,18 @@ def _source_requirement(
         "a truth value",
         "bool_parse rendering requires a VARCHAR payload column of two texts",
     )
+
+
+def partial_source_type(election: "PartialElection") -> str:
+    """The type a partial election reads a text without a declared one as.
+
+    Args:
+        election: The election.
+
+    Returns:
+        BIGINT under `duration`, VARCHAR under `bool_parse`.
+    """
+    return "BIGINT" if isinstance(election, DurationElection) else "VARCHAR"
 
 
 def partial_source_error(
@@ -137,6 +162,38 @@ def check_partial_source_not_reference(
         raise partial_source_error(subject, election, column, "a reference")
 
 
+def election_gate_types(
+    sidecar: "Sidecar",
+    table_name: str,
+    column: str,
+    election: "SourceRenderElection",
+    col_types: "Mapping[str, str]",
+) -> "Mapping[str, str]":
+    """The column types a total election's source-type gate reads.
+
+    A reference is VARCHAR like the text `json_keys` and `date_parse` take, but a
+    source table and a stream render its target's elected key: those two gates
+    see "a reference" for its type, and refuse it as they do any other.
+
+    Args:
+        sidecar: The compile's sidecar.
+        table_name: The records table the election reads.
+        column: The elected column of it.
+        election: The election.
+        col_types: The table's columns, name -> declared DuckDB type.
+
+    Returns:
+        `col_types`, `column` retyped where it is a reference one of the two
+        elects.
+    """
+    if (
+        isinstance(election, JsonKeysElection | DateParseElection)
+        and column_target_kinds(sidecar, table_name, column) is not None
+    ):
+        return {**col_types, column: "a reference"}
+    return col_types
+
+
 def on_unpublishable(sidecar: "Sidecar") -> Literal["error", "null"]:
     """What a table's value that a partial election cannot publish does on this
     bundle.
@@ -185,8 +242,8 @@ def render_partial_expr(
         election: The election.
         on_refused: What a value the election cannot publish does: "error"
             raises from SQL, "null" yields NULL.
-        table: The output table or stream, for the message.
-        column: The output column, for the message.
+        table: As `render_duration_expr`.
+        column: As `render_duration_expr`.
 
     Returns:
         A bare SQL expression: BIGINT under `duration`, BOOLEAN under
@@ -244,6 +301,8 @@ class UnpublishableSite:
         source: The payload column, `<kind>.<property>`, a membership field
             `<kind>.<property>.<field>`.
         election: The election.
+        column_dropped: As `UncastableSite`'s: the source is a history fact's
+            `value` whose property's records column a corrupt run dropped.
         count_parts: One SELECT returning one BIGINT per part of the table
             (`QuerySpec.parts`), over the part's own FROM, joins and row
             selection: its output rows whose value the election cannot publish.
@@ -254,6 +313,7 @@ class UnpublishableSite:
     column: str
     source: str
     election: "PartialElection"
+    column_dropped: bool
     count_parts: tuple[str, ...]
 
 
@@ -285,7 +345,7 @@ def report_unpublishable_values(
                     f"table '{site.table}' column '{site.column}': {count}"
                     f" value(s) of {site.source} are"
                     f" {unpublishable_reason(site.election)}, so they render NULL."
-                    f" The event log and a stream carry the {shown}"
+                    f" {text_place(site.column_dropped, shown)}"
                 ),
             )
         )

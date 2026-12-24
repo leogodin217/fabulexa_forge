@@ -19,9 +19,10 @@ list `_render_select_list` composes at the stream query's outermost SELECT, ahea
 of the after-image assembly. The folds carry every value as codec text; the
 seam reads each number, boolean and instant back in its wire type (`wire.py`),
 beside one companion column per typed or elected column holding the text its type
-cannot carry, which goes out as it is; the pre-pass has refused an unmarked
-bundle's value an election cannot publish (`_refuse_unpublishable_values`). Elections
-render through the same `fabulexa_forge._sql` / `fabulexa_forge.anchor` rendering
+cannot carry or, on a marked bundle, its `decimal` cannot hold, which goes out as
+it is; the pre-pass has refused an unmarked bundle's value a `duration` or
+`bool_parse` cannot publish (`_refuse_unpublishable_values`). Elections render
+through the same `fabulexa_forge._sql` / `fabulexa_forge.anchor` rendering
 authorities the table modes compose; every instant prints in the form `ts` has
 (`render_wire_instant_expr`). A kind stream's `created_sim_time` field publishes
 the event's own records row's creation instant, rendered at the same seam.
@@ -43,10 +44,11 @@ from __future__ import annotations
 import heapq
 from dataclasses import dataclass, replace
 from operator import itemgetter
-from typing import TYPE_CHECKING, Iterator, Literal, Sequence, cast
+from typing import TYPE_CHECKING, Iterator, Literal, Sequence, TypeGuard, cast
 
 from fabulexa_forge._sql import (
     INSTANT_DENOTED_TYPE,
+    decimal_unfit_sql,
     is_varchar_type,
     render_decimal_expr,
     render_json_keys_expr,
@@ -127,6 +129,7 @@ from fabulexa_forge.exporters.json_keys import (
 from fabulexa_forge.exporters.partial_elections import (
     check_partial_source_not_reference,
     check_partial_source_type,
+    election_gate_types,
     on_unpublishable,
     render_partial_expr,
     unpublishable_reason,
@@ -361,7 +364,7 @@ def _verify_stream_render_source_type(
     key: str,
     column_name: str,
     election: "StreamRenderElection",
-    col_types: dict[str, str],
+    col_types: "Mapping[str, str]",
 ) -> None:
     """Enforce one stream render entry's source-type gate.
 
@@ -432,23 +435,29 @@ def _validate_kind_stream_render(
         DecimalSourceIsDouble, InstantSourceIsBigint,
             DurationSourceIsInteger, BoolParseSourceIsVarchar,
             JsonKeysSourceIsVarchar: The election's source-type
-            gate fails, or a `bool_parse` names a reference property.
+            gate fails, or a `bool_parse` or `json_keys` names a reference
+            property.
     """
     properties = frozenset(stream.properties)
+    source_table = f"records__{stream.kind}"
     for key, election in property_elections(stream).items():
         _verify_stream_render_key_in_projection(
             stream.name, key, properties, "property"
         )
+        column = f"prop__{key}"
+        gate_types = election_gate_types(
+            sidecar, source_table, column, election, col_types
+        )
         _verify_stream_render_source_type(
-            stream.name, key, f"prop__{key}", election, col_types
+            stream.name, key, column, election, gate_types
         )
         if isinstance(election, PartialElection):
             check_partial_source_not_reference(
                 f"render key '{key}' on stream '{stream.name}'",
                 election,
                 sidecar,
-                f"records__{stream.kind}",
-                f"prop__{key}",
+                source_table,
+                column,
             )
 
 
@@ -2168,14 +2177,34 @@ def _build_render_seam(
     )
 
 
+def _sends_unpublishable(
+    election: object, marked: bool
+) -> "TypeGuard[PartialElection | DecimalElection]":
+    """Whether a field sends as text a value its election reads but cannot
+    publish.
+
+    Args:
+        election: The field's election, or None.
+        marked: The bundle carries `forge_corruption`.
+
+    Returns:
+        True for a `duration` or `bool_parse`, whose values on an unmarked bundle
+        the pre-pass has refused, and on a marked bundle for a `decimal`; on an
+        unmarked one its render refuses such a value.
+    """
+    return isinstance(election, PartialElection) or (
+        marked and isinstance(election, DecimalElection)
+    )
+
+
 def _sent_as_text_sql(seam: _RenderSeam, column: str) -> str | None:
     """One fold column's companion: the text its wire type cannot carry.
 
     The one place the companion is built, so a count over it and the rendered
     stream agree. An elected column is held only to its source type's reading:
     a readable text renders by the election however it is spelled, on a marked
-    bundle too. A value a `duration` or `bool_parse` cannot publish is no value
-    of the field, so its text is one.
+    bundle too. A value the election cannot publish (`_sends_unpublishable`) is no
+    value of the field, so its text is one.
 
     Args:
         seam: The stream's render seam.
@@ -2193,9 +2222,13 @@ def _sent_as_text_sql(seam: _RenderSeam, column: str) -> str | None:
         return None
     text = f'"{_STREAM_FOLD_ALIAS}"."{column}"'
     election = seam.elections.get(column)
-    if isinstance(election, PartialElection):
+    if _sends_unpublishable(election, seam.marked):
         value = read_history_value(text, wire.read_as)
-        unpublishable = unpublishable_sql(value.expr, election)
+        unpublishable = (
+            decimal_unfit_sql(value.expr, *election.decimal)
+            if isinstance(election, DecimalElection)
+            else unpublishable_sql(value.expr, election)
+        )
         return f"CASE WHEN {value.unreadable} OR {unpublishable} THEN {text} END"
     return text_not_carried_sql(
         text,
@@ -2274,7 +2307,8 @@ def _render_column_sql(seam: _RenderSeam, column: str) -> str:
 
     A `decimal`, `duration`, `bool_parse` or `instant` entry reads the text as its
     source type and renders through the shared authority, NULL where the type cannot
-    read it or the election cannot publish it (the companion then carries the text); the
+    read it or the election cannot publish it (the companion then carries the text),
+    but that an unmarked bundle's value a `decimal` cannot hold fails the query; the
     creation instant, elected by a bare rendering, renders through the same temporal
     renderer; `json_keys` renders the text; a column with a wire type is read back in it
     (`typed_cell_sql`); every other column passes through.
@@ -2304,6 +2338,7 @@ def _render_column_sql(seam: _RenderSeam, column: str) -> str:
             scale,
             column,
             seam.stream_name,
+            "null" if seam.marked else "error",
         )
     if isinstance(election, PartialElection):
         read_as = seam.wires[column].read_as
@@ -2858,9 +2893,9 @@ class _TextSite:
     """A value field's (kind, property), which `text_carried_properties`
     decides; None for a site `values_sql` decides."""
     values_sql: str | None
-    """Every value a reference or key field, or one under a `duration` or
-    `bool_parse` election, has in the emit, a SELECT of the fold columns
-    `sent_as_text` reads; None for any other value field."""
+    """Every value a reference or key field, or one whose election may not
+    publish a value it reads (`_sends_unpublishable`), has in the emit, a SELECT
+    of the fold columns `sent_as_text` reads; None for any other value field."""
 
 
 _NumericIds = dict[tuple[str, _KeyedSurface], str]
@@ -2930,8 +2965,9 @@ def _paired_id_sent_raw_sql(
     return f"({id_expr} IS NOT NULL AND NOT COALESCE({resolved}, FALSE))"
 
 
-_SENT_AS_TEXT_REJECTED = (
-    "sent as the text it is. A consumer that holds the field to its type rejects them"
+_TEXT_IN_TYPED_FIELD = (
+    "sent as the text it is. The field is a number or a boolean, so a consumer may"
+    " refuse the text, or read it as 0 or false as Kafka Connect's JSON converter does"
 )
 """What a text in a number or boolean field means to a consumer."""
 
@@ -2959,11 +2995,14 @@ def _value_wording(source: str, sql_type: str, wire: WireType, *, elected: bool)
             f"{value}, sent as the text it is. The field is a string, so a consumer"
             " gets the raw text in place of the instant"
         )
-    return f"{value}, {_SENT_AS_TEXT_REJECTED}"
+    return f"{value}, {_TEXT_IN_TYPED_FIELD}"
 
 
-def _partial_wording(source: str, sql_type: str, election: PartialElection) -> str:
-    """A `duration` or `bool_parse` site's wording (`_TextSite.carried`).
+def _unpublishable_wording(
+    source: str, sql_type: str, election: PartialElection | DecimalElection
+) -> str:
+    """The wording (`_TextSite.carried`) of a site whose election may not publish
+    a value it reads (`_sends_unpublishable`).
 
     Args:
         source: The payload column, `<kind>.<property>`, a membership field
@@ -2976,10 +3015,12 @@ def _partial_wording(source: str, sql_type: str, election: PartialElection) -> s
         type is not text, of a text that is no value of the type.
     """
     unreadable = "" if is_varchar_type(sql_type) else f"not a {sql_type} or "
-    return (
-        f"a value of {source} that is {unreadable}{unpublishable_reason(election)},"
-        f" {_SENT_AS_TEXT_REJECTED}"
-    )
+    if isinstance(election, DecimalElection):
+        precision, scale = election.decimal
+        reason = f"does not fit DECIMAL({precision},{scale})"
+    else:
+        reason = unpublishable_reason(election)
+    return f"a value of {source} that is {unreadable}{reason}, {_TEXT_IN_TYPED_FIELD}"
 
 
 def _raw_id_wording(source: str, key_type: str) -> str:
@@ -2995,7 +3036,7 @@ def _raw_id_wording(source: str, key_type: str) -> str:
     """
     return (
         f"an id of {source} that resolves to no {key_type} key through its row,"
-        f" {_SENT_AS_TEXT_REJECTED}"
+        f" {_TEXT_IN_TYPED_FIELD}"
     )
 
 
@@ -3052,10 +3093,10 @@ def _kind_text_sites(
 ) -> list[_TextSite]:
     """One kind stream's fields that may carry a value as text.
 
-    A tracked property with a companion (`_sent_as_text_sql`), any property
-    under a `duration` or `bool_parse` election, and a reference typed as a
-    number. Any other constant property and the stream's own identity are
-    records cells of their declared type, which it always carries.
+    A tracked property with a companion (`_sent_as_text_sql`), any property whose
+    election may not publish a value it reads (`_sends_unpublishable`), and a
+    reference typed as a number. Any other constant property and the stream's own
+    identity are records cells of their declared type, which it always carries.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -3082,12 +3123,14 @@ def _kind_text_sites(
         spec = sidecar.column(f"{RECORDS_TABLE_PREFIX}{kind}", entry.source)
         companion = _sent_as_text_sql(seam, entry.source)
         elected = seam.elections.get(entry.source)
-        if isinstance(elected, PartialElection):
+        if _sends_unpublishable(elected, seam.marked):
             sites.append(
                 _TextSite(
                     field=entry.output_key,
                     sent_as_text=f"(({companion}) IS NOT NULL)",
-                    carried=_partial_wording(f"{kind}.{prop}", spec.type, elected),
+                    carried=_unpublishable_wording(
+                        f"{kind}.{prop}", spec.type, elected
+                    ),
                     tracked=None,
                     values_sql=_property_values_sql(
                         sidecar, resolution.fork_path, kind, entry.source
@@ -3148,8 +3191,9 @@ def _membership_text_sites(
     """One membership stream's fields that may carry a value as text.
 
     The owner's identity and each member id, where typed as a number, and each
-    element field under a `duration` or `bool_parse` election. Any other element
-    field is a cell of its declared type, which it always carries.
+    element field whose election may not publish a value it reads
+    (`_sends_unpublishable`). Any other element field is a cell of its
+    declared type, which it always carries.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -3159,10 +3203,11 @@ def _membership_text_sites(
 
     Returns:
         The sites, after-image order; none when no index is numeric and no
-        field is under such an election.
+        field has such an election.
     """
+    marked = bool(sidecar.forge_corruption)
     if not numeric_ids and not any(
-        isinstance(election, PartialElection)
+        _sends_unpublishable(election, marked)
         for election in column_elections(stream).values()
     ):
         return []
@@ -3186,10 +3231,10 @@ def _membership_text_sites(
         if entry.wire.json == "string":
             continue
         elected = seam.elections.get(entry.source)
-        if isinstance(elected, PartialElection):
+        if _sends_unpublishable(elected, marked):
             field = entry.source.removeprefix("elem__")
             sent_raw = f"(({_sent_as_text_sql(seam, entry.source)}) IS NOT NULL)"
-            carried = _partial_wording(
+            carried = _unpublishable_wording(
                 f"{owner}.{stream.membership.property}.{field}",
                 columns[entry.source].type,
                 elected,
@@ -3232,9 +3277,9 @@ def _sites_to_count(
 ) -> list[_TextSite]:
     """The sites the emit holds a value for that goes out as text.
 
-    A reference or key site, and one under a `duration` or `bool_parse` election,
-    is decided by its values, wherever they stand and whatever the stream selects,
-    in one statement; any other value site by `text_carried`.
+    A reference or key site, and one whose election may not publish a value it
+    reads, is decided by its values, wherever they stand and whatever the stream
+    selects, in one statement; any other value site by `text_carried`.
 
     Args:
         emit: The open emit.
@@ -3397,9 +3442,10 @@ def deliver_text_carried_values(
     ids the identity index does not hold, over the stream's own fold and
     selection. Runs no counting query for a stream none of whose fields can
     hold such a value: one scan of `history` (`text_carried_properties`) and,
-    for a stream with `duration` or `bool_parse` fields or with references or keys
-    typed as numbers, one statement over their values decide that first, so a
-    conformant emit counts nothing.
+    for a stream with fields whose election may not publish a value it reads
+    (`_sends_unpublishable`) or with references or keys typed as numbers,
+    one statement over their values decide that first, so a conformant emit counts
+    nothing.
 
     Args:
         emit: The open emit.

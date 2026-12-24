@@ -28,7 +28,6 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from functools import partialmethod
 from typing import TYPE_CHECKING
 
 import duckdb
@@ -36,6 +35,7 @@ import pytest
 from _support.corrupted_marker import mark_bundle
 from _support.edited_emit import execute_recounted
 from _support.notices import RecordingNoticeSink, sent_as_text_counts
+from _support.statements import record_statements
 from _support.typed_places import (
     HORIZON,
     execute,
@@ -68,7 +68,7 @@ from fabulexa_forge.exporters.streaming.engine import iter_stream_events
 from fabulexa_forge.notices import HISTORY_VALUE_UNCASTABLE
 from fabulexa_forge.playback.shaped import open_shaped_playback
 from fabulexa_forge.playback.stream import open_stream_playback
-from fabulexa_forge.reader.emit import Emit, open_emit
+from fabulexa_forge.reader.emit import open_emit
 
 from ._corrupted_bundles import write_drifted_bundle
 
@@ -1093,24 +1093,10 @@ def test_notices_follow_every_reference_notice_in_table_then_column_order(
 # ---------------------------------------------------------------------------
 
 
-def spied_query(
-    self: Emit,
-    statements: list[str],
-    query: Callable[[Emit, str, tuple[object, ...]], list[tuple[object, ...]]],
-    sql: str,
-    parameters: tuple[object, ...],
-) -> list[tuple[object, ...]]:
-    """`Emit.query`, recording the statement."""
-    statements.append(sql)
-    return query(self, sql, parameters)
-
-
 @pytest.fixture
 def statements(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Every statement `Emit.query` runs, in order."""
-    recorded: list[str] = []
-    monkeypatch.setattr(Emit, "query", partialmethod(spied_query, recorded, Emit.query))
-    return recorded
+    return record_statements(monkeypatch)
 
 
 @_DAMAGED
@@ -1160,7 +1146,8 @@ def qty_site(column: str, prop: str, count_parts: tuple[str, ...]) -> Uncastable
         column=column,
         kind="gadget",
         property_name=prop,
-        sql_type="BIGINT",
+        read_as="BIGINT",
+        column_dropped=False,
         count_parts=count_parts,
     )
 
@@ -1365,8 +1352,9 @@ def test_stream_text_reaches_stderr(
     lines = capsys.readouterr().err.splitlines()
     assert [line for line in lines if "quantity" in line] == [
         "notice: stream 'gadgets' field 'quantity': 2 event(s) carry a value of"
-        " gadget.qty that is not written as a BIGINT, sent as the text it is. A"
-        " consumer that holds the field to its type rejects them"
+        " gadget.qty that is not written as a BIGINT, sent as the text it is. The"
+        " field is a number or a boolean, so a consumer may refuse the text, or read"
+        " it as 0 or false as Kafka Connect's JSON converter does"
     ]
 
 

@@ -1,0 +1,48 @@
+# Recipe: streaming / stream-reference-names
+# ============================================================
+# Name the two fields of a reference, or keep the id alone.
+#
+# A collection's member may be a record of any kind, so it streams as two
+# fields: `subject_kind` (which kind of record) and `subject_id` (which one).
+# `rename` takes both names at once, keyed by the source field `subject`:
+#
+#   subject: {id: waiting_id, kind: waiting_type}
+#
+# `kind: false` leaves the kind field out:
+#
+#   subject: {id: patient_id, kind: false}
+#
+# Drop it only where the reference can name one kind, as here: only patients
+# hold a bed. Where the emit says it can name more, the stream is refused
+# before any message (`StreamKindFieldRequired`), because an id with no kind
+# cannot be joined. Both `id` and `kind` are required.
+#
+# A property that refers to a record of any kind is such a pair too, in a
+# state-changes stream, and takes the same form.
+#
+# Bed world (recipe emit):
+#   queue q002, waiters: p001 joined day 1, left day 2
+#                        p002 joined day 2, still waiting
+#   bed b001, holders:   p001 joined day 2, left day 3
+#
+# Output (two topics, one global seq; at one instant every join comes before
+# every leave, and joins order by stream name):
+#   seq 1  bed_waits  join   {waiting_type: patient, waiting_id: p001}
+#   seq 2  bed_stays  join   {patient_id: p001}
+#   seq 3  bed_waits  join   {waiting_type: patient, waiting_id: p002}
+#   seq 4  bed_waits  leave  {waiting_type: patient, waiting_id: p001}
+#   seq 5  bed_stays  leave  {patient_id: p001}
+
+content: membership-events
+
+streams:
+  - name: bed_waits
+    membership: {kind: engine__queue, property: waiters}
+    fields: [subject]
+    rename:
+      subject: {id: waiting_id, kind: waiting_type}   # both fields named
+  - name: bed_stays
+    membership: {kind: bed, property: capacity__holders}
+    fields: [subject]
+    rename:
+      subject: {id: patient_id, kind: false}          # the id alone

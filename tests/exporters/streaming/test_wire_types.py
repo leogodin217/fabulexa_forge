@@ -759,6 +759,13 @@ streams:
 """
 
 
+_IN_TYPED_FIELD = (
+    "sent as the text it is. The field is a number or a boolean, so a consumer may"
+    " refuse the text, or read it as 0 or false as Kafka Connect's JSON converter does"
+)
+"""How a notice ends for a field whose schema is no string."""
+
+
 def _order_customers(lines: Iterable[Json]) -> dict[str, object]:
     """Each created order's `customer`, by record id."""
     return {after["record_id"]: after["customer"] for after in _afters(lines, "c")}
@@ -812,8 +819,7 @@ def test_unrecorded_id_streams_as_the_id(tmp_path: Path) -> None:
     assert notice.message == (
         f"stream 'orders' field 'customer': {_texts(lines, 'customer')} event(s)"
         " carry an id of order.customer that resolves to no BIGINT key through its"
-        " row, sent as the text it is. A consumer that holds the field to its type"
-        " rejects them"
+        f" row, {_IN_TYPED_FIELD}"
     )
     schema = _field_types(_rendered(bundle, config, "debezium")[0])
     assert schema["customer"] == "int64"
@@ -903,8 +909,8 @@ def test_every_raw_id_in_a_number_field_counts(
     (notice,) = sink.notices
     assert notice.message == (
         f"stream '{config.streams[0].name}' field '{field}': {count} event(s) carry"
-        f" an id of {source} that resolves to no BIGINT key through its row, sent as"
-        " the text it is. A consumer that holds the field to its type rejects them"
+        f" an id of {source} that resolves to no BIGINT key through its row,"
+        f" {_IN_TYPED_FIELD}"
     )
 
 
@@ -1070,8 +1076,8 @@ def test_an_instant_election_shows_a_text_it_cannot_read(tmp_path: Path) -> None
             "{decimal: [30, 2]}",
             {"abc"},
             "float64",
-            "a value of item.ratio that is not a DOUBLE, sent as the text it is. A"
-            " consumer that holds the field to its type rejects them",
+            "a value of item.ratio that is not a DOUBLE or does not fit DECIMAL(30,2),"
+            f" {_IN_TYPED_FIELD}",
             id="decimal",
         ),
     ],
@@ -1085,7 +1091,7 @@ def test_an_elected_field_words_the_texts_it_cannot_read(
     wording: str,
 ) -> None:
     """The notice counts the events carrying a text the election's source type
-    cannot read, not an untidy one it renders, and speaks of a rejecting
+    cannot read, not an untidy one it renders, and speaks of a refusing
     consumer only where the schema's field is no string."""
     bundle = _write_damaged(tmp_path / "emit", marked=True)
     config = _items(f"[{field}]", f"{{{field}: {election}}}")

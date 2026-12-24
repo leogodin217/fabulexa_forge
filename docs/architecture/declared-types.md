@@ -8,6 +8,10 @@ every surface follows for such a type, on its way in and on its way out:
 > notice. A value already stored in a type never changes type on its way to an output, and
 > prints in one time zone.
 
+A stream is typed too, by the same declared type: a number, a boolean or a string
+([`streaming.md`](streaming.md) § Values on the wire). Where the type cannot carry the value,
+the stream sends the text.
+
 So a tracked `DATE`, `UUID` or `HUGEINT` property exports, streams, drips, plays and
 corrupts like a `BIGINT` one, and a `history` value a corrupt run made unreadable never
 stops an export.
@@ -67,18 +71,22 @@ what the place holds.
 | The place holds | An unreadable value renders | Counted |
 |---|---|---|
 | a typed column: base at a horizon, a source state table in a window, a type-2 version, a type-1 dimensional column at a drip's horizon, the truncated tape behind drips and shaped playback, a history-grain fact's `value`, the end bound of an `elapsed` over it | NULL | `history-value-uncastable` |
-| text: the event log's `changes`, a streamed field, tier-1 playback | the text itself, under a `decimal` or `instant` election too | no |
-| an elected rendering of a typed column (`decimal`, `value_map`, `timestamp`) | as the election treats NULL | once, for the column |
+| text: the event log's `changes`, tier-1 playback | the text itself, under a `decimal`, `instant` or `duration` election too | no |
+| a streamed field, typed or elected | the text itself, a JSON string; on a marked bundle also the text of a value the type reads but a `decimal`, `duration` or `bool_parse` cannot publish | `stream-value-sent-as-text`, where the field is typed as a number, a boolean or an instant |
+| an elected rendering of a typed column (`decimal`, `value_map`, `timestamp`, `duration`) | as the election treats NULL | once, for the column |
 | the run number of a `journey` grain | no row: the grain is runs of 1 or more, and this is not one | no |
 | the start bound of an `elapsed` | NULL, which the earliest-start rule skips | no |
 
 Readable means DuckDB reads it. `' 7'` is a readable `BIGINT` and renders 7, so a padded or
-re-cased value of a numeric, date or boolean property looks clean in a typed column and shows
-only where the place holds text ([`defect-visibility.md`](defect-visibility.md) § Visibility
+re-cased value of a numeric, date or boolean property looks clean in a typed column. It shows in
+the event log and tier-1 playback, which hold text, and in a stream of a marked bundle, which
+sends a number, a boolean or an instant only for the type's own text: `" 7"` and `"TRUE"` go out as
+strings and are counted ([`streaming.md`](streaming.md) § Values on the wire;
+[`defect-visibility.md`](defect-visibility.md) § Visibility
 scope).
 
 - **An election works on the typed value.** `decimal` rounds the `DOUBLE` in every mode, so
-  base, source, dimensional and a stream show one number, the one
+  base, source, dimensional and a stream (`1.50`, a JSON number) show one number, the one
   `CAST(price AS DECIMAL(10, 2))` gives over the unrounded export.
 - **Type-2 version boundaries come from the text**, so two different unreadable values are two
   versions, each NULL. So do a `history_interval` fact's intervals.
@@ -92,6 +100,11 @@ scope).
   value always disagrees with its cell.
 - **A condition over `history.value` compares the typed value** wherever the selection leaves
   one tracked property ([`row-predicates.md`](row-predicates.md) § Literal typing).
+- **A property whose column a corrupt run dropped has no declared type left**, only its
+  `history`. A history-grain fact over it reads `value` as text, and a `decimal`, a `date_parse`,
+  a `json_keys`, a `duration` or a `bool_parse` over `value` reads each text as its own source
+  type, a text it cannot read being NULL and counted like any other ([`dimensional.md`](dimensional.md) § Over a corrupted
+  bundle).
 - **An author's format stays strict.** A `date_parse` format, or a `json_keys` election over a
   string that is not JSON, fails loudly as those elections define. This rule covers types a
   *producer* declares.
@@ -108,7 +121,10 @@ so they render NULL. The event log and a stream carry the text
 ```
 
 The count is taken over the compiled table's own `FROM`, joins and row selection, so it equals
-the NULLs a reader can find for this reason. A drip window and a tier-2 ask count their end
+the NULLs a reader can find for this reason. A value the type reads but a `duration` or
+`bool_parse` election cannot publish is NULL for another reason and has a notice of its own
+([`value-rendering-elections.md`](value-rendering-elections.md) § Inexact and unmatched values).
+A drip window and a tier-2 ask count their end
 horizon. One scan of `history` (`unreadable_properties`) finds which properties hold an
 unreadable value at all, and a column is counted only for those; a compile that reconstructs
 no typed property runs no scan. Over security-logs' 903,617 rows the scan takes 12 ms.
@@ -163,7 +179,7 @@ decides whether two selections overlap
 
 A `TIMESTAMP WITH TIME ZONE` value prints in the resolved anchor's zone in every mode: a table
 cell, a type-2 version, the event log's `changes`, a history fact's `value`, a stream's
-after-image, tier-1 events and snapshots. With no anchor it prints in UTC. The zone is a
+after-image (with a `T` before the time, as its `ts` has), tier-1 events and snapshots. With no anchor it prints in UTC. The zone is a
 property of the open emit ([`reader.md`](reader.md) § The session-zone pin).
 
 The session zone alone does not reach a `history` text, which carries the producer's own
@@ -196,7 +212,8 @@ offset (a `where` element, a sentinel, a retype) is UTC.
   refuses because a type's arguments must be constants; a test holds DuckDB to that, and a
   release that evaluates an expression inside a type reopens this.
 - **An unreadable value is NULL with a notice in a typed column, and itself in text.** This is
-  what an unresolved reference does, so a reader learns one rule. Widening the column to text
+  what an unresolved reference does, so a reader learns one rule. A JSON field can hold either,
+  so a stream sends the text and its schema keeps the type. Widening the column to text
   would give a clean and a corrupted export different schemas; refusing would export nothing;
   silence would leave a NULL nobody can explain.
 - **An `elapsed` start is not counted.** It renders no NULL of its own.
@@ -233,6 +250,7 @@ offset (a `where` element, a sentinel, a retype) is UTC.
 | [`value-rendering-elections.md`](value-rendering-elections.md), [`temporal-elections.md`](temporal-elections.md) | The elections over a typed value |
 | [`playback.md`](playback.md) | The seam that returns carried tables |
 | [`corrupters.md`](corrupters.md) | The working set that holds them |
-| [`notices.md`](notices.md) | `history-value-uncastable` |
+| [`notices.md`](notices.md) | `history-value-uncastable`, `stream-value-sent-as-text` |
+| [`streaming.md`](streaming.md) | The wire type of every declared type |
 | [`../migrations/typed-values-and-defects-json-4.md`](../migrations/typed-values-and-defects-json-4.md) | What a consumer reads |
 | [`../migrations/typed-history-facts.md`](../migrations/typed-history-facts.md) | What a consumer reads once a history fact's `value` is typed |

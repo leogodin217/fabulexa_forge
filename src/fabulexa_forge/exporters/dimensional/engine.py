@@ -76,9 +76,12 @@ from fabulexa_forge.exporters.date_dimension import (
     stage_guarded_specs,
 )
 from fabulexa_forge.exporters.dimensional.columns import (
+    election_source,
+    is_untyped_history_value,
     json_keys_reads,
     partial_derivation,
     resolve_carried_source_column,
+    untyped_value_read,
 )
 from fabulexa_forge.exporters.dimensional.fk import (
     build_fk_expr,
@@ -132,6 +135,7 @@ from fabulexa_forge.exporters.output_target import (
 from fabulexa_forge.exporters.partial_elections import (
     UnpublishableSite,
     on_unpublishable,
+    partial_source_type,
     report_unpublishable_values,
     unpublishable_sql,
 )
@@ -324,7 +328,8 @@ def _uncastable_sites(
     type-2 table's version rows (`build_scd2_unreadable_count_sql`); a
     history grain's rows, by the `history` text behind `value`
     (`HISTORY_TEXT_COLUMN`), for a column carrying `value` or an `elapsed`
-    whose end bound is `value`; and,
+    whose end bound is `value`, by what the column's election reads where a
+    corrupt run dropped the property (`untyped_value_read`); and,
     when the records cells are themselves reconstructed
     (`reconstructed_at`), a records table's rows by the record's value at
     that instant. A table narrowed to no row gives none.
@@ -347,13 +352,18 @@ def _uncastable_sites(
     table_decl = resolution.table_decl
     source = table_decl.source
     typed = typed_tracked_columns(sidecar, source.kind)
+    untyped = is_untyped_history_value(source, sidecar, "value")
+    history_text = f'"_grain"."{HISTORY_TEXT_COLUMN}"'
     sites: list[UncastableSite] = []
     for col_decl in table_decl.columns:
         src = _history_backed_column(table_decl, col_decl)
-        if src is None or src not in typed:
+        if src is None:
+            continue
+        untyped_read = untyped_value_read(col_decl, history_text) if untyped else None
+        if untyped_read is None and src not in typed:
             continue
         prop = src[len("prop__") :]
-        sql_type = typed[src].type
+        read_as = typed[src].type if untyped_read is None else untyped_read.read_as
         if table_decl.scd == "type2":
             count_parts: tuple[str, ...] = (
                 build_scd2_unreadable_count_sql(
@@ -362,15 +372,15 @@ def _uncastable_sites(
                     sidecar,
                     fork_path,
                     src,
-                    sql_type,
+                    read_as,
                     reconcile_at=reconcile_at,
                 ),
             )
         else:
-            if source.grain != "records":
-                unreadable = read_history_value(
-                    f'"_grain"."{HISTORY_TEXT_COLUMN}"', sql_type
-                ).unreadable
+            if untyped_read is not None:
+                unreadable = untyped_read.unreadable
+            elif source.grain != "records":
+                unreadable = read_history_value(history_text, read_as).unreadable
             elif reconstructed_at is not None:
                 unreadable = unreadable_at_condition(
                     sidecar, fork_path, source.kind, prop, reconstructed_at, "_grain"
@@ -393,7 +403,8 @@ def _uncastable_sites(
                 column=col_decl.name,
                 kind=source.kind,
                 property_name=prop,
-                sql_type=sql_type,
+                read_as=read_as,
+                column_dropped=untyped_read is not None,
                 count_parts=count_parts,
             )
         )
@@ -477,6 +488,13 @@ def _unpublishable_sites(
                 ),
             )
         else:
+            source_expr, _ = election_source(
+                table_decl,
+                sidecar,
+                "_grain",
+                source_column,
+                partial_source_type(partial_election),
+            )
             count_parts = build_grain_count_sql(
                 table_decl,
                 resolution.source_table_name,
@@ -485,7 +503,7 @@ def _unpublishable_sites(
                 fork_path,
                 config,
                 election,
-                unpublishable_sql(f'"_grain"."{source_column}"', partial_election),
+                unpublishable_sql(source_expr, partial_election),
             )
         sites.append(
             UnpublishableSite(
@@ -493,6 +511,9 @@ def _unpublishable_sites(
                 column=name,
                 source=_payload_label(table_decl.source, source_column),
                 election=partial_election,
+                column_dropped=is_untyped_history_value(
+                    table_decl.source, sidecar, source_column
+                ),
                 count_parts=count_parts,
             )
         )

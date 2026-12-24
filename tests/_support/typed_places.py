@@ -2,7 +2,7 @@
 (`_support.typed_world`): what the tests of unreadable `history` values share.
 
 - `write_world` and `write_bundle` write the world with chosen `history` texts;
-  `execute` changes a written bundle.
+  `execute` changes a written bundle, `retype` one column of it.
 - `run_export`, `run_exports` and `run_stream` run the CLI over a config.
 - `DAMAGE` names one text per property that its declared type cannot hold.
 - A `Place` is a config, its run and the read of what it delivered: base, a
@@ -54,6 +54,26 @@ def execute(bundle: Path, *statements: str) -> None:
     with duckdb.connect(str(bundle / "run.duckdb")) as conn:
         for statement in statements:
             conn.execute(statement)
+
+
+def retype(bundle: Path, table: str, column: str, sql_type: str) -> None:
+    """Give one column another type, in the database and the sidecar; a cell the
+    type cannot read is NULL."""
+    execute(
+        bundle,
+        f'ALTER TABLE "{table}" ALTER "{column}" TYPE {sql_type}'
+        f' USING TRY_CAST("{column}" AS {sql_type})',
+    )
+    sidecar_path = bundle / "base.json"
+    sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    (entry,) = (
+        entry
+        for declared in sidecar["tables"]
+        for entry in declared["columns"]
+        if (declared["name"], entry["name"]) == (table, column)
+    )
+    entry["type"] = sql_type
+    sidecar_path.write_text(json.dumps(sidecar), encoding="utf-8")
 
 
 def run_export(bundle: Path, config: str, out: Path, *flags: str) -> int:

@@ -1,0 +1,37 @@
+streams:
+  # `after.<name>: null` holds because no after-image has a field of that name
+  bed_waits:
+    event_count: 3
+    contains_events:
+      - seq: 1
+        op: join
+        record_id: q002
+        after.waiting_type: patient
+        after.waiting_id: p001
+        after.subject_kind: null
+        after.subject_id: null
+      - seq: 3
+        op: join
+        record_id: q002
+        after.waiting_type: patient
+        after.waiting_id: p002
+      - seq: 4
+        op: leave
+        record_id: q002
+        after.waiting_type: patient
+        after.waiting_id: p001
+  bed_stays:
+    event_count: 2
+    contains_events:
+      # kind: false, so the member's kind is nowhere in the message
+      - seq: 2
+        op: join
+        record_id: b001
+        after.patient_id: p001
+        after.subject_kind: null
+        after.subject_id: null
+      - seq: 5
+        op: leave
+        record_id: b001
+        after.patient_id: p001
+        after.subject_kind: null

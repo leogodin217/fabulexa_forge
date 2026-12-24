@@ -1,0 +1,42 @@
+# Recipe: source-duration
+# ============================================================
+# A length of time, delivered as a whole number of days.
+#
+# The emit holds every time as BIGINT nanoseconds, a length of time included:
+# an invoice's payment terms are 1209600000000000. A table's `render` map
+# elects the unit for the column (keyed by source column, never output name):
+#
+#   prop__terms: {duration: days}      # or hours, or minutes
+#
+# The column is a BIGINT, the nanoseconds divided by the unit. A day is 24
+# hours. Nothing is rounded: a value that is not a whole number of the unit
+# stops the export, naming the table, the column and the value
+# (`DurationNotWhole`). Elect a smaller unit then. In a corrupted bundle the
+# value is NULL and a notice counts it.
+#
+# The election keeps the column's name, `terms`. The `rename` puts the unit in
+# it, so a reader of the table need not look it up.
+#
+# The sidecar declares `terms` and the due date `due_on` alike: BIGINT,
+# `unit: ns`. Only the author knows which is a length (`duration`) and which an
+# instant (`{instant: timestamp}`, see source-log-render).
+#
+# Fixture world (`world: billing` in expect.yaml):
+#   records__invoice: i001 and i002, prop__terms 1209600000000000 on both
+#   (14 days x 86400000000000)
+#
+# Output:
+#   invoices: 2 rows; terms_days is 14 on both
+
+title: "Billing: app database"
+mode: source
+
+source:
+  tables:
+    - name: invoices
+      kind: invoice
+      columns: [prop__currency, prop__terms]
+      render:
+        prop__terms: {duration: days}
+      rename:
+        prop__terms: terms_days

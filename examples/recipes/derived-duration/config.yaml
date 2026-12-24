@@ -1,0 +1,46 @@
+# Recipe: derived-duration
+# ============================================================
+# Demonstrates the duration derived column: a length of time the emit holds as
+# BIGINT nanoseconds, delivered as a whole number of days, hours or minutes.
+#
+# The duration derived column:
+#   from:  the grain column that holds the length, an integer property
+#   unit:  days | hours | minutes (a day is 24 hours)
+#
+# The column is a BIGINT. Nothing is rounded: a value that is not a whole
+# number of the unit stops the export, naming the table, the column and the
+# value (`DurationNotWhole`). Elect a smaller unit then. In a corrupted bundle
+# the value is NULL and a notice counts it.
+#
+# Contrast with derived-elapsed, which measures the time between two events.
+# Here the length is already one value on the record. An instant such as
+# created_sim_time is no length: render it with `derived: timestamp`.
+#
+# Fixture world (`world: billing` in expect.yaml):
+#   records__invoice: i001 and i002, prop__terms 1209600000000000 on both
+#   (14 days x 86400000000000)
+#
+# Output:
+#   dim_invoice: one row per invoice (2 rows); terms_days is 14 on both
+
+title: "Billing: data warehouse"
+mode: dimensional
+
+dimensional:
+  tables:
+    - name: dim_invoice
+      role: dim
+      scd: type1
+      source:
+        grain: records
+        kind: invoice
+      key: [invoice_id]
+      columns:
+        - name: invoice_id
+          from: record_id
+        # The column's own name says the unit
+        - name: terms_days
+          derived:
+            duration:
+              from: prop__terms
+              unit: days

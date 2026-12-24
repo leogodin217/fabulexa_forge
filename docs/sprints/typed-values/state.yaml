@@ -7,7 +7,7 @@ parent_branch: typed-values
 baseline_sha: 88e0c312372995e0c91a9e2d0653b1f5a3e013ba
 # The merge of main fa23e4fe (forge-perf-2, typed-history); the plan was cut from d2e8d682.
 started: 2026-12-23
-current_phase: 8
+current_phase: done
 tier: standard
 capabilities:
   - streaming: [typed-wire-values, typed-debezium-schema, instant-wire-form, envelope-entity, reference-pair-naming]
@@ -149,6 +149,6 @@ phases:
     name: "A history fact's value has its property's type (taken out: session typed-history)"
     hours: 0
   8:
-    status: pending
+    status: complete
     name: "Cleanup"
     hours: 7

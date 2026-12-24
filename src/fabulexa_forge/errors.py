@@ -437,7 +437,8 @@ class DateParseSourceColumn(ExportError):
     """A `date_parse` source does not carry a declared VARCHAR type behind
     it (the sidecar type for `prop__` columns, or the `history` table's
     `value` column type on the history_interval grain) — a structural,
-    virtual, or grain-constant source, or a non-VARCHAR declared column."""
+    virtual, or grain-constant source, or a non-VARCHAR declared column. In a
+    source table a reference property is refused too: its values are ids."""
 
 
 class DateRefOutOfRange(ExportError):
@@ -485,7 +486,8 @@ class ElectionKindConflict(ExportError):
 class DecimalSourceIsDouble(ExportError):
     """A `decimal` election's source column does not carry a declared DOUBLE
     type — the contract's one floating-point type; integers and VARCHARs
-    have no precision to elect."""
+    have no precision to elect. A history fact's `value` whose property's column a
+    corrupt run dropped has no type, so no election over it is refused for one."""
 
 
 class DurationSourceIsInteger(ExportError):
@@ -527,7 +529,9 @@ class InstantSourceIsBigint(ExportError):
 
 class JsonKeysSourceIsVarchar(ExportError):
     """A `json_keys` election's source column does not carry a declared
-    VARCHAR type — electing the column asserts it is a JSON object payload."""
+    VARCHAR type — electing the column asserts it is a JSON object payload.
+    In a source table and a kind stream a reference property is refused too: its
+    values are ids."""
 
 
 class JsonKeepOnHistoryGrain(ExportError):

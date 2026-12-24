@@ -589,7 +589,8 @@ def build_state_uncastable_sites(
                 column=out,
                 kind=table.kind,
                 property_name=prop,
-                sql_type=col.type,
+                read_as=col.type,
+                column_dropped=False,
                 count_parts=(f"SELECT COUNT(*) FROM {from_sql} WHERE {where}",),
             )
         )
@@ -826,6 +827,7 @@ def build_table_unpublishable_sites(
                 column=out,
                 source=f"{owner}.{src.removeprefix(prefix)}",
                 election=partials[src],
+                column_dropped=False,
                 count_parts=(f"SELECT COUNT(*) FROM {from_sql} WHERE {where}",),
             )
         )

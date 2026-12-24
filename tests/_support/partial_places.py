@@ -311,13 +311,18 @@ DRIPPED = ("source", "event-log", "type1", "type2", "point-fact")
 
 _TABLE_NOTICE = re.compile(
     r"notice: table '(\w+)' column '(\w+)': (\d+) (?:reconstructed )?value\(s\) of"
-    r" (\S+) are (.+), so they render NULL\. .+"
+    r" (\S+) are (.+), so they render NULL\."
+    r" The event log and a stream carry the (nanoseconds|text)"
 )
 
 
 def null_notices(err: str) -> list[tuple[str, str, str, str, int]]:
-    """(table, column, source, what the values are, count) per notice of NULLs."""
+    """(table, column, source, what the values are, count) per notice of NULLs,
+    each saying that the log and a stream carry the text, a length's nanoseconds."""
     matches = [m for line in err.splitlines() if (m := _TABLE_NOTICE.fullmatch(line))]
+    for match in matches:
+        is_length = "whole number" in match[5]
+        assert match[6] == ("nanoseconds" if is_length else "text")
     return [(m[1], m[2], m[4], m[5], int(m[3])) for m in matches]
 
 

@@ -36,10 +36,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
-from fabulexa_forge._sql import (
-    cast_to_declared_type,
-    kept_json_text_expr,
-)
+from fabulexa_forge._sql import cast_to_declared_type, kept_json_text_expr
 from fabulexa_forge.anchor import render_anchor_temporal_expr
 from fabulexa_forge.config.models import scd_window_bound, scd_window_render
 from fabulexa_forge.derivations.properties import (

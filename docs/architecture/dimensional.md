@@ -448,7 +448,7 @@ repeats identically across one record's version rows.
 | `null` | A typed `NULL` |
 | `derived: scd_window` (bare or object form) | The version bounds, optionally elected |
 | `date_ref: {scd_window}` | The calendar key of a version bound's local date — the version relation's `version_start` / `version_end` through the `date` election and `date_key_expr`, the same input `derived: scd_window` reads ([`date-dimension.md`](date-dimension.md) § The `date_ref` column mode) |
-| `derived: timestamp` / `date_parse` / `value_map` / `decimal` / `json_keys` / `date_ref` (instant or parse shape) | The rendering authority's output for the row surface's value — per version for a tracked source, per record otherwise |
+| `derived: timestamp` / `date_parse` / `value_map` / `decimal` / `duration` / `bool_parse` / `json_keys` / `date_ref` (instant or parse shape) | The rendering authority's output for the row surface's value — per version for a tracked source, per record otherwise |
 
 References read per version as follows:
 
@@ -502,7 +502,7 @@ Per-version rendering is the same election applied per row:
 
 **One compiler.** A derived column on a type2 table compiles through the
 same per-column builders the records grain uses (`build_timestamp_expr` /
-`build_date_parse_expr` / `build_value_map_expr` / `build_decimal_expr` /
+`build_date_parse_expr` / `build_value_map_expr` / `build_decimal_expr` / `build_partial_expr` /
 `build_json_keys_expr`), handed a source expression per the source
 class by `build_scd2_column_expr_flag`
 ([`scd.py`](../../src/fabulexa_forge/exporters/dimensional/scd.py)). The
@@ -851,6 +851,8 @@ does not resolve it.
 | `date_parse: {from, format}` | A declared VARCHAR source column reinterpreted as the format's denoted temporal type — `DATE`, `TIME`, or naive `TIMESTAMP` ([`temporal-elections.md`](temporal-elections.md)) | Value-preserving; a non-matching non-`NULL` value fails the export loudly (§ Validation Rules) |
 | `decimal: {from, as: [p, s]}` | A declared DOUBLE source column rendered as exact `DECIMAL(p, s)` — ties away from zero, loud overflow/NaN/Infinity error ([`value-rendering-elections.md`](value-rendering-elections.md)) | Pure value function, compiled through the one decimal authority |
 | `json_keys: {from, keep, round}` | A declared VARCHAR JSON column published by the keys `keep` names, its numeric keys in `round` shown at the declared fraction digits; either part alone, or both ([`json-keys.md`](json-keys.md)) | Pure value function via the registered function; payload guards fail loudly. `keep` is refused on the history grains |
+| `duration: {from, unit}` | A payload integer column of nanoseconds as a whole number of `days`, `hours` or `minutes`, `BIGINT` ([`value-rendering-elections.md`](value-rendering-elections.md) § The `duration` election) | Pure value function; a value that is not whole fails an unmarked bundle's export and is `NULL` with a `duration-not-whole` notice on a marked one |
+| `bool_parse: {from, texts: {true, false}}` | A payload VARCHAR column of two texts as `BOOLEAN`, matched exactly ([`value-rendering-elections.md`](value-rendering-elections.md) § The `bool_parse` election) | Pure value function; any other text fails an unmarked bundle's export and is `NULL` with a `bool-text-unmatched` notice on a marked one |
 
 `partition_by` and `order_by` name **sibling output columns** of the same table (e.g.
 `partition_by: patient_id` references the FK-resolved patient id; `order_by: timestamp`
@@ -907,8 +909,9 @@ type behind it (a structural column, a virtual column, a grain constant) is
 refused as non-VARCHAR (`DateParseSourceColumn`, § Validation Rules). On a
 history grain `value`'s declared type is its property's, the type the grain
 reads it in, and the same type `value_map`'s literal typing reads: a
-`date_parse` or a `json_keys` over it needs a VARCHAR property, a `decimal` a
-DOUBLE one. The full election
+`date_parse`, a `json_keys` or a `bool_parse` over it needs a VARCHAR property, a `decimal` a
+DOUBLE one, a `duration` an integer one. On a marked bundle whose property column is gone
+there is no declared type to read (§ Over a corrupted bundle). The full election
 vocabulary, the anchor requirement, and the declared-parse contract — its
 closed directive vocabulary and the denoted type derived from it — are
 [`temporal-elections.md`](temporal-elections.md)'s.
@@ -921,8 +924,18 @@ Their semantics, guards, and rendering authorities are
 [`value-rendering-elections.md`](value-rendering-elections.md)'s and
 [`json-keys.md`](json-keys.md)'s. On a history grain `round` works on `value`
 and `keep` is refused (`JsonKeepOnHistoryGrain`): the grain has one row per
-write, so a write to a left-out key would be a row. The
-payload-instant case is `derived: timestamp`'s own surface — a payload
+write, so a write to a left-out key would be a row.
+A `duration`'s and a `bool_parse`'s `from` is a payload column alone: `prop__<p>`, `elem__<f>`,
+or a history grain's `value`. A structural column is refused whatever its type
+(`DurationSourceIsInteger`, `BoolParseSourceIsVarchar`): an interval bound is an instant, and the
+time between two of them is `elapsed`'s. Two columns of a type-1 dimension:
+
+```yaml
+- {name: terms_days, derived: {duration: {from: prop__terms, unit: days}}}
+- {name: is_usd, derived: {bool_parse: {from: prop__currency, texts: {true: "USD", false: "EUR"}}}}
+```
+
+The payload-instant case is `derived: timestamp`'s own surface — a payload
 BIGINT is a legal `timestamp` source here, so dimensional needs no
 `instant` spelling.
 
@@ -1441,7 +1454,7 @@ in § Validation Rules (or, for a `where` or `state` key, the reader's error or
 |---|---|---|
 | a column's `from` or `correlation` | `output table '<t>' column '<c>' (from)` · `(correlation)` | `omitted from the output` |
 | a `lookup` column's terminal property | `output table '<t>' column '<c>' (lookup)` | `omitted from the output` |
-| a derived column's input: the `from` of `value_map`, `date_parse`, `decimal`, `json_keys` or a `date_ref` parse shape; the `source` of `timestamp` or a `date_ref` instant shape; `elapsed`'s `correlate_on`, `start_source`, `end_source` or an `other_where` key | `… column '<c>' (from)` · `(source)` · `(correlate_on)` · `(start_source)` · `(end_source)` · `(other_where)` | `derived column '<c>' is omitted`; an ordinal over an omitted sibling is omitted the same way |
+| a derived column's input: the `from` of `value_map`, `date_parse`, `decimal`, `duration`, `bool_parse`, `json_keys` or a `date_ref` parse shape; the `source` of `timestamp` or a `date_ref` instant shape; `elapsed`'s `correlate_on`, `start_source`, `end_source` or an `other_where` key | `… column '<c>' (from)` · `(source)` · `(correlate_on)` · `(start_source)` · `(end_source)` · `(other_where)` | `derived column '<c>' is omitted`; an ordinal over an omitted sibling is omitted the same way |
 | a type-2 table's last projected tracked column | its column site | `omitted from the output; it was the only versioning column of type-2 table '<t>', which keeps one version per record`: the table keeps its declared columns and key, each record one version from its creation, `valid_to` `NULL` |
 | a `key` column (it reads, derives from, or is an fk into something omitted) | its column site | `output table '<t>' cannot be built without it and is omitted`: no CSV or DuckDB table, no README or manifest entry |
 | an `fk` into an omitted table, in any table | the root column's site | `foreign key '<t>.<c>' into omitted table '<target>' is omitted`, so the export holds no dangling reference |
@@ -1456,7 +1469,27 @@ Notices for one output table come in order: its `where` keys, its `state` entrie
 per column in declaration order. A history-grain site (`history_point`,
 `history_interval`, `journey`) is not a column site: it reads the bundle's `history` rows by
 property, which a drop or rename of the tracked column leaves in place, and exports
-them as the bundle carries them, with no notice. Strict on every bundle: a source
+them as the bundle carries them, with no notice for the column. With the column gone the
+sidecar declares no type for the property, so the fact's `value` is the `history` text, and
+an election over it works on that text:
+
+| `derived` over `value`, the property's column absent | Marked bundle | The same bundle without its mark |
+|---|---|---|
+| `decimal` | each text is read as a `DOUBLE` and rounded; one that is no number, or does not fit `DECIMAL(p, s)`, is `NULL` | refused at plan time, `DecimalSourceIsDouble` |
+| `duration` | each text is read as a `BIGINT` and divided; one that is no integer is `NULL`, and so is a length that is not whole units, counted by `duration-not-whole` | refused at plan time, `DurationSourceIsInteger` |
+| `date_parse`, a `date_ref` parse shape, `json_keys` | the text is the election's source as it stands; one it cannot read is `NULL` | a text it cannot read fails the export; of several, the message names any one |
+| `bool_parse` | the text is matched as it stands; one that is neither of the two is `NULL`, counted by `bool-text-unmatched` | a text that is neither of the two fails the export; of several, the message names any one |
+
+Every `NULL` for a text the election cannot read is counted by `history-value-uncastable`:
+
+`notice: table 'f' column 'v': 1 reconstructed value(s) of gadget.price are not a DECIMAL(10,2), so they render NULL. The bundle's history holds the text`
+
+The `duration-not-whole` and `bool-text-unmatched` notices of such a column end the same way, with
+`The bundle's history holds the nanoseconds` and `The bundle's history holds the text`: no event
+log or stream shows a property whose column is gone.
+
+On a bundle that still has the column its declared type decides, as anywhere: `decimal` over a
+`DOUBLE`, `date_parse` and `json_keys` over a `VARCHAR`, any other pair refused. Strict on every bundle: a source
 table, kind or membership the config names (no corrupter operation removes a
 table), and every rule over a column that is present — a retyped column is read at
 its sidecar type and its type rules apply. An absent column is omitted rather
@@ -1838,9 +1871,11 @@ error message. The remaining business rules run against the sidecar in
 | `DateParseSourceColumn` | Each `derived: date_parse`'s and each `date_ref` parse shape's `from` resolves off the grain's projectable surface and carries a declared VARCHAR type (§ Derived columns); not `slice_only` |
 | `DateRefWindowBoundRequiresScd2` | A bound-shape `date_ref` (`{scd_window: valid_from \| valid_to}`) declares on an `scd: type2` table — the version window it addresses exists only on a versioned dim. Always-on, full export included, a pure function of the declaration; runs in the per-column loop ahead of `TemporalRenderRequiresAnchor`, the one ordering that matters, since no other per-column rule reads the shape ([`date-dimension.md`](date-dimension.md) § Validation Rules). Error: `"column '{name}' on table '{table}': date_ref scd_window: {bound} addresses the SCD-2 version window, and the table is not scd: type2"`. Implementation: [`validation.py`](../../src/fabulexa_forge/exporters/dimensional/validation.py) `check_date_ref_window_bound_on_scd2` |
 | `DecimalSourceIsDouble` / `JsonKeysSourceIsVarchar` | Each `derived: decimal`'s / `derived: json_keys`' `from` resolves off the grain's projectable surface and carries a declared DOUBLE / VARCHAR type respectively ([`value-rendering-elections.md`](value-rendering-elections.md) § Validation Rules) |
+| `DurationSourceIsInteger` / `BoolParseSourceIsVarchar` | Each `derived: duration`'s / `derived: bool_parse`'s `from` is a payload column declared an integer type / VARCHAR ([`value-rendering-elections.md`](value-rendering-elections.md) § Validation Rules) |
+| `DurationNotWhole` / `BoolTextUnmatched`; `duration-not-whole` / `bool-text-unmatched` (notices) | Every rendered value is a whole number of the unit / one of the two texts: raised by the write on an unmarked bundle; on a marked one `NULL` and one notice per column, after the `history-value-uncastable` ones and before any write ([`value-rendering-elections.md`](value-rendering-elections.md) § Inexact and unmatched values) |
 | `JsonKeepOnHistoryGrain` | No `derived: json_keys` column of a `history_point` or `history_interval` table sets `keep`; the message points at an `scd: type2` dimension ([`json-keys.md`](json-keys.md) § Validation Rules) |
 | `json-key-unseen` (notice) | Each key a `json_keys` column names is in some value of its column in the whole emit; one notice per (table, source column, key) that is not, after the compile and before any write, a window compiling it at the end horizon alone ([`json-keys.md`](json-keys.md) § A named key no value has) |
-| `Scd2ColumnModeSupported` | Every column of an `scd: type2` table uses an admitted mode — `from`, `null`, `derived: scd_window`, or a pure per-row value rendering (`derived: timestamp` / `date_parse` / `value_map` / `decimal` / `json_keys`, or `date_ref` in any shape — the bound shape reading the version relation's bounds directly), evaluated per record for untracked sources and per version for tracked ones (§ SCD-2 wide reconstruction). `fk`, `correlation`, `derived: ordinal`, and `derived: elapsed` are refused; the error names the column, the table, and the offending mode. The source-type gates (`DecimalSourceIsDouble`, `JsonKeysSourceIsVarchar`, `DateParseSourceColumn`, `TimestampSourceAvailable`) and the export-time guards apply to tracked sources through the same sidecar declared-type authority — the declared type is a sidecar fact independent of source class |
+| `Scd2ColumnModeSupported` | Every column of an `scd: type2` table uses an admitted mode — `from`, `null`, `derived: scd_window`, or a pure per-row value rendering (`derived: timestamp` / `date_parse` / `value_map` / `decimal` / `duration` / `bool_parse` / `json_keys`, or `date_ref` in any shape — the bound shape reading the version relation's bounds directly), evaluated per record for untracked sources and per version for tracked ones (§ SCD-2 wide reconstruction). `fk`, `correlation`, `derived: ordinal`, and `derived: elapsed` are refused; the error names the column, the table, and the offending mode. The source-type gates (`DecimalSourceIsDouble`, `JsonKeysSourceIsVarchar`, `DateParseSourceColumn`, `TimestampSourceAvailable`) and the export-time guards apply to tracked sources through the same sidecar declared-type authority — the declared type is a sidecar fact independent of source class |
 | `Scd2TrackedSiblingRefused` | No column on an `scd: type2` table reads `ref_index__<name>` or `ref_kind__<name>` whose sibling `prop__<name>` is history-tracked, through any read the table admits (`from`, the `derived` value renderings, `date_ref`); runs in the per-column loop after `Scd2ColumnModeSupported`, before any SQL. The error names the table, the column and the tracked property, and states the remedy: project `prop__<name>`, which carries the reference per version, or read the sibling on a type-1 dimension or a records fact |
 | `Scd2NeedsHistory` | An `scd: type2` table declares a `valid_from` `derived: scd_window` column in `key` (a `date_ref {scd_window: valid_from}` key does not satisfy it — a date-grained key cannot identify a version), the emit carries the `history_tracked` flag, and the table projects at least one tracked column (`projected_tracked_props` non-empty — the kind having tracked columns is not enough; flag-authoritative, so a tracked-but-unchanged column qualifies). A flag-absent emit is refused — re-emit with `history_tracked` — never reconstructed by `history`-table inference. A table projecting no tracked column is refused with the remedy: project a tracked column, or declare `scd: type1`. A table whose tracked columns a marked bundle lacks is not refused: it keeps one version per record (§ Over a corrupted bundle) |
 | `LookupColumnSafety` | A `lookup` column resolves and reads only temporally exact data: the terminal `records__<kind>` table and its `prop__<property>` exist; a unique reference path resolves from the anchor kind to `to` (or the `path` hint validates hop-by-hop); the terminal property plus every traversed hop column are `temporal_class: constant`; a zero-hop self lookup is not on a `records` grain (redundant with `from`); and the table is not `scd: type2` (the SCD-2 wide builder does not project lookup columns) |
@@ -2194,7 +2229,7 @@ What the dimensional exporter deliberately does not own:
 | [`key-election.md`](key-election.md) | The cross-mode key-election surface — FK `target_key` semantics, inheritance, the dim-key agreement check, `init`'s `keys` proposal |
 | [`references.md`](references.md) | Where each `fk` and `date_ref` points, as the README and the manifest state it |
 | [`temporal-elections.md`](temporal-elections.md) | The cross-mode election vocabulary `derived: timestamp` / `scd_window` / `elapsed` / `date_parse` render through — the full election set, anchor-requirement rule, and declared date-parse contract |
-| [`value-rendering-elections.md`](value-rendering-elections.md) | The value elections `derived: decimal` / `derived: json_keys` spell per column — semantics, guards, and the shared rendering authorities |
+| [`value-rendering-elections.md`](value-rendering-elections.md) | The value elections `derived: decimal` / `derived: duration` / `derived: bool_parse` / `derived: json_keys` spell per column — semantics, guards, and the shared rendering authorities |
 | [`json-keys.md`](json-keys.md) | What `derived: json_keys` publishes, and why a write to a left-out key is no version |
 | [`supplements.md`](supplements.md) | Author-supplied tables carried verbatim beside the declared tables — the declaration, the loader, the compile gates, the source-is-output gate |
 | [`date-dimension.md`](date-dimension.md) | The generated calendar `dim_date` and the `date_ref` column mode — the seventh column mode, the calendar compile appended beside the supplements, the range guard as the last pre-write gate |

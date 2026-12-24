@@ -9,11 +9,12 @@ All functions are module-level for independent testability.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from fabulexa_forge._sql import OnUnreadable
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import (
         ColumnDecl,
@@ -58,6 +59,7 @@ from fabulexa_forge.exporters.json_keys import (
 )
 from fabulexa_forge.exporters.partial_elections import (
     on_unpublishable,
+    partial_source_type,
     render_partial_expr,
 )
 from fabulexa_forge.exporters.query_spec import ColumnProvenance
@@ -408,6 +410,132 @@ def history_grain_value_type(
     return history_value_type(sidecar, source.kind, source.property)
 
 
+def _lacks_property_column(sidecar: "Sidecar", kind: str, property_name: str) -> bool:
+    """Whether a kind's records table has no column for a property: a corrupt
+    run dropped or renamed it.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The property's record kind.
+        property_name: The property, bare name.
+
+    Returns:
+        True when no `prop__<property_name>` column is declared.
+    """
+    column = f"prop__{property_name}"
+    return all(spec.name != column for spec in sidecar.columns(f"records__{kind}"))
+
+
+def is_untyped_history_value(
+    source: "SourceDecl", sidecar: "Sidecar", column: str
+) -> bool:
+    """Whether a column is a history grain's `value` that no declared type reads:
+    on a bundle `corrupt` marked, its property's records column is gone.
+
+    An election over it reads the text as its own source type
+    (`election_source`), and renders NULL what it cannot read
+    (`untyped_value_read` counts it).
+
+    Args:
+        source: The table's grain source.
+        sidecar: The open emit's sidecar.
+        column: A grain-surface column name.
+
+    Returns:
+        False on an unmarked bundle, whatever it lacks.
+    """
+    if column != "value" or source.grain not in ("history_point", "history_interval"):
+        return False
+    assert source.property is not None, "a history grain carries its property"
+    return _lacks_property_column(sidecar, source.kind, source.property) and bool(
+        sidecar.forge_corruption
+    )
+
+
+def election_source(
+    table_decl: "TableDecl",
+    sidecar: "Sidecar | None",
+    grain_alias: str,
+    column: str,
+    source_type: str,
+) -> "tuple[str, OnUnreadable]":
+    """An election's source value on a grain row, and what one it cannot read does.
+
+    Args:
+        table_decl: The output table declaration.
+        sidecar: The open emit's sidecar, or None.
+        grain_alias: SQL alias of the grain table.
+        column: The election's source column.
+        source_type: The type the election takes.
+
+    Returns:
+        (the typed SQL expression, "error"); over an untyped `value`
+        (`is_untyped_history_value`), its text read as `source_type` and "null".
+    """
+    qualified = f'"{grain_alias}"."{column}"'
+    if sidecar is None or not is_untyped_history_value(
+        table_decl.source, sidecar, column
+    ):
+        return qualified, "error"
+    return read_history_value(qualified, source_type).expr, "null"
+
+
+class UntypedValueRead(NamedTuple):
+    """How a column reads the text of a `value` without a declared type."""
+
+    read_as: str
+    """What the column takes, after "not a"."""
+    unreadable: str
+    """A SQL predicate, never NULL: the text is not NULL and is none."""
+
+
+def untyped_value_read(
+    col_decl: "ColumnDecl", text_expr: str
+) -> UntypedValueRead | None:
+    """What a column over an untyped `value` (`is_untyped_history_value`)
+    renders NULL because it cannot read it.
+
+    A `duration` counts a text that is no BIGINT; a length it reads but that is
+    not whole is `duration-not-whole`'s.
+
+    Args:
+        col_decl: A column whose source, or `elapsed` end bound, is `value`.
+        text_expr: SQL of the `history` text (VARCHAR).
+
+    Returns:
+        The read; None for a column that takes any text: a plain carry, a
+        `value_map` and a `bool_parse` (a text of neither value is
+        `bool-text-unmatched`'s).
+    """
+    derived = col_decl.derived
+    date_ref = col_decl.date_ref
+    if derived is not None and derived.decimal is not None:
+        precision, scale = derived.decimal.as_
+        double = read_history_value(text_expr, "DOUBLE").expr
+        read_as = f"DECIMAL({precision},{scale})"
+        rendered = render_decimal_expr(double, precision, scale, "", "", "null")
+    elif derived is not None and (derived.duration or derived.elapsed) is not None:
+        read_as = "BIGINT"
+        rendered = read_history_value(text_expr, "BIGINT").expr
+    elif derived is not None and derived.json_keys is not None:
+        keys = derived.json_keys
+        read_as = "JSON object json_keys can publish"
+        rendered = render_json_keys_expr(
+            text_expr, keys.keep, keys.round or {}, "", "", "null"
+        )
+    elif derived is not None and derived.date_parse is not None:
+        read_as = f"text in the format '{derived.date_parse.format}'"
+        rendered = date_parse_expr(text_expr, derived.date_parse.format, "", "", "null")
+    elif date_ref is not None and date_ref.format is not None:
+        read_as = f"text in the format '{date_ref.format}'"
+        rendered = date_parse_expr(text_expr, date_ref.format, "", "", "null")
+    else:
+        return None
+    return UntypedValueRead(
+        read_as, f"({text_expr} IS NOT NULL AND {rendered} IS NULL)"
+    )
+
+
 def history_value_condition(
     source: "SourceDecl", sidecar: "Sidecar", value_column: str
 ) -> str | None:
@@ -501,10 +629,7 @@ def elapsed_value_types(
         value_type = None
         if column == "value" and property_name is not None:
             value_type = history_value_type(sidecar, source.kind, property_name)
-            if all(
-                spec.name != f"prop__{property_name}"
-                for spec in sidecar.columns(f"records__{source.kind}")
-            ):
+            if _lacks_property_column(sidecar, source.kind, property_name):
                 value_type = "BIGINT"
         types.append(value_type)
     return types[0], types[1]
@@ -643,6 +768,7 @@ def build_date_parse_expr(
     col_decl: "ColumnDecl",
     source_expr: str,
     table_label: str,
+    on_unreadable: "OnUnreadable" = "error",
 ) -> str:
     """Build a SQL expression for a `derived: date_parse` column.
 
@@ -656,6 +782,7 @@ def build_date_parse_expr(
         source_expr: SQL expression producing the VARCHAR source value.
         table_label: The output table name interpolated into the strict-
             parse guard's error message.
+        on_unreadable: What a value not matching the format does.
 
     Returns:
         A SQL expression fragment ending in `AS "<col_decl.name>"`.
@@ -663,7 +790,7 @@ def build_date_parse_expr(
     assert col_decl.derived is not None and col_decl.derived.date_parse is not None
     dp = col_decl.derived.date_parse
     return render_date_parse_expr(
-        source_expr, dp.format, col_decl.name, dp.from_, table_label
+        source_expr, dp.format, col_decl.name, dp.from_, table_label, on_unreadable
     )
 
 
@@ -671,6 +798,7 @@ def build_decimal_expr(
     col_decl: "ColumnDecl",
     source_expr: str,
     table_label: str,
+    on_unreadable: "OnUnreadable" = "error",
 ) -> str:
     """Build a SQL expression for a `derived: decimal` column.
 
@@ -685,6 +813,7 @@ def build_decimal_expr(
         source_expr: SQL expression producing the DOUBLE source value.
         table_label: The output table name interpolated into the overflow
             guard's error message.
+        on_unreadable: What a value the type cannot hold does.
 
     Returns:
         A SQL expression fragment ending in `AS "<col_decl.name>"`.
@@ -693,7 +822,7 @@ def build_decimal_expr(
     dec = col_decl.derived.decimal
     precision, scale = dec.as_
     expr = render_decimal_expr(
-        source_expr, precision, scale, col_decl.name, table_label
+        source_expr, precision, scale, col_decl.name, table_label, on_unreadable
     )
     return f'{expr} AS "{col_decl.name}"'
 
@@ -757,6 +886,7 @@ def build_json_keys_expr(
     col_decl: "ColumnDecl",
     source_expr: str,
     table_label: str,
+    on_unreadable: "OnUnreadable" = "error",
 ) -> str:
     """Build a SQL expression for a `derived: json_keys` column.
 
@@ -771,6 +901,7 @@ def build_json_keys_expr(
         source_expr: SQL expression producing the VARCHAR JSON payload.
         table_label: The output table name interpolated into the payload
             guard's error messages.
+        on_unreadable: What a payload the election cannot publish does.
 
     Returns:
         A SQL expression fragment ending in `AS "<col_decl.name>"`.
@@ -783,6 +914,7 @@ def build_json_keys_expr(
         json_keys.round or {},
         col_decl.name,
         table_label,
+        on_unreadable,
     )
     return f'{expr} AS "{col_decl.name}"'
 
@@ -817,6 +949,7 @@ def render_date_ref_expr(
     out_name: str,
     table_label: str,
     anchor: "EffectiveAnchor | None",
+    on_unreadable: "OnUnreadable" = "error",
 ) -> str:
     """Render the SQL SELECT fragment for one `date_ref` column.
 
@@ -841,13 +974,16 @@ def render_date_ref_expr(
             shape's mismatch error; unused by the other shapes.
         anchor: The resolved anchor; consulted by the instant and bound
             shapes only.
+        on_unreadable: What a value not matching the parse shape's format does.
 
     Returns:
         A SQL SELECT-list expression fragment ending in `AS "<out_name>"`.
     """
     if spec.from_ is not None:
         assert spec.format is not None
-        parsed = date_parse_expr(qualified_source, spec.format, spec.from_, table_label)
+        parsed = date_parse_expr(
+            qualified_source, spec.format, spec.from_, table_label, on_unreadable
+        )
         date_sql = f"CAST({parsed} AS DATE)"
     else:
         assert anchor is not None, (
@@ -921,10 +1057,17 @@ def build_column_expr(
         assert source_column is not None, (
             "date_ref on the records-grain builder reads a source column"
         )
-        qualified_source = f'"{grain_alias}"."{source_column}"'
+        qualified_source, on_unreadable = election_source(
+            table_decl, sidecar, grain_alias, source_column, "VARCHAR"
+        )
         return (
             render_date_ref_expr(
-                date_ref, qualified_source, col_decl.name, table_decl.name, anchor
+                date_ref,
+                qualified_source,
+                col_decl.name,
+                table_decl.name,
+                anchor,
+                on_unreadable,
             ),
             [],
         )
@@ -997,25 +1140,53 @@ def build_column_expr(
             )
         if derived.date_parse is not None:
             assert table_decl is not None, "table_decl required for date_parse column"
-            source_expr = f'"{grain_alias}"."{derived.date_parse.from_}"'
-            return build_date_parse_expr(col_decl, source_expr, table_decl.name), []
+            source_expr, on_unreadable = election_source(
+                table_decl, sidecar, grain_alias, derived.date_parse.from_, "VARCHAR"
+            )
+            return (
+                build_date_parse_expr(
+                    col_decl, source_expr, table_decl.name, on_unreadable
+                ),
+                [],
+            )
         if derived.decimal is not None:
             assert table_decl is not None, "table_decl required for decimal column"
-            source_expr = f'"{grain_alias}"."{derived.decimal.from_}"'
-            return build_decimal_expr(col_decl, source_expr, table_decl.name), []
+            source_expr, on_unreadable = election_source(
+                table_decl, sidecar, grain_alias, derived.decimal.from_, "DOUBLE"
+            )
+            return (
+                build_decimal_expr(
+                    col_decl, source_expr, table_decl.name, on_unreadable
+                ),
+                [],
+            )
         partial = partial_derivation(col_decl)
         if partial is not None:
             assert table_decl is not None, "table_decl required for partial column"
             assert sidecar is not None, "sidecar required for partial column"
-            source_expr = f'"{grain_alias}"."{partial[0]}"'
+            source_column, partial_election = partial
+            source_expr, _ = election_source(
+                table_decl,
+                sidecar,
+                grain_alias,
+                source_column,
+                partial_source_type(partial_election),
+            )
             return (
                 build_partial_expr(col_decl, source_expr, table_decl.name, sidecar),
                 [],
             )
         if derived.json_keys is not None:
             assert table_decl is not None, "table_decl required for json_keys column"
-            source_expr = f'"{grain_alias}"."{derived.json_keys.from_}"'
-            return build_json_keys_expr(col_decl, source_expr, table_decl.name), []
+            source_expr, on_unreadable = election_source(
+                table_decl, sidecar, grain_alias, derived.json_keys.from_, "VARCHAR"
+            )
+            return (
+                build_json_keys_expr(
+                    col_decl, source_expr, table_decl.name, on_unreadable
+                ),
+                [],
+            )
         # scd_window columns are assembled by the SCD-2 builder in scd.py;
         # if reached here the caller passed an scd_window column outside that path
         raise AssertionError(f"unsupported derived spec on column '{col_decl.name}'")

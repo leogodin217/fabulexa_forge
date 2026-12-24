@@ -137,7 +137,10 @@ a sim-time structural column, an `instant` rendering of a payload column —
 inherits the description but never the unit: `ns` is not true of a `DATE` /
 `TIMESTAMPTZ` value, and the rendered type describes itself. `decimal`,
 `json_keys`' `round`, and cast-back leave the value's unit-bearing form intact,
-so the unit inherits with the description.
+so the unit inherits with the description. A `duration` rendering changes the unit to one the
+author named, so the column's unit is that word: `days`, `hours` or `minutes`. A column under
+`duration` or `bool_parse` has no declared values: the source's are nanoseconds, or the texts
+it publishes as TRUE and FALSE.
 
 **Columns published by key.** A JSON column under `json_keys.keep`
 ([`json-keys.md`](json-keys.md)) is a carry of one source column that inherits nothing. The

@@ -87,6 +87,8 @@ Forge is internally greenfield (Principle 9); these are consumer-visible and lis
   every existing string entry keeps its meaning.
 - Source `render:` maps admit `{duration: …}`; dimensional `DerivedSpec` gains `duration`
   (phase 6). Additive.
+- `json_keys` and `date_parse` on a reference property are refused when the config is planned, in
+  source tables and (`json_keys`) streams (phase 8). They failed at run time before.
 
 ## Success Criteria
 
@@ -209,7 +211,9 @@ Decision 7 are the plan's or the build's (RULES.md § Deciding). **Decision 7 is
    - **An elected render** (`decimal`, `instant`, `duration`) of a text its source type cannot read is
      the text itself, as today; a readable but untidy one (`" 7"`) renders by the election.
      A readable value the election cannot express (a length that is not whole, a text outside
-     `bool_parse`'s two) is also the text itself in a stream (Decisions 12, 19).
+     `bool_parse`'s two) is also the text itself in a stream (Decisions 12, 19). So is a value a
+     `decimal` election's DECIMAL cannot hold (`nan`, `inf`, an overflow), on a marked bundle, counted
+     like the others (found at the whole-diff review). Tables and the event log still refuse there.
    - **A declared temporal column** (Decision 8) follows the same rule: its `T` form when the text is
      the type's own, else the text.
      One limit (found at the build): a zoned text is reprinted in the session's zone by the shared
@@ -222,8 +226,10 @@ Decision 7 are the plan's or the build's (RULES.md § Deciding). **Decision 7 is
      typed as numbers. A UUID, an ENUM or a nested value is passed as text always, so it is no site.
      The name says what the consumer meets; `history-value-uncastable` means "renders NULL" and stays
      the tables' (whose NULLs and notice do not change: a number column cannot hold the text).
-   - **The Debezium schema keeps the declared type** while the payload carries the string: a strict
-     consumer rejects that message, which is the lesson. `streaming.md` and the porter note say so.
+   - **The Debezium schema keeps the declared type** while the payload carries the string. A consumer
+     that checks types strictly rejects that message. Kafka Connect's own `JsonConverter` does not: it
+     reads the string in a numeric or boolean field as `0`, `0.0` or `false` and rejects nothing (found
+     at the build, in Kafka's source). `streaming.md`, the porter note and the migration note say so.
    - **A column `schema_drift` retyped** is read as its new type (Decision 2), so a `history` text of
      the old type (`7` under DOUBLE, whose own text is `7.0`) is text too: the feed still speaks the
      old schema.
@@ -276,7 +282,7 @@ Decision 7 are the plan's or the build's (RULES.md § Deciding). **Decision 7 is
     `duration-not-whole` notice per output column with its count; a stream field and the event log's
     `changes` carry the nanoseconds' own text (amended at the build: the plan had `null` in a stream
     too, which Decision 7's ruling rules out), counted by `stream-value-sent-as-text`. A bare number
-    there would read as that many days; the string is what the consumer should trip on.
+    there would read as that many days; a consumer that checks types can tell the string from one.
     *Lost:* rounding (fabricates), truncation (silent).
 13. **(Taken out with phase 7: session typed-history decides it now; kept as this plan's proposal.)
     A history fact's value takes its property's type, always.** Both history grains name exactly
@@ -327,9 +333,13 @@ Decision 7 are the plan's or the build's (RULES.md § Deciding). **Decision 7 is
     change:* a source with more than one spelling per value (then a list per side).
 20. **A dropped property's history value on a marked bundle** (control's ruling on typed-history's
     finding). The column is gone from the sidecar, so `value` has no declared type. Marked: `decimal`
-    reads each text as DOUBLE and renders NULL with `history-value-uncastable` where it is not one;
+    reads each text as DOUBLE and renders NULL with `history-value-uncastable` where it is not one or
+    does not fit DECIMAL(p, s);
     `date_parse` and `json_keys` read the text itself, which is their source type, and a text they
-    cannot read follows the same NULL and notice. Unmarked: the refusal stays.
+    cannot read follows the same NULL and notice. `duration` reads each text as BIGINT, `bool_parse` the
+    text itself. Their notices `duration-not-whole` and `bool-text-unmatched` end there "The bundle's
+    history holds the nanoseconds" and "The bundle's history holds the text", because no event log or
+    stream shows the property. Unmarked: nothing changes, `decimal` and `duration` are refused.
 
 ## Contracts
 
@@ -353,7 +363,7 @@ class WireType:
     """The Debezium value schema's field type."""
     read_as: str | None
     """The DuckDB type the column's codec text is read back as at the render seam
-    (`read_history_value`), or None when the text passes as it is."""
+    (`typed_cell_sql`), or None when the text passes as it is."""
 
 
 def wire_type_for_declared(sql_type: str) -> WireType:
@@ -372,12 +382,15 @@ def wire_type_for_declared(sql_type: str) -> WireType:
 
 def wire_type_for_election(
     election: "StreamRenderElection | TemporalRender",
+    declared_type: str,
 ) -> WireType:
-    """The wire type of an elected column: `decimal` exact, `duration` integer, `instant`,
-    the creation instant's bare rendering and `json_keys` strings.
+    """The wire type of an elected column: `decimal` exact, `duration` integer, `bool_parse`
+    boolean, `instant`, the creation instant's bare rendering and `json_keys` strings.
 
     Args:
         election: The stream's render entry for the column.
+        declared_type: The column's declared type, which a `duration` is read as: it takes any
+            integer type, every other election one alone.
 
     Returns:
         The elected column's wire type.
@@ -962,6 +975,7 @@ example worlds whose goldens moved, one per process, to re-baseline (`allowed-mo
 | `src/fabulexa_forge/exporters/streaming/types.py` | typed `after` / `key_value` (1) |
 | `src/fabulexa_forge/playback/stream_render.py` | typed schema map (1); envelope field (4) |
 | `src/fabulexa_forge/exporters/history_notice.py` | stream site label (2) |
+| `src/fabulexa_forge/exporters/partial_elections.py` | new: what `duration` and `bool_parse` share in every mode, the source gates and the notices (6, 6b); the reference rule for `json_keys` and `date_parse` (8) |
 | `src/fabulexa_forge/_sql.py` | `render_wire_instant_expr` (3); `render_duration_expr` (6) |
 | `src/fabulexa_forge/config/models.py` | `StreamEnvelope` (4); `PairRename` (5); `DurationElection`, `DurationSpec` (6) |
 | `src/fabulexa_forge/errors.py` | `StreamKindFieldRequired` (5); `DurationSourceIsInteger`, `DurationNotWhole` (6) |
@@ -1001,8 +1015,13 @@ example worlds whose goldens moved, one per process, to re-baseline (`allowed-mo
 - **Corrupted streams:** a value that is not its type's own text goes out as that text, a JSON string in
   a field the Debezium schema types as a number or boolean (`"abc"`, `" 7"`, `"TRUE"`); today every
   value is a string, so the text itself does not change. So does an id no key is known for under an
-  integer surface. A new `stream-value-sent-as-text` notice per stream and field counts them. A strict
-  consumer (a Kafka Connect sink) rejects such a message: it needs a dead-letter queue. No table changes.
+  integer surface. A new `stream-value-sent-as-text` notice per stream and field counts them. A consumer
+  that checks types rejects such a message; Kafka Connect's own `JsonConverter` reads `0`, `0.0` or
+  `false` and rejects nothing. A `decimal` value the DECIMAL cannot hold goes out as its text too,
+  where it stopped the stream. No table changes.
+- **`json_keys` and `date_parse` on a reference property** are refused when the config is planned
+  (`JsonKeysSourceIsVarchar`, `DateParseSourceColumn`), in source tables and (`json_keys`) streams;
+  they failed at run time before.
 - **JSONL envelope:** `entity` replaces `kind`; new optional `envelope: {entity: <name> | false}`.
 - **Stream `rename`:** new object form `{id: …, kind: … | false}` for a reference pair; new refusal
   `StreamKindFieldRequired`.

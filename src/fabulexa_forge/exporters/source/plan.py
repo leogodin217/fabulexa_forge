@@ -103,6 +103,7 @@ from fabulexa_forge.exporters.json_keys import kept_keys_by_property
 from fabulexa_forge.exporters.partial_elections import (
     check_partial_source_not_reference,
     check_partial_source_type,
+    election_gate_types,
     partial_elections,
 )
 from fabulexa_forge.exporters.populations import check_kind_declared
@@ -1115,7 +1116,7 @@ def _verify_render_key_is_payload(key: str, category: str, table_name: str) -> N
 
 
 def _verify_date_parse_source_varchar(
-    key: str, col_types: dict[str, str], table_name: str
+    key: str, col_types: "Mapping[str, str]", table_name: str
 ) -> None:
     """Enforce DateParseSourceColumn: a `date_parse` election's key resolves
     to a declared VARCHAR column.
@@ -1163,7 +1164,7 @@ _TYPED_ELECTION_SOURCE_GATES: dict[str, tuple[str, type[ExportError], str]] = {
 
 
 def _verify_typed_election_source_type(
-    key: str, form: str, col_types: dict[str, str], table_name: str
+    key: str, form: str, col_types: "Mapping[str, str]", table_name: str
 ) -> None:
     """Enforce one typed election's source-type gate (`DecimalSourceIsDouble`
     / `InstantSourceIsBigint` / `JsonKeysSourceIsVarchar`) — the one
@@ -1194,7 +1195,7 @@ def _verify_render_election(
     key: str,
     value: "SourceRenderElection",
     category: str,
-    col_types: dict[str, str],
+    col_types: "Mapping[str, str]",
     table_name: str,
 ) -> None:
     """Enforce RenderKeyResolves' form-domain check plus the election's own
@@ -1231,7 +1232,8 @@ def _verify_state_render_election(
     table_name: str,
 ) -> None:
     """Enforce one `state` table `render` entry's rules: every table's
-    (`_verify_render_election`), and that no partial election reads a reference.
+    (`_verify_render_election`), and that no `json_keys`, `date_parse` or partial
+    election reads a reference.
 
     Args:
         key: The `render` key, already confirmed a projected column source.
@@ -1246,24 +1248,23 @@ def _verify_state_render_election(
         RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
             DurationSourceIsInteger, BoolParseSourceIsVarchar,
             JsonKeysSourceIsVarchar, DateParseSourceColumn: Propagated from
-            `_verify_render_election`; `BoolParseSourceIsVarchar` also when a
-            `bool_parse` names a reference.
+            `_verify_render_election`; `BoolParseSourceIsVarchar`,
+            `JsonKeysSourceIsVarchar` and `DateParseSourceColumn` also when the
+            election names a reference.
     """
-    _verify_render_election(key, value, "records", col_types, table_name)
+    source_table = f"{RECORDS_TABLE_PREFIX}{kind}"
+    gate_types = election_gate_types(sidecar, source_table, key, value, col_types)
+    _verify_render_election(key, value, "records", gate_types, table_name)
     if isinstance(value, PartialElection):
         check_partial_source_not_reference(
-            f"render key '{key}' on '{table_name}'",
-            value,
-            sidecar,
-            f"{RECORDS_TABLE_PREFIX}{kind}",
-            key,
+            f"render key '{key}' on '{table_name}'", value, sidecar, source_table, key
         )
 
 
 def _verify_typed_election_gate(
     key: str,
     value: "SourceRenderElection",
-    col_types: dict[str, str],
+    col_types: "Mapping[str, str]",
     table_name: str,
 ) -> None:
     """Enforce one typed election's own source-type gate.

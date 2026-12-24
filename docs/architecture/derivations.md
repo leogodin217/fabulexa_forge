@@ -458,7 +458,8 @@ key (and the streaming engine's cross-kind merge tiebreak; see
 
 **After-image reconstruction.** The after-image is the full row reconstructed at the
 event's `sim_time = t`, every column cast to codec `VARCHAR` so the whole map is
-`str`-or-`NULL` and needs no per-type JSON codec downstream:
+`str`-or-`NULL`. Source's event log and tier-1 playback read it so; a stream reads each text back
+in its wire type above the fold ([`streaming.md`](streaming.md) § Values on the wire):
 
 - **identity** — `record_id`, and `presentation_id` when the kind carries it (the
   base-format optional slot immediately after `record_id`, read from the event's own

@@ -304,8 +304,8 @@ Each mode reads the same emit and writes a different target shape.
   change; `membership-events` replays the `membership__<K>__<p>` interval tables,
   unpivoting each interval into a `join` (always) and a `leave` (when the element left
   within the slice), keyed on the owner — an append-only fact log; every membership
-  event's after-image carries the row's `join_index` (digit-form text, renameable, not
-  droppable; a string field in the Debezium value schema), and one owner's
+  event's after-image carries the row's `join_index` (a number, renameable, not
+  droppable; an `int64` field in the Debezium value schema), and one owner's
   same-instant joins come in the engine's join order. The cross-mode `keys`
   election block elects the message key per kind (`record_id` default /
   `record_index` / `presentation_id`), with after-image references rendered in their
@@ -313,26 +313,36 @@ Each mode reads the same emit and writes a different target shape.
   Serialized to stdout (all topics interleaved in global `seq` order), one
   `<topic>.jsonl` per topic, or one message per event to a Kafka broker (`--sink kafka`:
   topic pre-creation at 1 partition, elected-key keying, and CLI/config/env bootstrap
-  resolution). Two formats: `jsonl` (flat `{seq, op, ts, kind, key, after}`) and
+  resolution). Two formats: `jsonl` (flat `{seq, op, ts, entity, key, after}`) and
   `debezium` (the Debezium value message — `{schema?, payload}` with per-stream value
   schemas, the configurable masquerade `source` identity, the `table_identity` knob
   reporting the per-event `route_table` leaf (the kind) or the stream name, and epoch-millisecond
   `ts_ms`; requires a resolved anchor; both content types — `membership-events` renders
   insert-only with the domain op as a leading `event` column). Full-row after-images,
-  anchored timestamps; composes the row-state-events (two-scope) and membership-events
+  anchored timestamps. **Typed values:** a number, a boolean or a string by the column's
+  declared type, in the after-image, the key and every reference; a decimal keeps its digits,
+  an instant reads as `ts` does, and the Debezium value schema types each field to match. On a
+  corrupted bundle a value its field's type cannot carry goes out as the text it is, counted by
+  one `stream-value-sent-as-text` notice per field: the run finishes, and the damage reaches the
+  consumer, which rejects it if it checks types. For consumers:
+  [`migrations/stream-values-entity-and-lengths.md`](migrations/stream-values-entity-and-lengths.md).
+  Composes the row-state-events (two-scope) and membership-events
   derivations. A configurable clock paces emission — `realtime × speed` with an idle
   cap, or as-fast-as-possible (`--speed` / `--idle-cap` / `--fast`). Each stream carries
   the same three author surfaces the batch modes carry. **Output vocabulary:** after-image
   keys are bare property / field names (a reference field expands to a `<f>_kind` /
   `<f>_id` pair, and an any-kind reference to a `<p>` / `<p>_kind` pair whose id renders
-  in the elected surface of the kind its row names), renamable per stream with `rename`,
+  in the elected surface of the kind its row names), renamable per stream with `rename`
+  (`{id: …, kind: …}` names a pair's two halves, and `kind: false` drops the kind where the
+  reference can name one kind only),
   while `kind_labels` maps engine kind → domain label wherever a kind name renders as a
-  *value* (the envelope `kind` default, member-kind and `<p>_kind` payload entries;
+  *value* (the envelope's `entity` field, member-kind and `<p>_kind` payload entries;
   identity fall-through for anything unmapped) and a per-stream `kind_label` names the
-  concept that feed represents. Engine-written columns — lifecycle state, capacity,
+  concept that feed represents. A run-level `envelope: {entity: <name>}` renames that field,
+  and `false` drops it. Engine-written columns — lifecycle state, capacity,
   booking, parent links — are ordinary payload properties. A kind stream's
   `created_sim_time: <name>` adds when the record was created, under the author's name and
-  with the text source's `created_at` column has. **Identity
+  with the instant source's `created_at` column has. **Identity
   projection:** a per-stream `identity` list declares which gated identity surfaces the
   after-image publishes beside the elected message key (the elected surface alone by
   default), every published surface running the election's gates; a published
@@ -389,9 +399,10 @@ Each mode reads the same emit and writes a different target shape.
   with one, or with another output key, is refused rather than silently collided.
 - ◐ **Output transforms** — `derived` columns ship (ordinal, value-map, anchored
   timestamp, SCD window, elapsed, declared temporal parse, decimal precision,
+  a length of time in whole units, a two-valued text as BOOLEAN,
   JSON key selection and rounding); arbitrary per-table transforms beyond these are not. On
   an `scd: type2` dim the pure per-row value renderings (`timestamp`,
-  `date_parse`, `value_map`, `decimal`, `json_keys`) apply over both
+  `date_parse`, `value_map`, `decimal`, `duration`, `bool_parse`, `json_keys`) apply over both
   source classes — per record for untracked sources, per version for tracked
   ones; `fk`, `correlation`, `ordinal`, and `elapsed` are refused there.
 - ✓ **`init`** — generate a commented candidate config from the sidecar; `--mode`
@@ -430,7 +441,7 @@ Each mode reads the same emit and writes a different target shape.
   over it, and a zoned value prints in the anchor's zone in every mode. A `history` value its
   property's type cannot read is NULL with a `history-value-uncastable` notice in a typed
   column, a history fact's `value` included, and the text itself in the event log or a
-  stream; it never stops an export. See [`architecture/declared-types.md`](architecture/declared-types.md).
+  stream (there a string in a typed field, with a notice of its own); it never stops an export. See [`architecture/declared-types.md`](architecture/declared-types.md).
 - ✓ **One selection grammar** *(dimensional, source, streaming, `corrupt`)* — every declared unit
   selects rows with `where`, keyed on its own columns, and a unit over records with
   `state`, keyed on a lifecycle. A predicate value is a value, a list (which may name
@@ -559,15 +570,19 @@ Each mode reads the same emit and writes a different target shape.
   *values*, declared in one property-first `render:` map on source declared
   tables and base render entries (shared with the temporal shorthand and
   `date_parse`, so one column can never carry two elections), as
-  `derived: decimal` / `derived: json_keys` on dimensional, and per
-  declared stream on streaming (`decimal` / `json_keys` / payload
-  `instant` — the text-only forms): `decimal` renders a
+  `derived:` columns on dimensional, and per
+  declared stream on streaming: `decimal` renders a
   DOUBLE payload as exact `DECIMAL(p, s)` (ties away from zero, loud
-  overflow/NaN error, pinned CSV text form); `instant` declares a payload
+  overflow/NaN error, except in a stream of a corrupted bundle, which sends the text; pinned
+  CSV text form); `instant` declares a payload
   BIGINT a sim-instant and renders it through the temporal vocabulary and the
-  anchor; `json_keys` publishes a JSON payload by named keys, rounds named
-  numbers in it, or both (next entry). One rendering authority per
-  election keeps every mode byte-identical; in source, elections reach the
+  anchor; `duration` publishes a length of time held in nanoseconds as whole
+  `days`, `hours` or `minutes`, and `bool_parse` a text of two values (`"yes"` / `"no"`)
+  as BOOLEAN, both in source, dimensional and streams but not base, both refusing a value
+  they cannot publish on a clean bundle and rendering it NULL with a notice (its own text in a
+  stream or the event log) on a corrupted one; `json_keys` publishes a JSON payload by named
+  keys, rounds named numbers in it, or both (next entry). One rendering authority per
+  election gives every mode the same value; in source, elections reach the
   event log's `changes` entries under a per-kind agreement gate, while
   changeset membership and `id` numbering compare unrendered values. A config with no
   election renders every value in its default form. See

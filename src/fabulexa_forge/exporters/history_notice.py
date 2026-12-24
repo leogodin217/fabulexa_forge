@@ -1,6 +1,7 @@
 """The `history-value-uncastable` notice: how many rows of an output column
 render NULL because a reconstructed `history` value is no value of the
-property's declared type.
+property's declared type, or, where a corrupt run dropped the property's column,
+none its election takes.
 
 Every mode that renders a tracked property in a typed column builds one
 `UncastableSite` per such column, beside its `reference-unrenderable` sites,
@@ -30,20 +31,24 @@ from fabulexa_forge.derivations.unreadable_history import (
     build_unreadable_ids_sql,
     unreadable_properties,
 )
-from fabulexa_forge.notices import HISTORY_VALUE_UNCASTABLE, Notice
+from fabulexa_forge.notices import HISTORY_VALUE_UNCASTABLE, Notice, text_place
 
 
 @dataclass(frozen=True)
 class UncastableSite:
-    """One output column that renders a reconstructed, non-VARCHAR tracked
-    property.
+    """One output column that renders a reconstructed tracked property its type,
+    or its election, may not read.
 
     Attributes:
         table: The output table name (after `rename`).
         column: The output column name (after `rename`).
         kind: The property's record kind.
         property_name: The tracked property, bare name.
-        sql_type: The property's declared type.
+        read_as: What the column reads the text as, after "not a": the
+            property's declared type, or under `column_dropped` what the
+            column's election takes.
+        column_dropped: A corrupt run dropped the property's records column, so
+            the property has no declared type and no log or stream shows it.
         count_parts: One SELECT returning one BIGINT per part of the table
             (`QuerySpec.parts`), over the part's own FROM, joins and row
             selection: its output rows whose value cannot be read. The
@@ -54,7 +59,8 @@ class UncastableSite:
     column: str
     kind: str
     property_name: str
-    sql_type: str
+    read_as: str
+    column_dropped: bool
     count_parts: tuple[str, ...]
 
 
@@ -102,8 +108,8 @@ def _uncastable_message(site: UncastableSite, count: int) -> str:
     return (
         f"table '{site.table}' column '{site.column}': {count} reconstructed"
         f" value(s) of {site.kind}.{site.property_name} are not a"
-        f" {site.sql_type}, so they render NULL. The event log and a stream carry"
-        " the text"
+        f" {site.read_as}, so they render NULL."
+        f" {text_place(site.column_dropped, 'text')}"
     )
 
 
@@ -116,11 +122,11 @@ def report_uncastable_history_values(
     """Deliver one `history-value-uncastable` notice per site rendering at
     least one unreadable value.
 
-    Runs `unreadable_properties` once when `sites` is non-empty, then only
-    the counts of sites whose (kind, property) it returned, in the order
-    given (tables in declared order, columns in output order). A zero count
-    delivers nothing. Never changes output or exit status; fires on any
-    bundle, marked or not.
+    Runs `unreadable_properties` once when a site's property has its column,
+    then only the counts of such sites whose (kind, property) it returned and
+    of every site whose column is dropped, in the order given (tables in
+    declared order, columns in output order). A zero count delivers nothing.
+    Never changes output or exit status; fires on any bundle, marked or not.
 
     Args:
         emit: The open emit (the handle the compile's SQL binds to).
@@ -132,11 +138,12 @@ def report_uncastable_history_values(
         SidecarStructureError: A tracked column's type is not a type name.
         RunDatabaseError: The scan or a count fails in DuckDB.
     """
-    if not sites:
-        return
-    unreadable = unreadable_properties(emit, fork_path)
+    unreadable: frozenset[tuple[str, str]] = frozenset()
+    if any(not site.column_dropped for site in sites):
+        unreadable = unreadable_properties(emit, fork_path)
     for site in sites:
-        if (site.kind, site.property_name) not in unreadable:
+        declared = not site.column_dropped
+        if declared and (site.kind, site.property_name) not in unreadable:
             continue
         count = sum(cast(int, emit.query(part, ())[0][0]) for part in site.count_parts)
         if count:

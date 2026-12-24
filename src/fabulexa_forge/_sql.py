@@ -7,7 +7,7 @@ import json
 import re
 from decimal import ROUND_HALF_UP, Context, Decimal, InvalidOperation
 from functools import partial
-from typing import TYPE_CHECKING, Final, Literal, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, cast
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -758,23 +758,28 @@ def date_key_expr(date_sql: str) -> str:
     )
 
 
+OnUnreadable = Literal["error", "null"]
+"""What an elected rendering does with a value it cannot read: "error" raises
+from SQL, "null" yields NULL (a history fact over a property whose column a
+corrupt run dropped, which counts it)."""
+
+
 def date_parse_expr(
     qualified_source: str,
     date_format: str,
     column_label: str,
     table_label: str,
+    on_unreadable: OnUnreadable = "error",
 ) -> str:
-    """The bare (unaliased) expression of the declared-parse renderer.
-
-    Byte-identical to the `CASE` expression `render_date_parse_expr` aliases
-    today — the loud non-matching-cell guard naming both labels included;
-    that function becomes this expression wrapped in `AS "<out_name>"`.
+    """The bare (unaliased) expression of the declared-parse renderer, which
+    `render_date_parse_expr` aliases.
 
     Args:
         qualified_source: The fully table-qualified VARCHAR source SQL.
         date_format: The validated declared parse format.
         column_label: The source column name interpolated into the guard.
         table_label: The output table name interpolated into the guard.
+        on_unreadable: What a non-NULL value not matching the format does.
 
     Returns:
         A SQL expression of the format's denoted type (no alias).
@@ -782,6 +787,9 @@ def date_parse_expr(
     denoted_type = date_parse_denoted_type(date_format)
     strptime_format = date_format.replace("%g", "%f")
     format_literal = sql_literal(strptime_format)
+    if on_unreadable == "null":
+        parsed = f"TRY_STRPTIME({qualified_source}, {format_literal})"
+        return f"CAST({parsed} AS {denoted_type})"
     message_prefix = sql_literal(
         f"date_parse on '{table_label}.{column_label}': value '"
     )
@@ -806,6 +814,7 @@ def render_date_parse_expr(
     out_name: str,
     column_label: str,
     table_label: str,
+    on_unreadable: OnUnreadable = "error",
 ) -> str:
     """Render the SQL SELECT fragment reinterpreting a VARCHAR column as its
     format-denoted temporal type under an author-declared format.
@@ -813,8 +822,8 @@ def render_date_parse_expr(
     Lives in the shared SQL utilities — every mode renders a declared parse
     through this one function. The output type is the format's denoted type
     (date_parse_denoted_type). NULL source values yield NULL of that type.
-    A non-NULL value not matching the format fails the export loudly at
-    query time, naming table_label, column_label, and the offending
+    Under "error" a non-NULL value not matching the format fails the export
+    loudly at query time, naming table_label, column_label, and the offending
     value — never a silent NULL. TIMESTAMP and TIME denotations truncate to
     µs (the family-wide presentation rule; `%g` milliseconds widen exactly
     to µs — DuckDB's `%f` already zero-pads a shorter fraction on the
@@ -829,12 +838,15 @@ def render_date_parse_expr(
             error message.
         table_label: The output table name interpolated into the guard's
             error message.
+        on_unreadable: What a non-NULL value not matching the format does.
 
     Returns:
         A SQL SELECT-list expression fragment ending in `AS "<out_name>"`,
         typed as the format's denoted type.
     """
-    parsed = date_parse_expr(qualified_source, date_format, column_label, table_label)
+    parsed = date_parse_expr(
+        qualified_source, date_format, column_label, table_label, on_unreadable
+    )
     return f'{parsed} AS "{out_name}"'
 
 
@@ -1103,12 +1115,29 @@ def render_wire_instant_expr(typed_expr: str, sql_type: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+def decimal_unfit_sql(source_expr: str, precision: int, scale: int) -> str:
+    """The predicate that a DOUBLE is one a DECIMAL cannot hold: an overflow,
+    NaN or an infinity.
+
+    Args:
+        source_expr: SQL of the DOUBLE.
+        precision: Declared DECIMAL precision (1..38).
+        scale: Declared DECIMAL scale (0..precision).
+
+    Returns:
+        A boolean SQL expression, never NULL: FALSE for NULL.
+    """
+    rendered = render_decimal_expr(source_expr, precision, scale, "", "", "null")
+    return f"({source_expr} IS NOT NULL AND {rendered} IS NULL)"
+
+
 def render_decimal_expr(
     source_expr: str,
     precision: int,
     scale: int,
     column_label: str,
     table_label: str,
+    on_unreadable: OnUnreadable = "error",
 ) -> str:
     """Compile the decimal election to its SQL expression — the one decimal
     rendering authority every mode composes. Returns a bare expression (no
@@ -1128,14 +1157,17 @@ def render_decimal_expr(
         column_label: The column name interpolated into the guard's error
             message.
         table_label: The output table name interpolated likewise.
+        on_unreadable: What overflow, NaN or infinity does.
 
     Returns:
         A SQL expression yielding DECIMAL(precision, scale); NULL in, NULL
-        out; ties away from zero; raises the enriched conversion error in
-        SQL on overflow, NaN, or infinity, naming table, column, and the
-        offending value.
+        out; ties away from zero. On overflow, NaN, or infinity it raises the
+        enriched conversion error in SQL, naming table, column, and the
+        offending value, or yields NULL (`on_unreadable`).
     """
     decimal_type = f"DECIMAL({precision},{scale})"
+    if on_unreadable == "null":
+        return f"TRY_CAST({source_expr} AS {decimal_type})"
     message_prefix = sql_literal(f"column '{column_label}' on '{table_label}': value ")
     message_suffix = sql_literal(f" does not fit {decimal_type}")
     error_expr = (
@@ -1195,8 +1227,9 @@ def render_duration_expr(
         on_inexact: "error" raises from SQL, naming table, column, value and
             unit (an unmarked bundle); "null" yields NULL (a marked bundle: a
             table counts it, a text place falls back to the text).
-        table: The output table or stream, for the message.
-        column: The output column, for the message.
+        table: The output table (the event log's own) or stream, for the message.
+        column: What the message calls the column: a table's or a stream's by its
+            output name, an event log's entry by its source property.
 
     Returns:
         A BIGINT expression, by integer division alone; NULL gives NULL; a
@@ -1252,8 +1285,9 @@ def render_bool_parse_expr(
         on_unmatched: "error" raises from SQL, naming table, column, value and
             the two texts (an unmarked bundle); "null" yields NULL (a marked
             bundle: a table counts it, a text place falls back to the text).
-        table: The output table or stream, for the message.
-        column: The output column, for the message.
+        table: The output table (the event log's own) or stream, for the message.
+        column: What the message calls the column: a table's or a stream's by its
+            output name, an event log's entry by its source property.
 
     Returns:
         A BOOLEAN expression; NULL gives NULL.
@@ -1275,6 +1309,10 @@ def render_bool_parse_expr(
 _JSON_KEYS_FUNCTION = "forge_json_keys"
 _JSON_KEPT_FUNCTION = "forge_json_kept"
 
+_UNREADABLE_JSON = ""
+"""What the published-text function gives for a payload it cannot read where that
+is no error: DuckDB lets it return no NULL, and no JSON object's text is empty."""
+
 
 def render_json_keys_expr(
     source_expr: str,
@@ -1282,6 +1320,7 @@ def render_json_keys_expr(
     digits: "Mapping[str, int]",
     column_label: str,
     table_label: str,
+    on_unreadable: OnUnreadable = "error",
 ) -> str:
     """The published text of a JSON cell: the one rendering every mode composes.
 
@@ -1291,20 +1330,29 @@ def render_json_keys_expr(
         digits: Key -> fraction digits; empty rounds nothing.
         column_label: Column name for the error text.
         table_label: Output table or stream name for the error text.
+        on_unreadable: What a payload does that is not a JSON object or is
+            nested too deeply to read, or whose rounded key is not a number,
+            occurs twice or rounds to more than `_MAX_ROUNDED_DIGITS` digits.
 
     Returns:
         A VARCHAR SQL expression; NULL in, NULL out.
 
     Raises:
-        Nothing here. The query fails on a payload that is not a JSON object
-        or is nested too deeply to read, or a rounded key that is not a number,
-        occurs twice or rounds to more than `_MAX_ROUNDED_DIGITS` digits.
+        Nothing here. Under "error" the query fails on such a payload.
     """
-    selection = {"keep": None if keep is None else list(keep), "round": dict(digits)}
-    return (
+    selection: dict[str, object] = {
+        "keep": None if keep is None else list(keep),
+        "round": dict(digits),
+    }
+    if on_unreadable == "null":
+        selection["unreadable_as"] = _UNREADABLE_JSON
+    published = (
         f"{_JSON_KEYS_FUNCTION}({source_expr}, {sql_literal(json.dumps(selection))},"
         f" {sql_literal(column_label)}, {sql_literal(table_label)})"
     )
+    if on_unreadable == "null":
+        return f"NULLIF({published}, {sql_literal(_UNREADABLE_JSON)})"
+    return published
 
 
 def kept_json_text_expr(text_expr: str, keep: "Sequence[str]") -> str:
@@ -1682,6 +1730,23 @@ def published_json_text(
     return _join_kept_members(payload, members, keep, rounded)
 
 
+def _published_json_text_or(unreadable_as: str, payload: str, **election: Any) -> str:
+    """`published_json_text`, or a stand-in for a payload it cannot read.
+
+    Args:
+        unreadable_as: The stand-in.
+        payload: The cell's text.
+        election: The other arguments of `published_json_text`.
+
+    Returns:
+        The published text, or `unreadable_as`.
+    """
+    try:
+        return published_json_text(payload, **election)
+    except ValueError:
+        return unreadable_as
+
+
 def kept_json_text(payload: str, keep: "frozenset[str]") -> str:
     """The text two payloads are compared by.
 
@@ -1736,7 +1801,9 @@ def _published_json_texts(
 
     Args:
         payloads: The batch's cells.
-        selections: The `keep` / `round` pair as JSON text, the same in each row.
+        selections: The `keep` / `round` pair as JSON text, the same in each row;
+            under `unreadable_as`, the text given for a payload that cannot be
+            read.
         column_labels: The column name, the same in each row.
         table_labels: The table or stream name, the same in each row.
 
@@ -1744,16 +1811,19 @@ def _published_json_texts(
         One text per cell.
 
     Raises:
-        ValueError: As `published_json_text`.
+        ValueError: As `published_json_text`, without `unreadable_as`.
     """
     if len(payloads) == 0:  # a batch of NULLs: there is no first row to read
         return _map_payloads(payloads, str)
     selection = json.loads(selections[0].as_py())
     keep = None if selection["keep"] is None else frozenset(selection["keep"])
+    text_of: Callable[..., str] = published_json_text
+    if "unreadable_as" in selection:
+        text_of = partial(_published_json_text_or, selection["unreadable_as"])
     return _map_payloads(
         payloads,
         partial(
-            published_json_text,
+            text_of,
             keep=keep,
             digits=selection["round"],
             column_label=column_labels[0].as_py(),

@@ -39,9 +39,12 @@ history-fact `value` column itself (consult of 2026-12-23).
 - **On a corrupted bundle a value goes out as a number or boolean only when its text is exactly its
   type's own.** Any other text is sent as the JSON string it is: `"abc"`, `"12,345"`, `" 7"`, `"TRUE"`,
   and so is an id no key is known for under an integer key. The Debezium schema keeps the declared type,
-  so such a message contradicts its own schema: a strict consumer rejects it, which is the lesson.
-  Loom passes bytes and is not affected. A Kafka Connect sink needs a dead-letter queue
-  (`errors.tolerance: all`, `errors.deadletterqueue.topic.name`), or its task stops at the first one.
+  so such a message contradicts its own schema: a consumer that checks types rejects it. Kafka
+  Connect's own `JsonConverter` does not check: it reads the string in a numeric or boolean field as
+  `0`, `0.0` or `false` and rejects nothing. Watch for the notice below, or check the types in the raw
+  JSON; a sink that does reject needs a dead-letter queue (`errors.tolerance: all`,
+  `errors.deadletterqueue.topic.name`), or its task stops at the first one. Loom passes bytes and is
+  not affected.
   Forge finishes the run and prints one `stream-value-sent-as-text` notice per stream and field with
   the count. A clean bundle never sends one. The closing `r` carries the restored cell.
 - A library consumer of `fabulexa_forge.playback`: `StreamEvent.after` and `key_value` hold `int`,

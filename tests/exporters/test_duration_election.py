@@ -25,6 +25,7 @@ import duckdb
 import pytest
 from _support.corrupted_marker import mark_bundle
 from _support.edited_emit import execute_recounted
+from _support.emit_rows import structural_row
 from _support.notices import (
     RecordingNoticeSink,
     discard_notice_sink,
@@ -51,6 +52,13 @@ from _support.partial_places import (
     table_config,
     type2_config,
 )
+from _support.sidecar_builder import (
+    OriginDecl,
+    TypeDecl,
+    prop_column,
+    write_emit,
+)
+from _support.statements import record_statements
 from _support.typed_places import (
     HORIZON,
     execute,
@@ -301,6 +309,63 @@ def test_a_stream_is_refused_before_its_first_event(inexact: Path) -> None:
             with pytest.raises(PlaybackRefused) as refused:
                 next(pulled)
             assert isinstance(refused.value.__cause__, DurationNotWhole)
+
+
+def test_an_inexact_constant_refuses_its_stream(tmp_path: Path) -> None:
+    """A property with no `history` is checked too: 25 hours in the second
+    record's cell refuses the stream before the first record's event."""
+    warranties = (4 * DAY_NS, int(INEXACT))
+    write_emit(
+        tmp_path,
+        types=(
+            TypeDecl(
+                name="part",
+                role="dimension",
+                origins=(OriginDecl("listed", "listed"),),
+                properties=(
+                    prop_column(
+                        "prop__warranty",
+                        "BIGINT",
+                        history_tracked=False,
+                        temporal_class="constant",
+                    ),
+                ),
+            ),
+        ),
+        rows={
+            "records__part": [
+                {
+                    **structural_row(f"p{index}", index, index, index, "listed", None),
+                    "prop__warranty": warranty,
+                }
+                for index, warranty in enumerate(warranties)
+            ]
+        },
+        branches=[
+            {
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": DAY_NS,
+                "replication": "",
+            }
+        ],
+    )
+    stream = {
+        "name": "parts",
+        "kind": "part",
+        "properties": ["warranty"],
+        "render": {"warranty": {"duration": "days"}},
+    }
+
+    with pytest.raises(DurationNotWhole) as refused:
+        compile_config(
+            tmp_path, {"content": "state-changes", "streams": [stream]}, tmp_path
+        )
+
+    assert str(refused.value) == (
+        f"column 'warranty' on 'parts': value {INEXACT} ns is not a whole number of"
+        " days"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -600,3 +665,39 @@ def test_dimensional_refusals_name_the_duration_column(
             compile_config(whole, config, tmp_path / "out")
         subject = f"duration column '{DAYS.output}' on 'gadget_now'"
         assert str(refused.value) == f"{subject}: {reason}"
+
+
+# ---------------------------------------------------------------------------
+# What the check costs
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("marked", [False, True])
+@pytest.mark.parametrize("place", [SOURCE, TYPE1], ids=["source", "dimensional"])
+def test_only_an_elected_column_on_a_marked_bundle_is_counted(
+    whole: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    place: Place,
+    marked: bool,
+) -> None:
+    """A table export that elects neither `duration` nor `bool_parse` runs no
+    query beside its own rows'; one that does counts its one column, where the
+    bundle is marked."""
+    if marked:
+        mark_bundle(whole)
+    elected = place.config(DAYS)
+    raw = json.loads(json.dumps(elected))
+    if place is SOURCE:
+        del raw["source"]["tables"][0]["render"]
+    else:
+        for column in raw["dimensional"]["tables"][0]["columns"]:
+            if column.pop("derived", None) is not None:
+                column["from"] = "prop__qty"
+    statements = record_statements(monkeypatch)
+
+    compile_config(whole, raw, tmp_path / "raw")
+    assert statements == []
+
+    compile_config(whole, elected, tmp_path / "elected")
+    assert [sql.startswith("SELECT COUNT(*)") for sql in statements] == [True] * marked
