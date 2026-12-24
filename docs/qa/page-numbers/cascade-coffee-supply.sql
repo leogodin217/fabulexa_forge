@@ -180,17 +180,6 @@ SELECT (SELECT bool_and(gone IS NULL OR (gone = valid_from AND old_price <> list
       FROM dimensional.dim_policy)) = (SELECT count(*) FROM dimensional.dim_policy);
 
 -- @ README-overlay.md
--- > for {} of the {} bills, `dim_invoice.due_at` less `issued_at` is {an hour more or less than
---   the customer's terms} ({30 days reads 29 days 23 hours across November's change})
-SELECT count(*) FILTER (WHERE apart <> 0), count(*), max(abs(apart)) = 3600,
-  bool_or(apart = -3600 AND terms = 30 AND issued_at BETWEEN '2026-10-01' AND '2026-11-01')
-    AND bool_and(apart = -3600) FILTER (WHERE terms = 30 AND issued_at < '2026-03-01'
-      AND issued_at::DATE <= '2025-11-01' AND due_at::DATE > '2025-11-02')
-FROM (SELECT b.*, i.terms_days AS terms,
-    epoch(b.due_at - b.issued_at) - i.terms_days * 86400 AS apart
-  FROM dimensional.dim_invoice b JOIN source.invoices i ON i.id = b.invoice_id);
-
--- @ README-overlay.md
 -- > An order goes through {ten steps or more}, {over weeks or months}.
 -- The orders that got as far as paid: one in ten takes more than two months.
 SELECT avg((steps >= 10)::INT) > 0.95,
@@ -206,15 +195,9 @@ SELECT count(*), (SELECT bool_or(back_ordered) AND bool_or(NOT back_ordered)
 FROM dimensional.fact_shipment WHERE order_id = 'SO-222767';
 
 -- @ README-overlay.md
--- > {The last status never ends}, so its hours are empty. {`picking`, `being_packed` and `packed`
---   come twice}
-SELECT
-  (SELECT count(*) FILTER (WHERE ended_at IS NULL) = 1
-      AND arg_max(ended_at IS NULL, began_at)
-    FROM dimensional.fact_order_status WHERE order_id = 'SO-222767'),
-  (SELECT list_sort(list(status)) = ['being_packed', 'packed', 'picking'] AND max(n) = 2
-    FROM (SELECT status, count(*) AS n FROM dimensional.fact_order_status
-      WHERE order_id = 'SO-222767' GROUP BY status HAVING count(*) > 1));
+-- > {The last status never ends}, so its hours are empty.
+SELECT count(*) FILTER (WHERE ended_at IS NULL) = 1 AND arg_max(ended_at IS NULL, began_at)
+FROM dimensional.fact_order_status WHERE order_id = 'SO-222767';
 
 -- @ README-overlay.md
 -- > A repair crosses {} departments, {support and field service}.
@@ -232,7 +215,7 @@ SELECT count(*), list_sort(list(department)) = ['Customer support', 'Field servi
 
 -- ---- Values that are emptied -------------------------------------------------------------------
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > {Most columns here fill up and stay filled}. {} facts of this company end, and the data says
 --   so by emptying the value again. {A third is empty from the start, on an order placed while its
 --   customer has no representative}
@@ -249,7 +232,7 @@ SELECT
         AND (n.owned_to IS NULL OR o.placed_at < n.owned_to)
       WHERE o.sales_rep_id IS NULL AND o.placed_at IS NOT NULL);
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > their customers {have nobody until a colleague takes them over}, usually {some two and a half
 --   days}, {over a weekend}. {Once an account is closed, nobody looks after it any more}.
 SELECT
@@ -264,7 +247,7 @@ SELECT
       WHERE status = 'account_closed')
 FROM nobody;
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > An order placed in those days {names nobody in `dim_order.sales_rep_id`}, {and stays that way}
 SELECT
   bool_and((o.sales_rep_id IS NULL) = (w.employee_id IS NULL)),
@@ -273,16 +256,16 @@ FROM dimensional.dim_order o JOIN dimensional.fact_account_owner w
   ON w.account_id = o.account_id AND w.owned_from <= o.placed_at
   AND (o.placed_at < w.owned_to OR w.owned_to IS NULL);
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > `dim_order.hold_reason` says why an order is held, and {only while it is held}.
 SELECT bool_and((hold_reason IS NOT NULL) = (status = 'on_credit_hold'))
 FROM dimensional.dim_order;
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > In `fact_account_owner` such a period has a row of its own
 SELECT count(*) > 100 FROM nobody;
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > pass over the empty period and {give a representative to customers who have none}
 SELECT count(*) > 0 AND bool_and(rep IS NOT NULL)
 FROM (SELECT account_id, arg_max(employee_id, owned_from) AS rep
@@ -290,13 +273,13 @@ FROM (SELECT account_id, arg_max(employee_id, owned_from) AS rep
 JOIN dimensional.fact_account_owner w USING (account_id)
 WHERE w.owned_to IS NULL AND w.employee_id IS NULL;
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > At noon on {Saturday} {} {nobody looked after customer C-1559}.
 SELECT dayname(owned_from + INTERVAL 1 DAY) = 'Saturday', (owned_from + INTERVAL 1 DAY)::DATE,
   owned_to > (owned_from + INTERVAL 1 DAY)::DATE + INTERVAL 12 HOUR
 FROM nobody WHERE account_id = 'C-1559';
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > `LEAD` runs each representative's time on to the next one's start, {through the days nobody
 --   was there}
 WITH kept AS (
@@ -307,19 +290,19 @@ WITH kept AS (
 SELECT count(*) = (SELECT count(*) FROM nobody WHERE owned_to IS NOT NULL)
 FROM kept WHERE next_from > owned_to;
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > For a closed account that is {nobody}, and {its orders of last year lose theirs too}
 SELECT bool_and(a.sales_rep_id IS NULL),
   bool_or(year(o.placed_at) = 2025 AND o.sales_rep_id IS NOT NULL)
 FROM dimensional.dim_account a JOIN dimensional.dim_order o USING (account_id)
 WHERE a.status = 'account_closed';
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > {It drops the orders without one}, and the lines of the report no longer add up to its total
 SELECT (SELECT count(*) FROM dimensional.dim_order JOIN dimensional.dim_employee
     ON employee_id = sales_rep_id) < (SELECT count(*) FROM dimensional.dim_order);
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > `dim_order.hold_reason` is {filled on the orders held now}. {Every hold there ever was is in
 --   `fact_credit_hold`}
 SELECT
@@ -371,7 +354,7 @@ FROM source.orders o JOIN dimensional.fact_account_owner w
 
 -- ---- The other traps ---------------------------------------------------------------------------
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > **{A step that took no time has no row}.** {An order that finds a picker free is never seen
 --   waiting for one}.
 SELECT bool_and(ended_at IS NULL OR ended_at > began_at),
@@ -379,7 +362,7 @@ SELECT bool_and(ended_at IS NULL OR ended_at > began_at),
 FROM (SELECT *, lag(status) OVER (PARTITION BY order_id ORDER BY began_at) AS before
   FROM dimensional.fact_order_status);
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > **{} processes in one table.** `fact_invoice_status` follows every bill {} times: the money
 --   (`collection`), its age (`aging`) and the reminders (`dunning`). Without `WHERE process = ...`
 --   every bill counts {} times
@@ -388,7 +371,7 @@ FROM (SELECT count(DISTINCT process) AS n
   FROM dimensional.dim_invoice LEFT JOIN dimensional.fact_invoice_status USING (invoice_id)
   GROUP BY invoice_id);
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > **A step can come more than once.** {A customer who wants something else gets a new quote}
 -- No quote is rewritten: a wish that changed is in the quote after the replaced one.
 SELECT (SELECT count(*) = 0 FROM edits WHERE item_type = 'quote' AND key IN ('product_id', 'quantity'))
@@ -396,7 +379,17 @@ SELECT (SELECT count(*) = 0 FROM edits WHERE item_type = 'quote' AND key IN ('pr
 FROM (SELECT opportunity_id FROM dimensional.dim_quote
   GROUP BY opportunity_id HAVING count(DISTINCT (product_id, quantity)) > 1);
 
--- @ README-overlay.md
+-- @ README-traps.md
+-- > An order that went in {} boxes {was picked and packed twice}
+SELECT min(boxes), bool_and(picks = 2 AND packs = 2)
+FROM (SELECT order_id, count(*) FILTER (WHERE status = 'picking') AS picks,
+    count(*) FILTER (WHERE status = 'packed') AS packs
+  FROM dimensional.fact_order_status GROUP BY order_id)
+JOIN (SELECT order_id, count(*) AS boxes FROM dimensional.fact_shipment GROUP BY order_id)
+  USING (order_id)
+WHERE boxes = 2;
+
+-- @ README-traps.md
 -- > `dim_account_terms` {repeats the orders of each customer whose tier or limit changed}
 SELECT (SELECT count(*) FROM dimensional.dim_order JOIN dimensional.dim_account_terms
     USING (account_id))
@@ -406,14 +399,14 @@ SELECT (SELECT count(*) FROM dimensional.dim_order JOIN dimensional.dim_account_
   AND (SELECT max(n) > 1 FROM (SELECT count(*) AS n FROM dimensional.dim_account_terms
     GROUP BY account_id));
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > {One payment covers several bills} and one bill may take {} payments.
 SELECT (SELECT max(n) > 1 FROM (SELECT count(*) AS n FROM dimensional.fact_payment_application
     GROUP BY payment_id)),
   (SELECT max(n) FROM (SELECT count(*) AS n FROM dimensional.fact_payment_application
     GROUP BY invoice_id));
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > {An order that was called off has lines and an amount, and no bill}; {one still in the
 --   warehouse has none yet}
 SELECT
@@ -426,12 +419,12 @@ SELECT
     WHERE o.status IN ('on_credit_hold', 'released_to_warehouse', 'picking', 'picked',
       'being_packed', 'packed', 'awaiting_stock'));
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > They have an amount, but {no order and no lines}
 SELECT count(*) > 0 AND bool_and(i.order_id IS NULL AND i.amount_cents > 0)
 FROM dimensional.dim_invoice i ANTI JOIN dimensional.fact_invoice_line USING (invoice_id);
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > {A customer whose order is too small for free delivery may add something to it}: {one order
 --   in eight} grows this way in {its first hour}, {before anything is picked}.
 SELECT bool_and(g.first_goods < m.minimum),
@@ -461,7 +454,7 @@ SELECT
     FROM moves WHERE key = 'amount_cents' GROUP BY item_id)
     JOIN source.orders o ON o.id = item_id WHERE o.amount_cents <> last);
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > `dim_product` has {} keys to `dim_product_category`, `dim_support_case` {} to `dim_employee`,
 --   and `dim_employee` and `dim_place` {point at themselves}.
 SELECT
@@ -474,7 +467,7 @@ SELECT
     AND (SELECT count(*) = 0 FROM dimensional.dim_place p ANTI JOIN dimensional.dim_place i
       ON i.place_id = p.inside_place_id WHERE p.inside_place_id IS NOT NULL);
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > On the last day {orders are on the road}, {bills are open} and {cases wait}. An empty
 --   `ended_at` or `valid_to` means "still so on {}"
 SELECT
@@ -483,7 +476,7 @@ SELECT
   (SELECT count(*) > 0 FROM dimensional.dim_support_case WHERE status LIKE 'waiting%'),
   (SELECT max(began_at)::DATE FROM dimensional.fact_order_status);
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > the clock goes back an hour on {} and {} and forward on {}
 -- The nights whose Portland day is not 24 hours long.
 WITH days AS (
@@ -495,6 +488,17 @@ SELECT min(day) FILTER (WHERE seconds = 90000), max(day) FILTER (WHERE seconds =
   max(day) FILTER (WHERE seconds = 82800)
 FROM days;
 
+-- @ README-traps.md
+-- > for {} of the {} bills, `dim_invoice.due_at` less `issued_at` is {an hour more or less than
+--   the customer's terms} ({30 days reads 29 days 23 hours across November's change})
+SELECT count(*) FILTER (WHERE apart <> 0), count(*), max(abs(apart)) = 3600,
+  bool_or(apart = -3600 AND terms = 30 AND issued_at BETWEEN '2026-10-01' AND '2026-11-01')
+    AND bool_and(apart = -3600) FILTER (WHERE terms = 30 AND issued_at < '2026-03-01'
+      AND issued_at::DATE <= '2025-11-01' AND due_at::DATE > '2025-11-02')
+FROM (SELECT b.*, i.terms_days AS terms,
+    epoch(b.due_at - b.issued_at) - i.terms_days * 86400 AS apart
+  FROM dimensional.dim_invoice b JOIN source.invoices i ON i.id = b.invoice_id);
+
 -- @ README-overview.md
 -- > the clock changes on {}, {} and {}
 WITH days AS (
@@ -505,13 +509,13 @@ WITH days AS (
 SELECT list(day ORDER BY day)[1], list(day ORDER BY day)[2], list(day ORDER BY day)[3]
 FROM days WHERE seconds <> 86400;
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > A job with a single row in `fact_visit` {may have ended with the machine beyond repair}, or
 --   {may still wait for a part}.
 SELECT bool_or(given_up), bool_or(NOT mended AND NOT given_up AND finished_at IS NULL)
 FROM calls JOIN dimensional.dim_work_order USING (work_order_id) WHERE visits = 1;
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > {Seats in `fact_shift_cover.shift_line` begin with their team, `field_` for the technicians},
 --   and `dim_employee.work_queue` has the team of a person.
 SELECT bool_and(starts_with(c.shift_line, e.work_queue || '_'))
@@ -519,7 +523,7 @@ SELECT bool_and(starts_with(c.shift_line, e.work_queue || '_'))
 FROM dimensional.fact_shift_cover c JOIN dimensional.dim_employee e
   ON e.employee_id = c.absent_employee_id;
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > **{A shift that is `held` was not always worked}.**
 SELECT count(*) > 0 FROM dimensional.fact_shift s
 JOIN dimensional.dim_shift_pattern p USING (shift_pattern_id)
@@ -527,7 +531,7 @@ JOIN dimensional.fact_shift_cover c ON c.shift_began_at = s.starts_at
   AND starts_with(p.name, c.shift_line)
 WHERE s.status = 'held' AND c.stand_in_employee_id IS NULL;
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > {a seat between two holders has shifts and no person}
 SELECT count(*) > 0 FROM dimensional.fact_vacancy v
 JOIN dimensional.dim_employee n ON n.employee_id = v.filled_by_employee_id
@@ -556,12 +560,43 @@ SELECT (SELECT count(*) = 0 FROM dimensional.fact_invoice_line b
     ANTI JOIN dimensional.dim_service_plan s ON s.order_id = l.order_id
     JOIN dimensional.dim_invoice i ON i.order_id = l.order_id WHERE c.name = 'Service plans');
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- > {The same happens with `dim_order.amount_cents` behind a join to `fact_order_line`}: there, {add
 --   up `line_amount_cents`}.
 SELECT sum(o.amount_cents) > (SELECT sum(amount_cents) FROM dimensional.dim_order),
   sum(l.line_amount_cents) = (SELECT sum(amount_cents) FROM dimensional.dim_order)
 FROM dimensional.dim_order o JOIN dimensional.fact_order_line l USING (order_id);
+
+-- @ README-traps.md
+-- > a bill that was paid in {} parts {is there twice behind a join to its payments, with its whole
+--   `dim_invoice.amount_cents` each time}
+SELECT max(n), bool_and(behind_the_join = n * amount_cents)
+FROM (SELECT i.invoice_id, i.amount_cents, count(*) AS n, sum(i.amount_cents) AS behind_the_join
+  FROM dimensional.dim_invoice i JOIN dimensional.fact_payment_application USING (invoice_id)
+  GROUP BY ALL HAVING count(*) > 1);
+
+-- @ README-traps.md
+-- > {A bill that was written off owes nothing, though it was never paid in full}.
+SELECT bool_and(i.balance_cents = 0 AND i.amount_cents > coalesce(p.cents, 0) + coalesce(c.cents, 0))
+  FILTER (WHERE i.status = 'written_off')
+FROM dimensional.dim_invoice i
+LEFT JOIN (SELECT invoice_id, sum(amount_applied_cents) AS cents
+  FROM dimensional.fact_payment_application GROUP BY 1) p USING (invoice_id)
+LEFT JOIN (SELECT invoice_id, sum(amount_cents) AS cents
+  FROM dimensional.fact_credit_note GROUP BY 1) c USING (invoice_id);
+
+-- @ README-traps.md
+-- > on these bills {the amount less what was credited and paid is not the balance}. {On all the
+--   others it is}
+SELECT bool_and(NOT adds_up) FILTER (WHERE status = 'written_off'),
+  bool_and(adds_up) FILTER (WHERE status <> 'written_off')
+FROM (SELECT i.status,
+    i.amount_cents - coalesce(p.cents, 0) - coalesce(c.cents, 0) = i.balance_cents AS adds_up
+  FROM dimensional.dim_invoice i
+  LEFT JOIN (SELECT invoice_id, sum(amount_applied_cents) AS cents
+    FROM dimensional.fact_payment_application GROUP BY 1) p USING (invoice_id)
+  LEFT JOIN (SELECT invoice_id, sum(amount_cents) AS cents
+    FROM dimensional.fact_credit_note GROUP BY 1) c USING (invoice_id));
 
 -- ---- The app database --------------------------------------------------------------------------
 
@@ -1069,17 +1104,13 @@ SELECT (SELECT max(step - before) FROM (SELECT step, lag(step) OVER (ORDER BY st
 
 -- @ dimensional.yaml
 -- > An order is on one bill and {a line keeps its number, so order_id and line_number find the same
---   line in `fact_order_line`}. {Orders that were called off, or whose last box has not left, have
---   no bill yet}, and bills carried over from {before} {} {have no lines}.
+--   line in `fact_order_line`}. Bills carried over from {before} {} {have no lines}.
 SELECT
   (SELECT count(*) = 0 FROM dimensional.fact_invoice_line b ANTI JOIN dimensional.fact_order_line o
     ON o.order_id = b.order_id AND o.line_number = b.line_number AND o.product_id = b.product_id
       AND o.quantity = b.quantity AND o.unit_price_cents = b.unit_price_cents)
     AND (SELECT max(n) = 1 FROM (SELECT count(*) AS n FROM dimensional.dim_invoice
       WHERE order_id IS NOT NULL GROUP BY order_id)),
-  (SELECT count(*) = 0 FROM dimensional.dim_order JOIN dimensional.dim_invoice USING (order_id)
-    WHERE dim_order.status IN ('cancelled_before_pick', 'on_credit_hold', 'released_to_warehouse',
-      'picking', 'picked', 'being_packed', 'packed', 'awaiting_stock')),
   (SELECT max(issued_at) < '2025-10-01' FROM dimensional.dim_invoice WHERE order_id IS NULL),
   (SELECT min(created_at)::DATE FROM source.old_site_cards),
   (SELECT count(*) = 0 FROM dimensional.dim_invoice i JOIN dimensional.fact_invoice_line l
@@ -1087,10 +1118,8 @@ SELECT
 
 -- @ dimensional.yaml
 -- > One status of one bill in one of {} processes that run side by side: collection (the money),
---   aging (in its terms or past due) and dunning (the reminders). Keep one process, or a bill is
---   counted {} times.
-SELECT (SELECT count(DISTINCT process) FROM dimensional.fact_invoice_status), min(n)
-FROM (SELECT count(DISTINCT process) AS n FROM dimensional.fact_invoice_status GROUP BY invoice_id);
+--   aging (in its terms or past due) and dunning (the reminders).
+SELECT count(DISTINCT process) FROM dimensional.fact_invoice_status;
 
 -- @ dimensional.yaml
 -- > Which of the {} processes the row belongs to.
@@ -1103,13 +1132,6 @@ SELECT bool_and(s.began_at >= i.due_at AND s.began_at < i.due_at::DATE + INTERVA
   AND hour(s.began_at) = 23)
 FROM dimensional.fact_invoice_status s JOIN dimensional.dim_invoice i USING (invoice_id)
 WHERE s.process = 'aging' AND s.status = 'past_due' AND i.order_id IS NOT NULL;
-
--- @ dimensional.yaml
--- > {A payment may cover several bills}, and a bill may take {} payments.
-SELECT (SELECT max(n) > 1 FROM (SELECT count(*) AS n FROM dimensional.fact_payment_application
-    GROUP BY payment_id)),
-  (SELECT max(n) FROM (SELECT count(*) AS n FROM dimensional.fact_payment_application
-    GROUP BY invoice_id));
 
 -- @ dimensional.yaml
 -- > What a customer owed on one billing day, sent {once a month on its own day of the month}.
@@ -1491,7 +1513,9 @@ SELECT list_sort(list(DISTINCT discipline)) = ['fifo', 'priority'] FROM base.wor
 -- > 5 The whole company
 -- > Questions to try, two for each level. None of the answers is on this page.
 -- > Which ten products brought in the most money? Which customers never placed an order?
--- > so the difference of two of them
+
+-- @ README-traps.md
+-- no query: how the page counts and names its traps, not what the data holds
 -- > Six ways to get it wrong
 -- > 1. "The latest value" that skips empty ones.
 -- > 2. An `ASOF` join, on an older DuckDB.
@@ -1501,7 +1525,7 @@ SELECT list_sort(list(DISTINCT discipline)) = ['fifo', 'priority'] FROM base.wor
 -- > 6. Asking today's column about the past.
 -- > One table, two meanings.
 
--- @ README-overlay.md
+-- @ README-traps.md
 -- no query: what DuckDB's versions answer, which no export shows
 -- > DuckDB 1.3 answers with the old representative when the table on the left is small; DuckDB 1.4
 --   is right. A join on both ends of the period is right on every version and in every database

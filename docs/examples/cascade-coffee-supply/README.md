@@ -58,10 +58,17 @@ Times are Portland's own, with its changes of the clock. Amounts are whole cents
 ## Where the lessons live
 
 `README-overlay.md` lands in the warehouse's README and is the page a learner
-reads: the seven tables to start with, the five levels and what each adds, how
-to read a process, what an emptied value means, and the traps, each with a query
-and its result. `README-overview.md` does the same for the app database, and
-`README-records.md` for the flat records.
+reads: the seven tables to start with, the five levels and what each adds, and how
+to read a process. It says nowhere what a lesson lets a learner find.
+`README-overview.md` does the same for the app database, and `README-records.md` for the
+flat records.
+
+`README-traps.md` is the page for teachers, and for anybody who uses the data without
+lessons: what an emptied value means, and every other place where a query runs and is
+wrong, with the right query and its result where one helps. No export writes it; it travels in the
+pack beside the configs. Something an exercise lets a learner find belongs there, not in
+the overlay and not in a `description` of `dimensional.yaml`: a description says what a
+column holds, truly, and stops before the mistake it could lead to.
 
 ## Emptied values
 
