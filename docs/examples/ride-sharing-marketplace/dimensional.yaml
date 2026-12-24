@@ -8,13 +8,13 @@
 # on the bundle (row_census in base.json, or run.duckdb opened read-only).
 #
 # What it teaches: wait and match success by zone and hour; surge, read from
-# the two pressures and acted out by the two pulls on each zone's signups
+# the two pressures and acted out by the two multipliers on each zone's signups
 # and log-ons; supply deserts; and loyalty-driven churn, a rider's band
 # deciding whether it rides again.
 #
 # The world (ATLAS.md): a two-sided ride-hailing market across three city
 # zones over 30 days. Each zone makes its own riders (demand) and drivers
-# (supply) at its share of the city rates, scaled by the surge pulls it
+# (supply) at its share of the city rates, scaled by the surge multipliers it
 # carries; each rider and driver runs its own lifecycle on one clock. A match
 # pairs a seeking rider with an available driver, and each zone publishes a
 # demand and a supply pressure signal that together read as local surge.
@@ -33,9 +33,9 @@
 #                base_zone); 2,029 logged off for good, 11 online at the
 #                horizon.
 #   zone_market  3, listed: Downtown, Midtown, Riverside. rider_share and
-#                driver_share 0.40, 0.35, 0.25 (constant); rider_pull and
-#                driver_pull tracked, 447 rows each, changing together at
-#                each surge recompute (rider_pull 0.4 or 1.0, driver_pull 1.0
+#                driver_share 0.40, 0.35, 0.25 (constant); rider_signup_multiplier and
+#                driver_logon_multiplier tracked, 447 rows each, changing together at
+#                each surge recompute (rider_signup_multiplier 0.4 or 1.0, driver_logon_multiplier 1.0
 #                or 2.0: a zone surges or it does not).
 #   engine__pairing  6,374 matches, one per rider-to-driver match, the rider
 #                the requester and the driver the counterpart on every row.
@@ -43,8 +43,8 @@
 #   history      188,653 rows. The timelines read here: rider
 #                state__rider_journey 36,337, driver state__driver_journey
 #                23,378, driver zone 5,642, rider loyalty_band 4,897, zone
-#                supply_pressure 1,409, demand_pressure 206, rider_pull 447
-#                and driver_pull 447.
+#                supply_pressure 1,409, demand_pressure 206, rider_signup_multiplier 447
+#                and driver_logon_multiplier 447.
 #   engine__decision 0: the world makes no decisions; its events are the
 #                matches. Every membership table is 0 rows (rider and driver
 #                roles__bound and roles__output, the decision bindings): no
@@ -60,7 +60,7 @@
 #   and driver are facts (they are the simulation's agents) and init proposed
 #   both as facts; here they are what the market is sliced by, and every
 #   column they carry is constant (1.0 history rows per record). init
-#   proposed dim_zone Type 2 because the pressures and pulls are tracked:
+#   proposed dim_zone Type 2 because the pressures and multipliers are tracked:
 #   those are the surge signal and its response at 33 to 515 versions per
 #   zone, timelines, so each is its own fact below and dim_zone keeps the
 #   place and its two shares.
@@ -99,8 +99,8 @@
 # - fact_zone_demand_pressure and fact_zone_supply_pressure: history_interval
 #   over each pressure series, one row per interval a zone held a value. Two
 #   tables because each series changes at its own instants.
-# - fact_zone_rider_pull and fact_zone_driver_pull: history_interval over
-#   each pull, the surge's response: below 1.0 a zone's rider signups are
+# - fact_zone_rider_signup_multiplier and fact_zone_driver_logon_multiplier: history_interval over
+#   each multiplier, the surge's response: below 1.0 a zone's rider signups are
 #   damped, above 1.0 its driver log-ons are lifted. One table per property,
 #   as a history_interval reads one; the two change at the same instants.
 # - fact_rider_loyalty: history_interval over loyalty_band, one row per
@@ -151,8 +151,8 @@
 #     against 2,580.5, Midtown 2,300.3 against 2,746.4, Riverside 1,711.5
 #     against 1,975.7. 1,720 of the 6,374 matches found the driver away from
 #     its base.
-#   fact_zone_rider_pull, fact_zone_driver_pull, dim_zone: surge's response,
-#     and the whole surge. Riverside's pulls are off neutral 139 hours,
+#   fact_zone_rider_signup_multiplier, fact_zone_driver_logon_multiplier, dim_zone: surge's response,
+#     and the whole surge. Riverside's multipliers are off neutral 139 hours,
 #     Midtown's 115, Downtown's 53; Riverside made 23.7% of the riders on a
 #     0.25 share and 26.7% of the drivers on the same share.
 #   fact_rider_loyalty: churn. Of 3,051 bad outcomes, 934 drop a rider's band a
@@ -173,7 +173,7 @@
 # - The pressures do not show every surge. A zone with no available driver
 #   surges even when nobody waits, and then both pressures read 1.0:
 #   of Downtown's 53 pulled hours only 13 have demand pressure above supply
-#   (Midtown 41 of 115, Riverside 43 of 139). The pulls say when a zone
+#   (Midtown 41 of 115, Riverside 43 of 139). The multipliers say when a zone
 #   surges.
 # - idle is not the end of a rider: the restart may recycle it into a new
 #   request, and an idle row still open at the horizon is a rider that has
@@ -181,7 +181,7 @@
 # - A driver's last stay in a zone stays open after it logs off: 2,040 stays
 #   have no exited_at, but only 11 drivers are online at the horizon. Time in
 #   a zone ends at the driver's offline row in fact_driver_state_history.
-# - The pressure and pull values are DOUBLE and the loyalty band is text:
+# - The pressure and multiplier values are DOUBLE and the loyalty band is text:
 #   each history value has its property's declared type.
 # - Two matches (their riders on the trip) are still open at the horizon:
 #   their released_at is NULL, as is each riding rider's on_trip exited_at.
@@ -442,7 +442,7 @@ dimensional:
           derived: {timestamp: {source: lead_sim_time}}
           description: "When the value next changed; NULL on the value held at the end of the data."
 
-    - name: fact_zone_rider_pull
+    - name: fact_zone_rider_signup_multiplier
       role: fact
       description: "Surge's damping of each zone's rider signups over time: one row per interval the zone held a value."
       source: {grain: history_interval, kind: zone_market, property: rider_pull}
@@ -451,12 +451,12 @@ dimensional:
         - name: zone_id
           fk: {to: dim_zone, via: reference}
           description: "The zone; joins dim_zone.zone_id."
-        - name: rider_pull
+        - name: rider_signup_multiplier
           from: value
           description: "The factor on the zone's rider signups (1.0 none; below 1.0 surge is turning riders away)."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
-          description: "When the zone's rider pull took this value."
+          description: "When the zone's rider signup multiplier took this value."
         - name: entered_date_key
           date_ref: {source: sim_time}
           description: "dim_date.date_key of the day the value began."
@@ -464,7 +464,7 @@ dimensional:
           derived: {timestamp: {source: lead_sim_time}}
           description: "When the value next changed; NULL on the value held at the end of the data."
 
-    - name: fact_zone_driver_pull
+    - name: fact_zone_driver_logon_multiplier
       role: fact
       description: "Surge's lift of each zone's driver log-ons over time: one row per interval the zone held a value."
       source: {grain: history_interval, kind: zone_market, property: driver_pull}
@@ -473,12 +473,12 @@ dimensional:
         - name: zone_id
           fk: {to: dim_zone, via: reference}
           description: "The zone; joins dim_zone.zone_id."
-        - name: driver_pull
+        - name: driver_logon_multiplier
           from: value
           description: "The factor on the zone's driver log-ons (1.0 none; above 1.0 surge is pulling drivers in)."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
-          description: "When the zone's driver pull took this value."
+          description: "When the zone's driver log-on multiplier took this value."
         - name: entered_date_key
           date_ref: {source: sim_time}
           description: "dim_date.date_key of the day the value began."

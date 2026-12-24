@@ -9,7 +9,7 @@
 # on the bundle (row_census in base.json, and the feed written once with --fast).
 #
 # What it teaches: the app database going live in the same words, and the
-# market's surge as it happens: each zone's pressures and the pulls they
+# market's surge as it happens: each zone's pressures and the multipliers they
 # drive move on one strip that the rider and driver strips join to.
 #
 #   content: state-changes — the tape replayed as an ordered c/u/d CDC stream.
@@ -54,12 +54,12 @@
 #   keys of marketplace.zone records.
 # - marketplace.zone: name, demand_pressure (from the riders still waiting
 #   for a driver), supply_pressure (from the drivers available), and the
-#   surge's response: rider_pull (below 1.0, the zone's rider signups are
-#   damped) and driver_pull (above 1.0, its driver log-ons are lifted). Each
-#   change is a `u`; the pulls move only at a pressure recompute, so they
+#   surge's response: rider_signup_multiplier (below 1.0, the zone's rider signups are
+#   damped) and driver_logon_multiplier (above 1.0, its driver log-ons are lifted). Each
+#   change is a `u`; the multipliers move only at a pressure recompute, so they
 #   add no event. The two pressures together show where waiting riders
 #   outnumber free drivers; a zone with no available driver surges even when
-#   nobody waits and both are at 1.0, so the pulls show every surge. Three zones: the laggable
+#   nobody waits and both are at 1.0, so the multipliers show every surge. Three zones: the laggable
 #   dimension strip.
 # - marketplace.match: rider_id and driver_id, the two sides of the match
 #   (the requester is always a rider and the counterpart a driver, so no kind
@@ -120,6 +120,8 @@ streams:
                  driver_pull]
     rename:
       presentation_id: zone_id
+      rider_pull: rider_signup_multiplier
+      driver_pull: driver_logon_multiplier
 
   - name: marketplace.match
     kind: engine__pairing

@@ -8,13 +8,13 @@
 # on the bundle (row_census in base.json, or run.duckdb opened read-only).
 #
 # What it teaches: an app database holds only the horizon; every timeline
-# (each wait, the surge series and its pulls, a rider's loyalty band) is in
+# (each wait, the surge series and its multipliers, a rider's loyalty band) is in
 # the audit log, and the app's status tells each request in other words
 # than the dispatch step (its seeking is the step's waiting).
 #
 # The world (ATLAS.md): thirty days of a two-sided ride-hailing market across
 # three city zones. Each zone makes its own riders and drivers at its share
-# of the city rates, scaled by its surge pulls. Riders (demand) request
+# of the city rates, scaled by its surge multipliers. Riders (demand) request
 # trips, seek a free driver in their zone, wait or give up; drivers (supply)
 # log on, review a dispatch, drive, reposition home, and log off. A match
 # ties one rider to one driver for one trip, and each zone publishes a demand
@@ -46,7 +46,7 @@
 #   is empty): its events are the matches, and an app database keeps no
 #   empty log of something its domain never does.
 # - versions is kept: it is the only place the extract shows time. The
-#   pressures' surge series and the pulls, a driver's moves between zones,
+#   pressures' surge series and the multipliers, a driver's moves between zones,
 #   a rider's loyalty band rising and falling, and each request's wait are
 #   update rows there; the state tables hold only the horizon.
 # - The dispatch steps ship. riders.status and drivers.status are the app's stage
@@ -91,7 +91,7 @@
 # - zones: name, the place each covers (neighborhood, state, postal_code,
 #   area_code), rider_share and driver_share (0.40, 0.35, 0.25: the zone's
 #   split of the city's signups and log-ons), and the two pressure signals
-#   and two pulls at the horizon. Not shipped: dest_weight (the generator's
+#   and two multipliers at the horizon. Not shipped: dest_weight (the generator's
 #   drop-off weight) and created_at (the anchor on all three).
 # - matches: one row per rider-to-driver match: rider_id, driver_id,
 #   matched_at, released_at (the trip completed, the driver declined or the
@@ -105,7 +105,7 @@
 #   creates; 21,338 updates of status, dispatch_state, current_zone_id and
 #   ride_count; 2,029 updates that end the driver, carrying active and
 #   deactivated_at), zone 1,454 (3 creates; 1,451 updates of the pressures,
-#   444 of them also moving the pulls). Each
+#   444 of them also moving the multipliers). Each
 #   source ignores what its table drops, so the log audits what the tables
 #   ship, under the tables' column names. The update that ends a driver
 #   carries active and deactivated_at under those names, because a versions
@@ -255,17 +255,19 @@ source:
                 prop__place_postal_code, prop__place_area_code]
       rename:
         presentation_id: zone_id
+        prop__rider_pull: rider_signup_multiplier
+        prop__driver_pull: driver_logon_multiplier
         prop__place_city: neighborhood
         prop__place_subdivision: state
         prop__place_postal_code: postal_code
         prop__place_area_code: area_code
       description: >-
         One city zone: its share of the city's signups and log-ons, its two
-        pressure signals (the inputs of its local surge) and its two pulls
+        pressure signals (the inputs of its local surge) and its two multipliers
         (the surge's response).
       descriptions:
         presentation_id: The zone's number (1 Downtown, 2 Midtown, 3 Riverside).
-        last_mutation_sim_time: When a pressure signal or a pull last changed.
+        last_mutation_sim_time: When a pressure signal or a multiplier last changed.
         prop__name: The zone's reporting label.
         prop__rider_share: >-
           The zone's share of the city's rider signups, before surge damps it.
@@ -285,7 +287,7 @@ source:
           The zone's available drivers, on the same scale. Read against
           demand_pressure for where waiting riders outnumber free drivers; a
           zone with no available driver surges even when nobody waits and both
-          read 1.0, so the pulls show every surge.
+          read 1.0, so the multipliers show every surge.
         prop__place_city: The neighborhood the zone covers.
         prop__place_subdivision: Two-letter state code of the zone.
 
@@ -338,6 +340,8 @@ source:
         item_type: zone
         ignore: [dest_weight]
         rename:
+          rider_pull: rider_signup_multiplier
+          driver_pull: driver_logon_multiplier
           place_city: neighborhood
           place_subdivision: state
           place_postal_code: postal_code

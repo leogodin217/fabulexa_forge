@@ -6,7 +6,7 @@ to carry them, and 6,374 matches tie one rider to one driver for one trip.
 Nothing about wait, match success or surge is written into the data: each
 emerges from the moment-to-moment balance of riders waiting and drivers free
 in each zone, which the zones publish as two pressure signals and answer
-with two pulls on their own signups and log-ons.
+with two multipliers on their own signups and log-ons.
 
 Six configs read the same data. The warehouse (`dimensional.yaml`) holds the
 matches and every timeline that explains them; the app database
@@ -37,7 +37,7 @@ configs, and `get` prints commands that run on it where it is. `demo.yaml`,
 
 | Config | Shape | What it teaches |
 |---|---|---|
-| `dimensional.yaml` | The analytics star: `dim_rider`, `dim_driver`, `dim_zone` (with each zone's shares), `dim_date`, `fact_match`, the two state histories (`fact_rider_state_history`, `fact_driver_state_history`), where each driver was (`fact_driver_zone`), the two surge signals (`fact_zone_demand_pressure`, `fact_zone_supply_pressure`), the surge's two pulls (`fact_zone_rider_pull`, `fact_zone_driver_pull`) and `fact_rider_loyalty` | Wait and match success by zone and hour, surge and its response, supply deserts and where their drivers go, loyalty churn |
+| `dimensional.yaml` | The analytics star: `dim_rider`, `dim_driver`, `dim_zone` (with each zone's shares), `dim_date`, `fact_match`, the two state histories (`fact_rider_state_history`, `fact_driver_state_history`), where each driver was (`fact_driver_zone`), the two surge signals (`fact_zone_demand_pressure`, `fact_zone_supply_pressure`), the surge's two multipliers (`fact_zone_rider_signup_multiplier`, `fact_zone_driver_logon_multiplier`) and `fact_rider_loyalty` | Wait and match success by zone and hour, surge and its response, supply deserts and where their drivers go, loyalty churn |
 | `source.yaml` | The platform's app database: `riders`, `drivers`, `zones`, `matches` and the `versions` audit log | The state tables show each row as it stood at the end of the data; every timeline is in the audit log |
 | `base.yaml` | The answer key: one table per kind, every column of the same table in `source.yaml` but `updated_at`, and more, the same ids (`riders`, `drivers`, `zones`, `matches`, and the empty `engine__decision`) | Checking a student's answer row by row |
 | `stream.yaml` | The live feed: `marketplace.rider`, `marketplace.driver`, `marketplace.zone` and `marketplace.match` | The app database going live, in the same words |
@@ -209,18 +209,19 @@ Result:
 The zone that surges most is the zone that matches least: Riverside's riders
 outrun its drivers more than three times as long as Downtown's. That is not
 all of the surge. A zone with no free driver surges even when nobody waits,
-and then both pressures read 1.0: the pulls below are lifted 53 hours in
-Downtown, 115 in Midtown and 139 in Riverside, about three to four times the
-hours the pressures show. The pressures say why a zone surges; the pulls say
-when.
+and then both pressures read 1.0: the multipliers below are off 1.0 for 53
+hours in Downtown, 115 in Midtown and 139 in Riverside, about three to four
+times the hours the pressures show. The pressures say why a zone surges; the
+multipliers say when.
 
 The market answers. Each zone makes its own riders and drivers at its share
 of the city's rates (`dim_zone.rider_share`, `dim_zone.driver_share`), and
-surge scales both: `fact_zone_rider_pull.rider_pull` drops below 1.0 to damp
-a surging zone's signups and `fact_zone_driver_pull.driver_pull` rises above
-1.0 to pull drivers in. The two pulls move together, so the hours a zone's
-driver pull is lifted are the hours its rider pull is damped. Set the shares
-each zone made against the shares it was given:
+surge scales both: `fact_zone_rider_signup_multiplier.rider_signup_multiplier`
+drops below 1.0 to damp a surging zone's signups and
+`fact_zone_driver_logon_multiplier.driver_logon_multiplier` rises above 1.0 to
+pull drivers in. The two multipliers move together, so the hours a zone's
+driver log-ons are lifted are the hours its rider signups are damped. Set the
+shares each zone made against the shares it was given:
 
 ```sql
 -- on the dimensional.yaml export
@@ -235,8 +236,8 @@ join (select pickup_zone_id as zone_id, count(*) as riders from dim_rider group 
 join (select base_zone_id as zone_id, count(*) as drivers from dim_driver group by 1) using (zone_id)
 join (select zone_id,
              round(sum(epoch(coalesce(exited_at, timestamp '2026-02-08') - entered_at))
-                   filter (where cast(driver_pull as double) > 1) / 3600, 1) as pulled_hours
-      from fact_zone_driver_pull
+                   filter (where cast(driver_logon_multiplier as double) > 1) / 3600, 1) as pulled_hours
+      from fact_zone_driver_logon_multiplier
       group by 1) using (zone_id)
 order by zone_name;
 ```
