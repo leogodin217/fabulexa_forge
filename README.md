@@ -43,8 +43,7 @@ creating your own bundles.
 
 Start in docs/examples. Each world's folder holds its configs and a README, minus the actual data
 (`bundle/` is not in git). The data ships as dataset packs on GitHub Releases: fetch one with
-`fabulexa-forge datasets get <name>` once a pack is published for this version (§ `datasets` lists
-what is). /examples shows various recipes for configuration.
+`fabulexa-forge datasets get <name>` (§ `datasets` lists them). /examples shows various recipes for configuration.
 
 ### Streaming Demo
 
@@ -263,7 +262,18 @@ The published packs, from the catalog this version ships (a test keeps this bloc
 to `src/fabulexa_forge/datasets/manifest.yaml`):
 
 <!-- datasets:begin -->
-`datasets list` shows no entries: no dataset pack is published yet for the supported base format; the datasets-v11 release holds the base format 15 packs, for forge commits before the re-vendor (tag base-format-15). Until a pack is published, `datasets get <name>` fails (exit `1`) naming the same reason.
+| Dataset | What it is |
+|---|---|
+| `parent-child` | A tiny first dataset: 12 groups and the 27 people who belong to them, or to none, for practising joins between two tables. |
+| `ride-sharing` | A small ride-hailing service in one city over one week: 10,000 riders, 6 drivers and 1,531 trips, with the wait for a driver when all of them are busy. |
+| `ride-sharing-marketplace` | A ride-hailing marketplace in three zones over thirty days: riders and drivers matched zone by zone, with waits, failed matches and zones that run short of drivers. |
+| `retail` | An online electronics shop over nearly three years: 11,447 customers, 199 products and what each customer did on the site, with five incidents that hurt the checkout and three Black Fridays. |
+| `saas-billing` | Five years of a software company's billing inputs for 533 customer companies: plans, negotiated terms, seats, metered usage, price ladders, promotions and credits. Everything a monthly invoice is worked out from, and no invoice: computing it is the exercise. |
+| `security-logs` | Ninety days of security events on a segmented corporate network, with an intrusion to find. Two tiers: the unlabeled hunt (the log database and its live feed, where no row names the attack) and the labeled evaluation (the warehouse and the answer key, which name it). Never hand students the labeled tier, or the downloaded pack itself. |
+| `nhs` | An acute NHS hospital trust over three years: 15,359 patients moving through A&E, wards, outpatient clinics, diagnostics, cancer and surgical pathways, and competing for consultants, beds and clinic slots. |
+| `cascade-coffee-supply` | A coffee-equipment wholesaler's whole company over fifteen months: seven departments on one set of customers, machines and staff, for a course that starts at the first SELECT and ends at change streams. |
+
+Fetch one with `fabulexa-forge datasets get <name>`; it prints the commands to run on it.
 <!-- datasets:end -->
 
 | Option | Meaning |

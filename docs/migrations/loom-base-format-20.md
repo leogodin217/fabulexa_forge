@@ -15,9 +15,8 @@ Loom's re-pin is loom's own step. Nothing here is a forge task.
 ## Pin and packs
 
 `open_emit` refuses every `base_format_version` but the supported one, so a format-19
-pack does not open. No pack is published yet for base format 20; the next dataset
-release carries one, so loom main moves with that release, as planned.
-`fabulexa-forge datasets list` shows no entries and says why.
+pack does not open. The `datasets-v12` release carries eight packs of base format 20,
+and loom main moves with it, as planned. `fabulexa-forge datasets list` names them.
 
 ## An empty value can come later in a series
 
