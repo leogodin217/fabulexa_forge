@@ -126,6 +126,7 @@ source:
          prop__state__tier_review, prop__run__tier_review, prop__state__billing_cycle,
          prop__run__billing_cycle, prop__state__bill_paying, prop__run__bill_paying]
       rename:
+        prop__promised_to_settle: has_promise_to_pay
         prop__state__ownership: owner_status
         prop__state__account_standing: status
         prop__from_prospect: prospect_id
@@ -297,7 +298,7 @@ source:
         prop__amount: amount_cents
         prop__delivery_charge: delivery_charge_cents
         prop__invoice: invoice_id
-        prop__still_to_send: rest_to_follow
+        prop__still_to_send: is_partial_shipment
       descriptions:
         presentation_id: >-
           The order's number.
@@ -1276,6 +1277,7 @@ source:
            run__quoted_orders, state__tier_review, run__tier_review, state__billing_cycle,
            run__billing_cycle, state__bill_paying, run__bill_paying]
         rename:
+          promised_to_settle: has_promise_to_pay
           state__ownership: owner_status
           state__account_standing: status
           from_prospect: prospect_id
@@ -1348,7 +1350,7 @@ source:
           amount: amount_cents
           delivery_charge: delivery_charge_cents
           invoice: invoice_id
-          still_to_send: rest_to_follow
+          still_to_send: is_partial_shipment
       - kind: order_line
         ignore: [state__pricing, run__pricing, state__as_quoted, run__as_quoted, written_for]
         rename:

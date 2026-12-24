@@ -18,7 +18,7 @@
 # trips, seek a free driver in their zone, wait or give up; drivers (supply)
 # log on, review a dispatch, drive, reposition home, and log off. A match
 # ties one rider to one driver for one trip, and each zone publishes a demand
-# and a supply pressure signal that together are its local surge.
+# and a supply level that together are its local surge.
 #
 # Source mode declares its own output shape: each
 # `tables[]` entry is a state table (current state, one row per record) over a
@@ -46,7 +46,7 @@
 #   is empty): its events are the matches, and an app database keeps no
 #   empty log of something its domain never does.
 # - versions is kept: it is the only place the extract shows time. The
-#   pressures' surge series and the multipliers, a driver's moves between zones,
+#   demand and supply levels and the multipliers, a driver's moves between zones,
 #   a rider's loyalty band rising and falling, and each request's wait are
 #   update rows there; the state tables hold only the horizon.
 # - The dispatch steps ship. riders.status and drivers.status are the app's stage
@@ -90,7 +90,7 @@
 #   journey's run (1 on every driver: a driver logs on once).
 # - zones: name, the place each covers (neighborhood, state, postal_code,
 #   area_code), rider_share and driver_share (0.40, 0.35, 0.25: the zone's
-#   split of the city's signups and log-ons), and the two pressure signals
+#   split of the city's signups and log-ons), and the two levels
 #   and two multipliers at the horizon. Not shipped: dest_weight (the generator's
 #   drop-off weight) and created_at (the anchor on all three).
 # - matches: one row per rider-to-driver match: rider_id, driver_id,
@@ -104,7 +104,7 @@
 #   request_count, ride_count and loyalty_band), driver 25,407 (2,040
 #   creates; 21,338 updates of status, dispatch_state, current_zone_id and
 #   ride_count; 2,029 updates that end the driver, carrying active and
-#   deactivated_at), zone 1,454 (3 creates; 1,451 updates of the pressures,
+#   deactivated_at), zone 1,454 (3 creates; 1,451 updates of the levels,
 #   444 of them also moving the multipliers). Each
 #   source ignores what its table drops, so the log audits what the tables
 #   ship, under the tables' column names. The update that ends a driver
@@ -255,6 +255,8 @@ source:
                 prop__place_postal_code, prop__place_area_code]
       rename:
         presentation_id: zone_id
+        prop__demand_pressure: demand_level
+        prop__supply_pressure: supply_level
         prop__rider_pull: rider_signup_multiplier
         prop__driver_pull: driver_logon_multiplier
         prop__place_city: neighborhood
@@ -262,12 +264,12 @@ source:
         prop__place_postal_code: postal_code
         prop__place_area_code: area_code
       description: >-
-        One city zone: its share of the city's signups and log-ons, its two
-        pressure signals (the inputs of its local surge) and its two multipliers
+        One city zone: its share of the city's signups and log-ons, its demand
+        and supply levels (the inputs of its local surge) and its two multipliers
         (the surge's response).
       descriptions:
         presentation_id: The zone's number (1 Downtown, 2 Midtown, 3 Riverside).
-        last_mutation_sim_time: When a pressure signal or a multiplier last changed.
+        last_mutation_sim_time: When a level or a multiplier last changed.
         prop__name: The zone's reporting label.
         prop__rider_share: >-
           The zone's share of the city's rider signups, before surge damps it.
@@ -280,12 +282,12 @@ source:
           Surge's factor on the zone's driver log-ons (1.0 none, above 1.0
           lifted).
         prop__demand_pressure: >-
-          The zone's riders still waiting for a driver, as a factor (1.0 with
+          The zone's riders still waiting for a driver, as a level (1.0 with
           none, 0.5 more for each, 3.0 at most). Its changes in versions are the
           demand series.
         prop__supply_pressure: >-
           The zone's available drivers, on the same scale. Read against
-          demand_pressure for where waiting riders outnumber free drivers; a
+          demand_level for where waiting riders outnumber free drivers; a
           zone with no available driver surges even when nobody waits and both
           read 1.0, so the multipliers show every surge.
         prop__place_city: The neighborhood the zone covers.
@@ -340,6 +342,8 @@ source:
         item_type: zone
         ignore: [dest_weight]
         rename:
+          demand_pressure: demand_level
+          supply_pressure: supply_level
           rider_pull: rider_signup_multiplier
           driver_pull: driver_logon_multiplier
           place_city: neighborhood

@@ -5,8 +5,8 @@ riders and drivers, 2,454 riders request 6,949 trips and 2,040 drivers log on
 to carry them, and 6,374 matches tie one rider to one driver for one trip.
 Nothing about wait, match success or surge is written into the data: each
 emerges from the moment-to-moment balance of riders waiting and drivers free
-in each zone, which the zones publish as two pressure signals and answer
-with two multipliers on their own signups and log-ons.
+in each zone, which the zones publish as a demand and a supply level and
+answer with two multipliers on their own signups and log-ons.
 
 Six configs read the same data. The warehouse (`dimensional.yaml`) holds the
 matches and every timeline that explains them; the app database
@@ -37,7 +37,7 @@ configs, and `get` prints commands that run on it where it is. `demo.yaml`,
 
 | Config | Shape | What it teaches |
 |---|---|---|
-| `dimensional.yaml` | The analytics star: `dim_rider`, `dim_driver`, `dim_zone` (with each zone's shares), `dim_date`, `fact_match`, the two state histories (`fact_rider_state_history`, `fact_driver_state_history`), where each driver was (`fact_driver_zone`), the two surge signals (`fact_zone_demand_pressure`, `fact_zone_supply_pressure`), the surge's two multipliers (`fact_zone_rider_signup_multiplier`, `fact_zone_driver_logon_multiplier`) and `fact_rider_loyalty` | Wait and match success by zone and hour, surge and its response, supply deserts and where their drivers go, loyalty churn |
+| `dimensional.yaml` | The analytics star: `dim_rider`, `dim_driver`, `dim_zone` (with each zone's shares), `dim_date`, `fact_match`, the two state histories (`fact_rider_state_history`, `fact_driver_state_history`), where each driver was (`fact_driver_zone`), the two surge signals (`fact_zone_demand_level`, `fact_zone_supply_level`), the surge's two multipliers (`fact_zone_rider_signup_multiplier`, `fact_zone_driver_logon_multiplier`) and `fact_rider_loyalty` | Wait and match success by zone and hour, surge and its response, supply deserts and where their drivers go, loyalty churn |
 | `source.yaml` | The platform's app database: `riders`, `drivers`, `zones`, `matches` and the `versions` audit log | The state tables show each row as it stood at the end of the data; every timeline is in the audit log |
 | `base.yaml` | The answer key: one table per kind, every column of the same table in `source.yaml` but `updated_at`, and more, the same ids (`riders`, `drivers`, `zones`, `matches`, and the empty `engine__decision`) | Checking a student's answer row by row |
 | `stream.yaml` | The live feed: `marketplace.rider`, `marketplace.driver`, `marketplace.zone` and `marketplace.match` | The app database going live, in the same words |
@@ -167,14 +167,14 @@ match, with `fact_match.rider_id`, `fact_match.driver_id`,
 abandoned requests (`waiting` then `penalty`); none is still waiting at the
 end of the data.
 
-## Lesson two: surge, from the two pressures
+## Lesson two: surge, from demand and supply
 
 Each zone publishes a demand signal (its riders still waiting for a driver,
 through a transfer curve) and a supply signal (its free drivers through the
-same curve), each 1.0 when neutral. `fact_zone_demand_pressure` and
-`fact_zone_supply_pressure` hold one row per interval a value held. Read the
-one against the other: where demand pressure outruns supply pressure, waiting
-riders outnumber free drivers and the zone surges.
+same curve), each 1.0 when neutral. `fact_zone_demand_level` and
+`fact_zone_supply_level` hold one row per interval a value held. Read the
+one against the other: where the demand level is above the supply level,
+waiting riders outnumber free drivers and the zone surges.
 Both values are numbers already, so the casts below change nothing. An
 interval still open at the end of the data has no `exited_at`; the queries
 here count it up to that instant, 2026-02-08:
@@ -183,17 +183,17 @@ here count it up to that instant, 2026-02-08:
 -- on the dimensional.yaml export
 select zone_name,
        count(*) as surge_intervals,
-       round(sum(epoch(least(coalesce(fact_zone_demand_pressure.exited_at, timestamp '2026-02-08'),
-                             coalesce(fact_zone_supply_pressure.exited_at, timestamp '2026-02-08'))
-                       - greatest(fact_zone_demand_pressure.entered_at,
-                                  fact_zone_supply_pressure.entered_at))) / 3600, 1) as surge_hours,
-       max(cast(demand_pressure as double) / cast(supply_pressure as double)) as peak_surge
-from fact_zone_demand_pressure
-join fact_zone_supply_pressure using (zone_id)
+       round(sum(epoch(least(coalesce(fact_zone_demand_level.exited_at, timestamp '2026-02-08'),
+                             coalesce(fact_zone_supply_level.exited_at, timestamp '2026-02-08'))
+                       - greatest(fact_zone_demand_level.entered_at,
+                                  fact_zone_supply_level.entered_at))) / 3600, 1) as surge_hours,
+       max(cast(demand_level as double) / cast(supply_level as double)) as peak_surge
+from fact_zone_demand_level
+join fact_zone_supply_level using (zone_id)
 join dim_zone using (zone_id)
-where fact_zone_demand_pressure.entered_at < coalesce(fact_zone_supply_pressure.exited_at, timestamp '2026-02-08')
-  and fact_zone_supply_pressure.entered_at < coalesce(fact_zone_demand_pressure.exited_at, timestamp '2026-02-08')
-  and cast(demand_pressure as double) > cast(supply_pressure as double)
+where fact_zone_demand_level.entered_at < coalesce(fact_zone_supply_level.exited_at, timestamp '2026-02-08')
+  and fact_zone_supply_level.entered_at < coalesce(fact_zone_demand_level.exited_at, timestamp '2026-02-08')
+  and cast(demand_level as double) > cast(supply_level as double)
 group by zone_name
 order by zone_name;
 ```
@@ -209,9 +209,9 @@ Result:
 The zone that surges most is the zone that matches least: Riverside's riders
 outrun its drivers more than three times as long as Downtown's. That is not
 all of the surge. A zone with no free driver surges even when nobody waits,
-and then both pressures read 1.0: the multipliers below are at work for 53
+and then both levels read 1.0: the multipliers below are at work for 53
 hours in Downtown, 115 in Midtown and 139 in Riverside, about three to four
-times the hours the pressures show. The pressures say why a zone surges; the
+times the hours the levels show. The levels say why a zone surges; the
 multipliers say when.
 
 The market answers. Each zone makes its own riders and drivers at its share
@@ -473,7 +473,7 @@ exercise.
 ## What the configs cannot show
 
 - Why a driver declined or a rider gave up: no reason is recorded.
-- A price: the pressures are the surge's inputs, not a fare.
+- A price: the levels are the surge's inputs, not a fare.
 
 ## Pointers
 

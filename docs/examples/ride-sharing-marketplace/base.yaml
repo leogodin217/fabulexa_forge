@@ -205,8 +205,8 @@ base:
       name: zones
       description: >-
         One city zone at the end of the data: the place it covers, its shares of
-        the city's signups and log-ons, and its two pressure signals' and two
-        multipliers' last values.
+        the city's signups and log-ons, and the last values of its demand and
+        supply levels and its two multipliers.
       columns:
         record_index: zone_key
         presentation_id: zone_id
@@ -217,8 +217,8 @@ base:
         prop__driver_share: driver_share
         prop__rider_pull: rider_signup_multiplier
         prop__driver_pull: driver_logon_multiplier
-        prop__demand_pressure: demand_pressure
-        prop__supply_pressure: supply_pressure
+        prop__demand_pressure: demand_level
+        prop__supply_pressure: supply_level
         prop__place_city: neighborhood
         prop__place_subdivision: state
         prop__place_postal_code: postal_code
@@ -233,8 +233,8 @@ base:
         prop__driver_share: The zone's share of the city's driver log-ons.
         prop__rider_pull: Surge's last factor on the zone's rider signups (1.0 none).
         prop__driver_pull: Surge's last factor on the zone's driver log-ons (1.0 none).
-        prop__demand_pressure: The demand signal's last value (1.0 is neutral).
-        prop__supply_pressure: The supply signal's last value (1.0 is neutral).
+        prop__demand_pressure: The demand level's last value (1.0 is neutral).
+        prop__supply_pressure: The supply level's last value (1.0 is neutral).
 
     - table: records__engine__pairing
       name: matches

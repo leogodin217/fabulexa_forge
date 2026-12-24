@@ -1318,7 +1318,7 @@ WITH flips AS (
   SELECT f.item_id, f.new, s.old AS from_status, s.new AS to_status
   FROM edits f LEFT JOIN edits s
     ON s.item_type = 'order' AND s.key = 'status' AND s.item_id = f.item_id AND s.occurred_at = f.occurred_at
-  WHERE f.item_type = 'order' AND f.key = 'rest_to_follow'
+  WHERE f.item_type = 'order' AND f.key = 'is_partial_shipment'
 )
 SELECT
   (SELECT bool_and(back_ordered > 0 AND back_ordered < lines) FROM (

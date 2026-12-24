@@ -22,7 +22,7 @@ moved no row. "No table or column moved" in an entry speaks of the emit it names
 | all five of nhs | The maternity stream (composite #221): obstetric patients arrive on a stream of their own and are seen by 3 new consultants (33, specialty `501`, a 12th queue); a patient is invited to the survey once; infection is caught only on a ward; respiratory medicine's diaries gain extra sessions. 15,359 patients instead of 15,481, 42 queue waits instead of 52 |
 | all five of retail | The deals email list (composite #220): each Black Friday some shoppers on it come back in a deal visit of their own, 5,300 new actions in 884 visits, and the storefront's `is_deal_day` marks the day. This branch's configs ship the new columns: `visit_type` on fact_customer_action and customer_actions, `is_deal_day` on dim_storefront and storefront_hosts, and leave the deal lifecycles' series out of versions and the feed |
 | all five of ride-sharing | 10,000 generated riders instead of 12 listed ones, and a free driver drawn at random (composite #221): 1,531 trips instead of 1,454, most riders with no trip |
-| all five of ride-sharing-marketplace | The rider's `status` gains `matched`, and the surge counts only riders still waiting (composite #221): about 1 % of riders and drivers are other records, 6,374 matches instead of 6,520, and demand pressure holds 206 intervals instead of 675 |
+| all five of ride-sharing-marketplace | The rider's `status` gains `matched`, and the surge counts only riders still waiting (composite #221): about 1 % of riders and drivers are other records, 6,374 matches instead of 6,520, and demand level holds 206 intervals instead of 675 |
 | all five of saas-billing | The `cancelling` month (composite #220): a cancelling company runs to the end of the month, then every seat closes at once; the user state `offboarding` is gone; 149 more users; the data ends at 2030-12-31 23:59:59.999999999. Rate bands now meet end to end (`from_units` has a new meaning) |
 
 Notice counts moved in two worlds: retail's source and base rows carry the deal
@@ -32,7 +32,7 @@ corrupted-source row adds three for a drifted rider column and one for a rider k
 is no longer one-to-one (8).
 Declared-defect counts moved wherever rows did; parent-child's and security-logs' did not.
 Main's typed-history change (dimensional history-fact values carry their property's
-declared type: caseload and busy are BIGINT, the marketplace's pressures and multipliers and
+declared type: caseload and busy are BIGINT, the marketplace's levels and multipliers and
 saas-billing's engagement_score DOUBLE, not VARCHAR) moved no profile line: a profile
 names a column's type only when the column is flagged, and none of these is.
 
@@ -434,15 +434,15 @@ The atlas's headline is the match wait. Check that fact_match_wait's waits (1,02
 
 Config: curated `docs/examples/ride-sharing-marketplace/dimensional.yaml`. All gates PASS.
 
-Moved since 2026-12-22: the emit's rows (composite #221). A rider's `status` gains `matched`, and the surge's demand count is now the riders still waiting, while a zone with no available driver surges whether anybody waits or not: demand pressure moves far less often (206 intervals instead of 675). About 1 % of riders and drivers are other records. No table or column moved.
+Moved since 2026-12-22: the emit's rows (composite #221). A rider's `status` gains `matched`, and the surge's demand count is now the riders still waiting, while a zone with no available driver surges whether anybody waits or not: demand level moves far less often (206 intervals instead of 675). About 1 % of riders and drivers are other records. No table or column moved.
 
-1. **Names.** Domain words: dim_rider, dim_driver, dim_zone, dim_date, fact_match, fact_rider_state_history, fact_driver_state_history, fact_driver_zone, fact_rider_loyalty and the four zone signals fact_zone_demand_pressure, fact_zone_supply_pressure, fact_zone_rider_signup_multiplier, fact_zone_driver_logon_multiplier.
-2. **Populations.** dim_rider 2,454, dim_driver 2,040 and dim_zone 3 equal the census; the rider dim carries its pickup and dropoff zone links, the driver dim its base zone. fact_match 6,374 = records__engine__pairing. The interval facts equal their history series (header): rider states 36,337, driver states 23,378, driver zone 5,642, loyalty 4,897, supply pressure 1,409, demand pressure 206, each multiplier 447. dim_date 31 = the 30-day run plus 1.
+1. **Names.** Domain words: dim_rider, dim_driver, dim_zone, dim_date, fact_match, fact_rider_state_history, fact_driver_state_history, fact_driver_zone, fact_rider_loyalty and the four zone signals fact_zone_demand_level, fact_zone_supply_level, fact_zone_rider_signup_multiplier, fact_zone_driver_logon_multiplier.
+2. **Populations.** dim_rider 2,454, dim_driver 2,040 and dim_zone 3 equal the census; the rider dim carries its pickup and dropoff zone links, the driver dim its base zone. fact_match 6,374 = records__engine__pairing. The interval facts equal their history series (header): rider states 36,337, driver states 23,378, driver zone 5,642, loyalty 4,897, supply level 1,409, demand level 206, each multiplier 447. dim_date 31 = the 30-day run plus 1.
 3. **Flags.** All explained.
    - fact_rider_loyalty.exited_at 50.1 % NULL: each rider's current band is open at the horizon, 2,454 of 4,897.
    - fact_driver_zone.exited_at 36.2 % NULL: each driver's last stay is open, 2,040 of 5,642, though only 11 drivers are online at the horizon (header, Traps).
    - The state, loyalty and zone facts have many intervals per rider, driver or zone.
-   - Not a flag, but a reader can be misled: the pressures do not show every surge. A zone with no free driver surges whether anybody waits or not, with both pressures at 1.0, so of Downtown's 53 boosted hours only 13 have demand pressure above supply (Midtown 41 of 115, Riverside 43 of 139; header, Traps). The multipliers say when a zone surges.
+   - Not a flag, but a reader can be misled: the levels do not show every surge. A zone with no free driver surges whether anybody waits or not, with both levels at 1.0, so of Downtown's 53 boosted hours only 13 have demand level above supply (Midtown 41 of 115, Riverside 43 of 139; header, Traps). The multipliers say when a zone surges.
 4. **Empty tables.** None. engine__decision and every membership table (0 rows) are read by no declared table.
 
 ## ride-sharing-marketplace / source
@@ -500,7 +500,7 @@ Moved since 2026-12-22: the emit's rows (composite #221), and the generated conf
 
 ### For a human (ride-sharing-marketplace)
 
-Look for weekend_evening_demand (Friday and Saturday evenings) and the concert_letout_shock on the opening Friday night in fact_match and fact_rider_state_history, for the surge loop (fact_zone_demand_pressure rising, then fact_zone_rider_signup_multiplier damping and fact_zone_driver_logon_multiplier lifting signups and log-ons by zone), and for loyalty-driven churn in fact_rider_loyalty. Read the surge from the multipliers, not from demand pressure alone: in most boosted hours (210 of 307) demand pressure is not above supply, because a zone with no free driver surges with both pressures at 1.0. In fact_driver_zone, check that trips drain drivers into Downtown (3,290.9 driver-hours there against 2,580.5 for the drivers based there) and out of Riverside (1,711.5 against 1,975.7).
+Look for weekend_evening_demand (Friday and Saturday evenings) and the concert_letout_shock on the opening Friday night in fact_match and fact_rider_state_history, for the surge loop (fact_zone_demand_level rising, then fact_zone_rider_signup_multiplier damping and fact_zone_driver_logon_multiplier lifting signups and log-ons by zone), and for loyalty-driven churn in fact_rider_loyalty. Read the surge from the multipliers, not from demand level alone: in most boosted hours (210 of 307) demand level is not above supply, because a zone with no free driver surges with both levels at 1.0. In fact_driver_zone, check that trips drain drivers into Downtown (3,290.9 driver-hours there against 2,580.5 for the drivers based there) and out of Riverside (1,711.5 against 1,975.7).
 
 ## saas-billing / dimensional
 

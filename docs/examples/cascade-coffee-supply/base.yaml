@@ -99,6 +99,7 @@ source:
     - name: accounts
       kind: account
       rename:
+        prop__promised_to_settle: has_promise_to_pay
         created_sim_time: opened_in_books_at
         prop__state__ownership: owner_status
         prop__run__ownership: ownership_runs
@@ -317,7 +318,7 @@ source:
         prop__delivery_charge: delivery_charge_cents
         prop__invoice: invoice_id
         prop__located_at: place_id
-        prop__still_to_send: rest_to_follow
+        prop__still_to_send: is_partial_shipment
       descriptions:
         presentation_id: >-
           The order's number.
