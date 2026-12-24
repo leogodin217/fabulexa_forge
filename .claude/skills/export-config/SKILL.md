@@ -637,10 +637,11 @@ by the shape of a name.
   records each hold (`capacity__holders`) or from the history series. An author
   property at many versions per record (a daily score) ships as a `history_interval`
   fact over that property, keyed on its dim's fk plus the interval start. Its
-  `value` column is the history value verbatim, so it exports as `VARCHAR` whatever
-  the property's declared type, and a property with no value at creation gives each
-  record a first interval whose `value` is NULL: say both in the column's
-  `description`.
+  `value` column has the property's declared type (a daily score's is a number, no
+  cast needed), and a property with no value at creation gives each record a first
+  interval whose `value` is NULL: say so in the column's `description`. On a corrupted
+  bundle a text the type cannot hold is NULL too, with a `history-value-uncastable`
+  notice.
 
   A tracked column at a low ratio, where most records never change it (a
   lifetime order count most customers leave at zero), is a judgement, not a
@@ -1240,8 +1241,8 @@ or `junction` tables (`membership: {kind, property}`); `source.events` is the on
   - `last_mutation_sim_time` (`updated_at`) moves on any write: leave it out of a table
     that hides a key of a *tracked* property.
   - The same property published without `keep` in another table, or copied by a `lookup`.
-  - A property the log audits and no table emits: the log shows it whole. Emit it from a
-    table under `keep`, or `ignore` it in the log.
+  - A property the log audits, no table emits and the log's source does not elect: the log
+    shows it whole. Elect `keep` in the source's own `render`, or `ignore` it in the log.
   - A stream whose change scope holds the property but whose `properties` does not: a
     hidden write still emits a `u`. `ignore` it.
   - A key inside a kept key's object or array.

@@ -60,7 +60,7 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
 | [`incremental/fingerprint.py`](../../src/fabulexa_forge/incremental/fingerprint.py) | `compute_fingerprint` — the SHA-256 drip-identity digest |
 | [`config/models.py`](../../src/fabulexa_forge/config/models.py) | `IncrementalConfig` — the cross-mode `incremental` cadence block (sibling of `mode` and `rebase`) and its parse-time validator |
 | [`exporters/query_spec.py`](../../src/fabulexa_forge/exporters/query_spec.py) | `QuerySpec` (`write_mode` / `upsert_key`) and `write_query_specs` — the mode-neutral compiled-table shape and full-export write dispatch every mode's windowed compile produces and this driver consumes |
-| [`exporters/dimensional/engine.py`](../../src/fabulexa_forge/exporters/dimensional/engine.py) | `build_query_specs(…, window)` — the dimensional horizon compile: the full-export compile over the truncated tape at each of the window's two horizons, composed per delivery class, a records presenter read at more than one site bound `AS MATERIALIZED` |
+| [`exporters/dimensional/engine.py`](../../src/fabulexa_forge/exporters/dimensional/engine.py) | `build_query_specs(…, window)` — the dimensional horizon compile: the full-export compile over the truncated tape at each of the window's two horizons, composed per delivery class |
 | [`exporters/dimensional/windowing.py`](../../src/fabulexa_forge/exporters/dimensional/windowing.py) | `window_delivery_class` (the static per-table delivery class) and `check_key_columns_stable` (`KeyColumnsStable`, the always-on key rule `resolve_table` runs — [`dimensional.md`](dimensional.md) § Validation Rules), both over the one horizon-invariance reading `_channel_variance`; `resolve_upsert_delivery` (one window's delivery of an `upsert` table: `upsert`, the marked-bundle `snapshot` fallback with its `window-key-duplicate` notice, or `WindowKeyDuplicate`); `compose_window_delta_sql` |
 | [`derivations/truncated_tape.py`](../../src/fabulexa_forge/derivations/truncated_tape.py) | `open_truncated_tape` / `TruncatedTape` — the emit presented as a producer slice at a horizon ([`derivations.md`](derivations.md) § The truncated-tape surface) |
 | [`exporters/source/engine.py`](../../src/fabulexa_forge/exporters/source/engine.py) | `build_windowed_source_query_specs` — the source horizon compile (the plan and full-export renders over the truncated tape at the window's end horizon; `state` / `junction` snapshot, the event log narrowed to the window's events and appended), `source_window_delivery` |
@@ -302,16 +302,13 @@ difference preserves, are the only ties and are indistinguishable). A
 taken part by part, one lifecycle at a time: its parts are the same lifecycles at both
 horizons, so no row of one part meets another's, and its key's uniqueness is counted
 across all of them. The delta relation is
-schema-identical to the one-shot table. Within each horizon's wrap, a truncated
-records presenter (one as-of rank over `history` per tracked property) that the
-compiled query reads at more than one site is bound `AS MATERIALIZED` — derived once
-per query rather than once per read, as DuckDB derives an inlined CTE at each
-reference — and every other replacing relation keeps the inlined binding, so a single
-read still takes the predicates pushed into it and an unread one is never derived. A
-read site is an occurrence of the relation's name in the compiled SQL; a miscount
-moves only memory, never a row. The source mode's event log is not a two-horizon
-difference: it is built once at the end horizon and narrowed to the window
-([`source.md`](source.md) § Incremental composition).
+schema-identical to the one-shot table. Each horizon's wrap reads the tape's replacing
+relations as temporary tables staged once per horizon ([`playback.md`](playback.md)
+§ The compile indirection), so a truncated records presenter (one as-of rank over
+`history` per tracked property) is derived once however many tables and sites read it;
+a relation no query reads is never built and gets no CTE. The source mode's event log is
+not a two-horizon difference: it is built once at the end horizon and narrowed to the
+window ([`source.md`](source.md) § Incremental composition).
 
 **The compile over a selection.** `build_query_specs` (and the source mode's
 `build_windowed_source_query_specs`) takes a required `tables` argument — a
