@@ -6,7 +6,8 @@ declared type, and an election over it reads the `history` text instead.
   notice's count and, for what `duration` and `bool_parse` read but cannot
   publish, their own notice's add up to the column's NULLs, in each week of a
   drip; both say that the bundle's history holds the value.
-- `bool_parse`, `value_map` and a plain `value` take any text.
+- `bool_parse`, `value_map`, a plain `value` and an `elapsed` matched on it take any
+  text.
 - The same bundle without its mark, and the bundle before the drop, refuse.
 """
 
@@ -150,6 +151,23 @@ READINGS = {
         clean_refusal="",
         unmarked_refusal="",
         uncastable=(0, 1),
+    ),
+    "elapsed_matched_on_value": Reading(
+        "qty",
+        derived(
+            elapsed={
+                "correlate_on": "value",
+                "start_source": "sim_time",
+                "end_source": "sim_time",
+                "other_where": {"property": "qty"},
+                "unit": "minutes",
+            }
+        ),
+        ("twelve", "5", "17", "18"),
+        [0.0, 0.0, 0.0, 0.0],
+        [0.0, 14_400.0, 0.0, 0.0],
+        clean_refusal="",
+        unmarked_refusal="",
     ),
     "value_map": Reading(
         "qty",

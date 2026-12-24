@@ -47,6 +47,7 @@ from fabulexa_forge.notices import COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
 from fabulexa_forge.playback.errors import PlaybackError
 from fabulexa_forge.playback.refusal import PlaybackRefused
 from fabulexa_forge.playback.shaped import ShapedTable, open_shaped_playback
+from fabulexa_forge.reader.conformance import validate
 from fabulexa_forge.reader.emit import Emit, open_emit
 
 from ._shaped_fixtures import (
@@ -991,3 +992,23 @@ def test_state_log_peak_stays_near_its_one_shot(
     )
     assert delivered
     assert state / one_shot <= _PEAK_RATIO_LIMIT, (state, one_shot)
+
+
+def test_validate_reports_the_same_after_a_state_ask(tmp_path: Path) -> None:
+    """The horizon tables an ask leaves staged on the emit's connection are
+    forge's, not the emit's: `validate` judges the bundle's own catalog."""
+    emit_dir = build_state_test_emit(tmp_path)
+    with open_emit(emit_dir) as emit:
+        before = validate(emit)
+        assert before.ok, before
+        playback = open_shaped_playback(
+            emit,
+            state_dimensional_shape_config(),
+            None,
+            notice_sink=discard_notice_sink,
+        )
+        playback.state(15, tables=None)
+        staged = emit.query("SELECT count(*) FROM duckdb_tables() WHERE temporary", ())
+        assert staged != [(0,)]
+
+        assert validate(emit) == before

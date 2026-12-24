@@ -13,7 +13,9 @@ value `open_emit` refuses is refused with the same error and message; a database
 is created and opened read-write; `run_database_error` appends the sentence the
 emit connection's out-of-memory error carries; the DuckDB writers' and the
 incremental cursor's connections are opened by `configured_connection` and carry
-the emit connection's settings, and an open failure keeps each site's message.
+the emit connection's settings, and an open failure keeps each site's message;
+a file the process already holds open under DuckDB's defaults is opened beside that
+connection, whose settings stay as they were, by every one of those sites.
 """
 
 from __future__ import annotations
@@ -472,6 +474,59 @@ def test_writer_and_cursor_connections_carry_the_settings(
         assert spill_dir.parent == process_spill_dir
         assert spill_dir.name.startswith("conn-")
     assert list(spill.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "act",
+    [
+        pytest.param(write_empty_window, id="write_duckdb_window"),
+        pytest.param(read_warehouse_cursor, id="read_cursor"),
+        pytest.param(write_empty_export, id="write_duckdb"),
+    ],
+)
+def test_sites_open_a_file_the_process_holds_open(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    act: Callable[[Emit, Path], None],
+) -> None:
+    """A caller's own plain connection refuses none of the sites, keeps its
+    resources and session zone, and stays usable; forge's spill subdirectory
+    is still removed."""
+    spill = tmp_path / "spill"
+    set_environment(
+        monkeypatch,
+        {THREADS_ENV: "2", MEMORY_LIMIT_ENV: "20MiB", TEMP_DIR_ENV: str(spill)},
+    )
+    out = tmp_path / "out.duckdb"
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    zone_sql = "SELECT current_setting('TimeZone')"
+    with (
+        open_emit(write_minimal_emit(emit_dir)) as emit,
+        duckdb.connect(str(out)) as held,
+    ):
+        held.execute("SET TimeZone = 'Asia/Tokyo'")
+        before = resource_settings(held)
+        act(emit, out)
+        assert resource_settings(held) == before
+        assert held.execute(zone_sql).fetchone() == ("Asia/Tokyo",)
+    assert list(spill.iterdir()) == []
+
+
+def test_refused_memory_limit_is_refused_beside_an_open_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A held file does not hide a FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT DuckDB
+    refuses."""
+    monkeypatch.setenv(TEMP_DIR_ENV, str(tmp_path / "spill"))
+    monkeypatch.setenv(MEMORY_LIMIT_ENV, "not-a-size")
+    database = str(tmp_path / "out.duckdb")
+    with (
+        duckdb.connect(database),
+        pytest.raises(RuntimeEnvironmentError, match=MEMORY_LIMIT_ENV),
+        configured_connection(database),
+    ):
+        pass
 
 
 @pytest.mark.parametrize(

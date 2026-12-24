@@ -637,10 +637,11 @@ by the shape of a name.
   records each hold (`capacity__holders`) or from the history series. An author
   property at many versions per record (a daily score) ships as a `history_interval`
   fact over that property, keyed on its dim's fk plus the interval start. Its
-  `value` column is the history value verbatim, so it exports as `VARCHAR` whatever
-  the property's declared type, and a property with no value at creation gives each
-  record a first interval whose `value` is NULL: say both in the column's
-  `description`.
+  `value` column has the property's declared type (a daily score's is a number, no
+  cast needed), and a property with no value at creation gives each record a first
+  interval whose `value` is NULL: say so in the column's `description`. On a corrupted
+  bundle a text the type cannot hold is NULL too, with a `history-value-uncastable`
+  notice.
 
   A tracked column at a low ratio, where most records never change it (a
   lifetime order count most customers leave at zero), is a judgement, not a
@@ -1115,16 +1116,18 @@ before you rely on it.
   built from `origin_number` (a rider's trip number) is the learner's
   `ROW_NUMBER()`, not a column. The rule and its reason:
   `docs/architecture/origin-columns.md`.
-- **A length of time ships in whole units.** A nanosecond column that holds a span
-  (an invoice's `prop__terms`, a queue waiter's `elem__acquired_delay`) takes
-  `derived: {duration: {from: elem__acquired_delay, unit: minutes}}` (`days`, `hours`
-  or `minutes`), and a name that says the unit (`acquired_delay_minutes`).
-  `timestamp` would misread it as a sim time, and `elapsed` measures between two
-  correlated rows, never one column. A value that is not whole units refuses the
-  export (in a corrupted bundle it is NULL, with a notice), so check the values first and pick a smaller unit. If none fits, ship it
-  `from:` as the BIGINT and give the unit in the column's `description`. Source tables
-  and streams take `render: {<column>: {duration: days}}`; base takes none. The pattern
-  is `examples/recipes/derived-duration/config.yaml`.
+- **A length of time ships in whole units.** A nanosecond column that holds a span (an
+  invoice's `prop__terms`) takes
+  `derived: {duration: {from: prop__terms, unit: days}}` (`days`, `hours` or
+  `minutes`), and a name that says the unit (`terms_days`). `timestamp` would misread
+  it as a sim time, and `elapsed` measures between two correlated rows, never one
+  column. A value that is not whole units refuses the export (in a corrupted bundle it
+  is NULL, with a notice), so check the values first and pick a smaller unit. If none
+  fits (nhs's `elem__acquired_delay` is not whole minutes), ship it `from:` as the
+  BIGINT, with the unit in its name (`acquired_delay_ns`) and in the column's
+  `description`. Source tables and streams take
+  `render: {<column>: {duration: days}}`; base takes none. The pattern is
+  `examples/recipes/derived-duration/config.yaml`.
 - **A yes/no text ships as BOOLEAN**: `derived: {bool_parse: {from: prop__back_ordered,
   texts: {true: "yes", false: "no"}}}`; in source and streams
   `render: {<column>: {bool_parse: {true: "yes", false: "no"}}}`. Quote the texts. The
@@ -1240,8 +1243,8 @@ or `junction` tables (`membership: {kind, property}`); `source.events` is the on
   - `last_mutation_sim_time` (`updated_at`) moves on any write: leave it out of a table
     that hides a key of a *tracked* property.
   - The same property published without `keep` in another table, or copied by a `lookup`.
-  - A property the log audits and no table emits: the log shows it whole. Emit it from a
-    table under `keep`, or `ignore` it in the log.
+  - A property the log audits, no table emits and the log's source does not elect: the log
+    shows it whole. Elect `keep` in the source's own `render`, or `ignore` it in the log.
   - A stream whose change scope holds the property but whose `properties` does not: a
     hidden write still emits a `u`. `ignore` it.
   - A key inside a kept key's object or array.

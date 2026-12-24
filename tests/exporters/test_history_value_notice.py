@@ -10,7 +10,7 @@ is itself NULL or absent.
 - Base at a horizon, a source window, type-1 and type-2 tables in a drip, a
   one-shot type-2 table, a history grain's `value` (read as the property's
   declared type, NULL where its text cannot be) and an `elapsed` ending at it
-  deliver one notice per column rendering an unreadable value, a value
+  or matched on it deliver one notice per column rendering an unreadable value, a value
   rendering (`decimal`, `value_map`, `timestamp`, `date_ref`, `elapsed`) as
   much as a plain column. So does a tier-2 ask.
 - The count is of the rows the table holds: its selection, its duplicated
@@ -355,11 +355,17 @@ TYPE2 = dimensional_config(
 )
 
 
-def elapsed_fact(grain: str, start: str, end: str, **selection: object) -> Config:
+def elapsed_fact(
+    grain: str,
+    start: str,
+    end: str,
+    correlate_on: str = "record_id",
+    **selection: object,
+) -> Config:
     """A fact over the `qty` history carrying its `value` and an `elapsed`
-    from `start` to `end`."""
+    from `start` to `end`, its rows matched on `correlate_on`."""
     elapsed = {
-        "correlate_on": "record_id",
+        "correlate_on": correlate_on,
         "other_where": {"property": "qty"},
         "start_source": start,
         "end_source": end,
@@ -588,6 +594,31 @@ def test_elapsed_to_a_history_value_counts_its_unreadable_ends(
         (row["id"], row["at"]) for row in rows if row["value"] is None
     ]
     assert notices == [("fact", "value", 2), ("fact", "took", 2)]
+
+
+@_DAMAGED
+@pytest.mark.parametrize("end", ["sim_time", "value"])
+@pytest.mark.parametrize("grain", ["history_point", "history_interval"])
+def test_elapsed_matched_on_a_history_value_counts_its_unreadable_values(
+    damaged: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    grain: str,
+    end: str,
+) -> None:
+    """An `elapsed` correlated on `value` is NULL where the row's own value
+    cannot be read, and counts that row once, whatever it ends at."""
+    fact = elapsed_fact(grain, "sim_time", end, correlate_on="value")
+    out = tmp_path / "out"
+
+    lines = export(damaged, dimensional_config([fact]), out, ONE_SHOT, capsys)
+
+    rows = read_rows(out, "fact")
+    damage = DAMAGE["qty"]
+    assert sorted((row["id"], row["at"]) for row in rows if row["took"] is None) == (
+        sorted((gadget, CHANGED_AT) for gadget in (*damage.unreadable, damage.null))
+    )
+    assert delivered_notices(lines) == [("fact", "value", 2), ("fact", "took", 2)]
 
 
 @_DAMAGED

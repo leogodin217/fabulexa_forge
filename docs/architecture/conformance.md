@@ -107,7 +107,8 @@ and never queried. The one exception is an object a check *requires*: C9 needs
 is a C9 *failure*, not a skip. So a missing-but-declared table or column never
 reaches a `SELECT`, and a sidecar↔catalog disagreement surfaces as a C2 failure plus
 skips, never a raised error. The catalog is read once per `validate` or `run_check` — its
-table names and every table's columns, one query each — and every check's catalog probe
+table names and every table's columns, one query each, of `run.duckdb` alone (the tables forge
+staged on the connection, `Emit.register_staged`, are not the emit's) — and every check's catalog probe
 is served from that snapshot, released when the run returns; the connection is
 read-only, so the catalog cannot change under the checks. `CheckResult.passed` is the authoritative verdict;
 `messages` and `skips` are diagnostics and never decide pass/fail.

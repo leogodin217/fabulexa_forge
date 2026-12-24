@@ -114,9 +114,11 @@ reach.
 - A column that publishes the same property without `keep`: in another table, or through a
   dimensional `lookup`, which copies the other record's whole value. To publish some keys
   beside a fact, select them on the table that owns the property and join to it.
-- A property the event log audits and no table emits. The log takes its elections from the
-  tables, so it shows the whole value. Emit the property from a table under `keep`, or
-  `ignore` it in the log.
+- A property the event log audits, no table emits and the events source does not elect. The
+  log takes its elections from the tables and the source's own `render`
+  ([`value-rendering-elections.md`](value-rendering-elections.md) § Event-log and after-image
+  reach), so it shows the whole value. Elect `keep` in the source's `render`, or `ignore` the
+  property in the log.
 - A stream whose change scope holds the property and whose `properties` does not (above).
 - A key inside a kept key's object or array.
 - The value of a `where` entry, which the manifest's copy of the config carries.

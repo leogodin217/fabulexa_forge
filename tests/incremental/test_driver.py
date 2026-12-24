@@ -2357,6 +2357,56 @@ def test_windowed_and_full_table_description_forwarding_identical(
 
 
 # ---------------------------------------------------------------------------
+# A warehouse the caller holds open
+# ---------------------------------------------------------------------------
+
+
+def _advance(emit_dir: Path, out: Path) -> str:
+    """Write the next window into `out`; the outcome's status."""
+    with open_emit(emit_dir) as emit:
+        return export_incremental_next(
+            emit,
+            _simple_config(),
+            out,
+            "duckdb",
+            None,
+            notice_sink=discard_notice_sink,
+            overlay=None,
+            supplements=(),
+        ).status
+
+
+_WINDOWS_SQL = "SELECT count(*) FROM _export_windows"
+
+
+def test_next_advances_beside_an_open_reader(tmp_path: Path) -> None:
+    """A program that reads the warehouse on its own connection between two
+    windows sees each one land."""
+    emit_dir = _build_emit(tmp_path)
+    out = tmp_path / "wh.duckdb"
+    assert _advance(emit_dir, out) == "emitted"
+    with duckdb.connect(str(out)) as reader:
+        assert reader.execute(_WINDOWS_SQL).fetchone() == (1,)
+        assert _advance(emit_dir, out) == "emitted"
+        assert reader.execute(_WINDOWS_SQL).fetchone() == (2,)
+
+
+def test_next_reads_its_own_warehouse_beside_an_attached_one(tmp_path: Path) -> None:
+    """Another warehouse the caller attached to its open connection is not this
+    one: its tables make this one neither begun nor not forge's."""
+    emit_dir = _build_emit(tmp_path)
+    other = tmp_path / "other.duckdb"
+    out = tmp_path / "wh.duckdb"
+    assert _advance(emit_dir, other) == "emitted"
+    with duckdb.connect(str(out)) as reader:
+        reader.execute(f"ATTACH '{other}' AS other (READ_ONLY)")
+        assert _advance(emit_dir, out) == "emitted"
+        assert _advance(emit_dir, out) == "emitted"
+        assert reader.execute(_WINDOWS_SQL).fetchone() == (2,)
+        assert reader.execute("SELECT count(*) FROM dim_entity").fetchone() == (2,)
+
+
+# ---------------------------------------------------------------------------
 # Helper for tests
 # ---------------------------------------------------------------------------
 

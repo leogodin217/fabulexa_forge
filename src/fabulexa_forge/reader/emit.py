@@ -418,6 +418,36 @@ def _open_duckdb_readonly(run_duckdb_path: Path) -> "_duckdb.DuckDBPyConnection"
     return conn
 
 
+def _connect_read_write(
+    database: str, settings: _DuckDBSettings
+) -> "_duckdb.DuckDBPyConnection":
+    """Connect to a database under `settings`, or beside this process's own
+    open connection to the same file.
+
+    DuckDB shares one instance per file within a process and refuses a second
+    connection whose configuration differs from the instance's. A caller that
+    holds the file open under DuckDB's defaults set its resources: forge joins
+    that instance as it is, changing none of its settings.
+
+    Args:
+        database: ":memory:" or a database file's path.
+        settings: The settings an instance this call opens carries.
+
+    Returns:
+        An open read-write connection.
+
+    Raises:
+        duckdb.Error: The database cannot be opened, or the process holds it
+            open under a configuration of its own, or read-only.
+    """
+    import duckdb
+
+    try:
+        return duckdb.connect(database, config=settings.config())
+    except duckdb.ConnectionException:
+        return duckdb.connect(database)
+
+
 @contextmanager
 def configured_connection(
     database: str,
@@ -437,13 +467,17 @@ def configured_connection(
     changes what a statement returns. The session starts in UTC
     (`_INITIAL_ZONE_SQL`).
 
+    A file this process already holds open under DuckDB's defaults is opened
+    beside that connection, under its resources and not the reader's
+    (`_connect_read_write`).
+
     Args:
         database: ":memory:" for an in-memory instance, or the path of a
             database file to create or open read-write.
 
     Yields:
         An open connection with `threads`, `memory_limit` and `temp_directory`
-        set.
+        set, unless the process already held the file open.
 
     Raises:
         RuntimeEnvironmentError: An environment variable carries a value
@@ -451,14 +485,12 @@ def configured_connection(
         ExportRuntimeError: The database file cannot be created or opened;
             DuckDB's error is its cause.
     """
-    import duckdb
-
     settings = _duckdb_settings()
     spill_dir = _connection_spill_dir(settings.temp_directory)
     try:
         settings = dataclasses.replace(settings, temp_directory=spill_dir)
         try:
-            conn = duckdb.connect(database, config=settings.config())
+            conn = _connect_read_write(database, settings)
             conn.execute(_INITIAL_ZONE_SQL)
         except Exception as exc:
             _raise_if_memory_limit_refused(settings.memory_limit, exc)

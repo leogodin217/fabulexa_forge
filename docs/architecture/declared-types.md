@@ -70,7 +70,7 @@ what the place holds.
 
 | The place holds | An unreadable value renders | Counted |
 |---|---|---|
-| a typed column: base at a horizon, a source state table in a window, a type-2 version, a type-1 dimensional column at a drip's horizon, the truncated tape behind drips and shaped playback, a history-grain fact's `value`, the end bound of an `elapsed` over it | NULL | `history-value-uncastable` |
+| a typed column: base at a horizon, a source state table in a window, a type-2 version, a type-1 dimensional column at a drip's horizon, the truncated tape behind drips and shaped playback, a history-grain fact's `value`, the end bound of an `elapsed` over it, an `elapsed` correlated on it | NULL | `history-value-uncastable` |
 | text: the event log's `changes`, tier-1 playback | the text itself, under a `decimal`, `instant` or `duration` election too | no |
 | a streamed field, typed or elected | the text itself, a JSON string; on a marked bundle also the text of a value the type reads but a `decimal`, `duration` or `bool_parse` cannot publish | `stream-value-sent-as-text`, where the field is typed as a number, a boolean or an instant |
 | an elected rendering of a typed column (`decimal`, `value_map`, `timestamp`, `duration`) | as the election treats NULL | once, for the column |
@@ -100,6 +100,11 @@ scope).
   value always disagrees with its cell.
 - **A condition over `history.value` compares the typed value** wherever the selection leaves
   one tracked property ([`row-predicates.md`](row-predicates.md) § Literal typing).
+- **An `elapsed` correlated on a history-grain fact's `value` matches the typed value** where
+  `other_where` leaves one property of the grain's kind, of the same type or both numeric
+  (`05` is 5, a `DOUBLE`'s `5.0` is 5 and its `5.4` is not), and the text where it leaves
+  another type, several properties or another kind's. An unreadable value matches no row,
+  itself included.
 - **A property whose column a corrupt run dropped has no declared type left**, only its
   `history`. A history-grain fact over it reads `value` as text, and a `decimal`, a `date_parse`,
   a `json_keys`, a `duration` or a `bool_parse` over `value` reads each text as its own source
@@ -237,7 +242,7 @@ offset (a `where` element, a sentinel, a retype) is UTC.
   loses (`STRUCT(u UUID, t TIMESTAMPTZ)`): DuckDB's text of a local-mean-time offset drops the
   seconds.
 - **A records-grain `elapsed` whose start is an unreadable value is NULL with no notice.** The
-  notice counts end bounds only.
+  notice counts end bounds, and on a history grain a correlation on `value`.
 
 ## Related
 

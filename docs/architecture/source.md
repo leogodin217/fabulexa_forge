@@ -580,12 +580,12 @@ to a present record whose elected key is `NULL` logs `[null, null]` at `create` 
 raw id is not `NULL`), and an `update` between two such records is logged
 (`"owner": [null, null]`): two raw ids that render one key are still a change.
 
-A property whose tables publish it under `json_keys.keep` is compared on the kept keys of
-its raw values. A write that changes only left-out keys is no `update` of the log and takes
-no `id`; beside another audited change, the `update` has no entry for the JSON property. A
-payload with no kept key is `{}`, not `NULL`, so its `create` lists it. The log takes the
-election from the tables, so an audited property that no table emits shows its whole value
-([`json-keys.md`](json-keys.md) § What `keep` does not hide).
+A property elected `json_keys.keep`, by its tables or by the events source's own `render`,
+is compared on the kept keys of its raw values. A write that changes only left-out keys is
+no `update` of the log and takes no `id`; beside another audited change, the `update` has no
+entry for the JSON property. A payload with no kept key is `{}`, not `NULL`, so its `create`
+lists it. An audited property that no table emits and the source does not elect shows its
+whole value ([`json-keys.md`](json-keys.md) § What `keep` does not hide).
 
 **Render elections inside `changes`.** A render-elected property — every
 election kind, the temporal spellings included — carries its elected text
@@ -1349,16 +1349,16 @@ one-shot export: only a window whose cutoff passes `slice_at` reads the records 
 of tracked columns, every earlier window delivering `history`'s as-of state, and every
 translated reference renders the same key in every window.
 
-**The event log's horizon wrap is materialized.** The horizon compile wraps a
+**Every unit reads the tape's staged tables.** The horizon compile wraps a
 spec so its base-table reads resolve to the tape's replacing relations
 (`shadow_base_relations`, [`playback.md`](playback.md) § The compile indirection).
-DuckDB inlines a CTE at every reference, and the event log's arms read a source
-kind's truncated records relation at many sites, so an inlined wrap would re-derive
-the truncated records presenter's per-record fold over `history` once per read. The
-event log's wrap therefore declares the replacing relations `AS MATERIALIZED` —
-derived once per query, the same rows either way. A `state` or `junction` unit keeps
-the inlined wrap: DuckDB derives a materialized CTE even when the query never reads
-it, so only a query that reads the tape at many sites opts in.
+The event log's arms read a source kind's truncated records relation at many sites,
+and DuckDB inlines a CTE at every reference, so a wrap holding the replacing SELECT
+would re-derive the truncated records presenter's per-record fold over `history` once
+per read. Each replacing relation is therefore a temporary table staged once per
+horizon, and the one plain wrap `state`, `junction` and the log share reads it: no CTE
+is declared `MATERIALIZED`. The log's own arms are staged one at a time under the same
+wrap, before `id` is numbered (§ Ordering and determinism).
 
 The window's event-log spec builds the log once, over the end horizon, and narrows it
 to the window's events after numbering — never a difference of two whole-tape logs.
@@ -1366,8 +1366,7 @@ On the security-logs emit (903,617 `history` rows; a weekly drip of 13 windows),
 the default thread cap and DuckDB memory limit (THP `madvise`), the windows peak from
 0.84 GiB to 3.465 GiB (the last, 1.35 times the same config's 2.56 GiB one-shot):
 a window's log is numbered over every event up to its cutoff, so its cost grows with
-the tape behind it. Output identity with the two-horizon difference and with the
-inlined wrap is pinned in
+the tape behind it. Output identity with the two-horizon difference is pinned in
 [`tests/exporters/source/test_windowed_event_log.py`](../../tests/exporters/source/test_windowed_event_log.py).
 
 No render sees a window, so there is no windowed render shape and no
