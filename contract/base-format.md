@@ -1307,7 +1307,8 @@ for each records__K:
         reference identity columns —
             an entry carrying references_kind_column (and no references):
                 ref_kind__<name> VARCHAR, then ref_index__<name> BIGINT
-            any other entry: optionally ref_index__<name> BIGINT
+            an entry carrying references: optionally ref_index__<name> BIGINT
+            any other entry: no identity column
     no column is named created_by_* or deactivated_by_*
 ```
 
