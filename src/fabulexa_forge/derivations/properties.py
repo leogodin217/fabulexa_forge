@@ -12,8 +12,10 @@ rank both folds expand ties with, the any-kind `<kind>:<id>` history-value split
 point-in-time reconstructions share (and its inverse over a records cell), the
 one read of a `history` text as its property's declared type
 (`read_history_value`) with the two forms a text place takes (a zoned value in
-the session's zone, `history_value_text`; an election, `election_or_text`), and
-the per-property fold columns (the any-kind id / kind pair) both folds select.
+the session's zone, `history_value_text`; an election, `election_or_text`), the
+read of a text a fold printed (`printed_value_sql`), the text a typed stream
+field cannot carry (`text_not_carried_sql`), and the per-property fold columns
+(the any-kind id / kind pair) both folds select.
 
 Layer-direction invariant: imports only the reader, `fabulexa_forge._sql`,
 fabulexa_forge.errors, and stdlib. Never imports exporters.* or config.
@@ -32,8 +34,10 @@ if TYPE_CHECKING:
 from fabulexa_forge._sql import (
     cast_to_declared_type,
     holds_zoned_instant,
+    instant_family,
     is_varchar_type,
     kept_json_text_expr,
+    render_wire_instant_expr,
     sql_literal,
 )
 from fabulexa_forge.errors import ExportError
@@ -549,10 +553,10 @@ def history_value_text(text_expr: str, sql_type: str) -> str:
 
 
 def election_or_text(text_expr: str, source_type: str, rendered_expr: str) -> str:
-    """An elected rendering inside a text place (the event log, a stream).
+    """An elected rendering inside a text place (the event log).
 
     `rendered_expr` where `text_expr` reads as `source_type`, otherwise the
-    text itself. The log and the streams share it.
+    text itself.
 
     Args:
         text_expr: The codec text (VARCHAR).
@@ -564,6 +568,65 @@ def election_or_text(text_expr: str, source_type: str, rendered_expr: str) -> st
     """
     unreadable = read_history_value(text_expr, source_type).unreadable
     return f"CASE WHEN {unreadable} THEN {text_expr} ELSE {rendered_expr} END"
+
+
+def printed_value_sql(text_expr: str, sql_type: str) -> str:
+    """The value a fold printed as text, in its declared type.
+
+    DuckDB prints a zoned value's offset without its seconds, so where the
+    session's zone has some (a local mean time) the text read back is off by
+    them; they are taken out here.
+
+    Args:
+        text_expr: SQL of the text a fold carries (VARCHAR): a cell's, or a
+            `history` value's as `history_value_text` prints it.
+        sql_type: The column's declared type.
+
+    Returns:
+        The typed expression, NULL where the type cannot read the text.
+
+    Raises:
+        SidecarStructureError: `sql_type` is not a type name.
+    """
+    typed = read_history_value(text_expr, sql_type).expr
+    if instant_family(sql_type) != "TIMESTAMPTZ":
+        return typed
+    lost_seconds = f"COALESCE(date_part('timezone', {typed}) % 60, 0)"
+    return f"({typed} - to_seconds({lost_seconds}))"
+
+
+def text_not_carried_sql(text_expr: str, sql_type: str, marked: bool) -> str:
+    """The text a typed field cannot carry, or NULL.
+
+    The contract lets a producer spell a value its own way as long as it round
+    trips (`7.50` for a DOUBLE), so only a marked bundle is held to the type's
+    own text. A temporal text already in the stream's form
+    (`render_wire_instant_expr`) is what the field carries anyway.
+
+    Args:
+        text_expr: SQL of the text a fold carries (VARCHAR). A zoned one the
+            type can read is already printed in the session's zone
+            (`history_value_text`), however `history` spells it.
+        sql_type: The type the field reads it as.
+        marked: The bundle carries `forge_corruption`.
+
+    Returns:
+        A VARCHAR expression: `text_expr` where the type cannot read it, and on
+        a marked bundle also where neither the typed value's DuckDB text nor
+        its stream form is `text_expr`; NULL otherwise and for NULL.
+
+    Raises:
+        SidecarStructureError: `sql_type` is not a type name.
+    """
+    if not marked:
+        unreadable = read_history_value(text_expr, sql_type).unreadable
+        return f"CASE WHEN {unreadable} THEN {text_expr} END"
+    typed = printed_value_sql(text_expr, sql_type)
+    carried = [f"CAST({typed} AS VARCHAR)"]
+    if instant_family(sql_type) is not None:
+        carried.append(render_wire_instant_expr(typed, sql_type))
+    differs = " AND ".join(f"{text} IS DISTINCT FROM {text_expr}" for text in carried)
+    return f"CASE WHEN {differs} THEN {text_expr} END"
 
 
 def records_cell_history_value_sql(col: "ColumnSpec", records_alias: str) -> str:

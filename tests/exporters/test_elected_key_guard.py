@@ -188,7 +188,7 @@ def _dim_customers(emit_dir: Path, notices: list[Notice]) -> list[tuple[object, 
 
 def _message_key(event: StreamEvent) -> object:
     """The event's message key `presentation_id`, as its JSONL object carries it."""
-    key = cast("dict[str, object]", render_jsonl_object(event)["key"])
+    key = cast("dict[str, object]", render_jsonl_object(event, "entity")["key"])
     return key["presentation_id"]
 
 
@@ -311,13 +311,13 @@ def test_kind_stream_message_key_is_the_rows_own_key(
     row's own identity cell, `null` for the nulled row and each copy's own
     key for a duplicated record."""
     assert set(_customer_message_keys(marked, [])) == {
-        ("k01", "10010"),
+        ("k01", 10010),
         ("k02", None),
     }
     assert set(_customer_message_keys(duplicated, [])) == {
-        ("k01", "1001"),
-        ("k01", "999"),
-        ("k02", "1002"),
+        ("k01", 1001),
+        ("k01", 999),
+        ("k02", 1002),
     }
 
 

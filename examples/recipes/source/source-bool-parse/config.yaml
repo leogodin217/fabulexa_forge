@@ -1,0 +1,43 @@
+# Recipe: source-bool-parse
+# ============================================================
+# A text of two values, delivered as a BOOLEAN.
+#
+# A team's shift is the text `night` or `day`. A table's `render` map says
+# which text is TRUE and which is FALSE (keyed by source column, never output
+# name):
+#
+#   prop__shift: {bool_parse: {true: "night", false: "day"}}
+#
+# Quote both texts. YAML reads a bare `yes`, `no`, `on` or `off` as a boolean,
+# not as a text, and a config that writes `{true: yes, false: no}` is refused
+# when it loads. `night` and `day` would load bare; quoting every text means
+# never having to know which would not.
+#
+# The match is exact, case and spaces included. Any other text stops the
+# export, naming the table, the column and the value (`BoolTextUnmatched`); in
+# a corrupted bundle it is NULL and a notice counts it. A NULL stays NULL.
+#
+# The election keeps the column's name, `shift`. The `rename` makes it the
+# question TRUE answers.
+#
+# In a dimensional table the same column is
+#   derived: {bool_parse: {from: prop__shift, texts: {true: "night", false: "day"}}}
+#
+# Fixture world (recipe emit):
+#   records__team: t001 Alpha, shift night at the tape's end; t002 Bravo, day
+#
+# Output:
+#   teams: 2 rows; on_nights is true for t001, false for t002
+
+title: "Riverside Hospital: app database"
+mode: source
+
+source:
+  tables:
+    - name: teams
+      kind: team
+      columns: [prop__name, prop__shift]
+      render:
+        prop__shift: {bool_parse: {true: "night", false: "day"}}
+      rename:
+        prop__shift: on_nights

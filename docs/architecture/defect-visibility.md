@@ -40,8 +40,11 @@ for conformant output.
   ([`reader.md`](reader.md) § The corruption marks). No export reads
   `defects.json`: a student's bundle has no answer key, and an export renders the
   same with or without one.
-- **Out:** each mode's ordinary output, plus three notices
-  ([`notices.md`](notices.md)): `reference-unrenderable` (a reference whose column
+- **Out:** each mode's ordinary output, plus seven notices
+  ([`notices.md`](notices.md)). Four say what a damaged value became
+  (§ What a place shows of a damaged value): `history-value-uncastable`,
+  `duration-not-whole`, `bool-text-unmatched` and `stream-value-sent-as-text`. Three are about
+  keys: `reference-unrenderable` (a reference whose column
   type cannot hold any knowable value), `elected-key-duplicate` (an elected key that
   is not one-to-one with `record_id`; a notice on a marked bundle in every mode) and
   `window-key-duplicate` (a drip window of a marked bundle whose state repeats an
@@ -106,7 +109,7 @@ from the author's config, not from a rendering choice:
 | A tape's-end snapshot has no time axis | A `history` defect whose damage lies before `slice_at` shows in base and source state at an earlier horizon (`slice_at: T`, an incremental window, playback `state(T)`) and in every event or version output |
 | An audit log records writes, not table state | A records-cell defect on a tracked column (`null_cells` / `mutate_cells`, or `dangle_reference` / `mistype_reference` on a tracked reference) shows in source's state table, not in its event log; the log's replay disagreeing with the state table *is* the lesson |
 | A stream carries no state after a record's delete | A records-cell defect on a tracked column of a deactivated record (its `d` delivered, its after-image gone) shows in no streaming output; it shows in tier-1 playback's `r`, source state and base |
-| A typed column reads a `history` value as its type does | A padded or re-cased `history` value of a numeric, date or boolean property (`whitespace_pad`, `case_drift`: `' 7'`, `TRUE`) looks clean in a typed column; it shows where the place holds text: the event log, a stream, tier-1 playback |
+| A typed column reads a `history` value as its type does | A padded or re-cased `history` value of a numeric, date or boolean property (`whitespace_pad`, `case_drift`: `' 7'`, `TRUE`) looks clean in a typed column; it shows where the text goes out as it is: the event log, tier-1 playback, and a stream, which sends a number, a boolean or an instant only for its type's own text. Under a `decimal`, `instant` or `duration` election it looks clean in the log and the stream too |
 | A value with no colon can name its own cell's record | An any-kind reference's history value cut to a bare id, over a column of one declared kind, agrees with its cell when the id is the cell's own: no `r` and no closing version. `validate` still fails C6 and the defect declares it |
 | The author's config does not export the damaged data | A config with no table over the damaged kind or property (a source config with no state table for the kind, a dimensional config with no table over the property, a `columns:` list that leaves the column out) shows nothing for it. A dimensional history fact's `where: {value: …}` is such a choice: a `history` value it drops shows in no row of that fact, and a tie it thins below two kept rows shows as one row ([`dimensional.md`](dimensional.md) § History point vs interval facts) |
 
@@ -211,7 +214,7 @@ outside the lifecycle's own lands only in a `not_in` split
 | `null_cells` / `mutate_cells`, records, untracked column | state row | records-grain row, type-1 dim | every horizon | every `c`/`u` after-image | events, snapshot |
 | `null_cells` / `mutate_cells`, records, tracked column | state row at the tape's end (log: scope) | records-grain row; SCD-2 closing version | tape's end | closing `r` (a deactivated record: scope) | closing `r`; `snapshot(T ≥ slice_at)` |
 | `mutate_cells`, `history.value` | log entry at that event; state at a horizon after it, until the series' next row | SCD-2 version; history and journey facts | horizons after it, until the series' next row (never the tape's end, which reads cells) | `u` after-image; closing `r` restoring the cell when it was the latest | events; `snapshot` before `slice_at` |
-| `mutate_cells`, `history.value`, a value the property's type cannot read | log: the text; state at a horizon: NULL | SCD-2 version and history fact: NULL | NULL at horizons after it | the text | the text |
+| `mutate_cells`, `history.value`, a value the property's type cannot read | log: the text; state at a horizon: NULL | SCD-2 version and history fact: NULL | NULL at horizons after it | the text, a JSON string where the field's type is a number or boolean, counted by `stream-value-sent-as-text` | the text |
 | `mutate_cells`, `history.value` of a reference, naming no record | log: the recorded key, or the id under `record_id`; state at a horizon likewise | SCD-2 version and `via: value` key: the recorded key | `<p>_key` the recorded index at horizons after it | the recorded key | raw text |
 | `null_cells` / `mutate_cells`, membership `elem__` | junction row; log join/leave entry | membership-grain row | (scope) | membership event | membership event and snapshot |
 | `duplicate_rows`, records (`duplicate_row`, `near_duplicate_row`, `conflicting_duplicate_row`) | two state rows; each copy's log rows | two grain rows; duplicate dimension member | two rows | each copy's events | each copy's events and snapshot rows |
@@ -235,6 +238,32 @@ outside the lifecycle's own lands only in a `not_in` split
 A chained `collide` (one whose predecessor tick the same operation emptied) is skipped,
 so every declared `tick_collision` names a tick holding two or more rows ([`corrupters.md`](corrupters.md)
 § What freeze_series, drop_events, and shift_sim_time do).
+
+### What a place shows of a damaged value
+
+A damaged value is one its column's type cannot read, one the type reads though it is not the
+type's own text, or one an election cannot publish. What shows depends on what the place can
+hold:
+
+| The value | A typed table column | The event log's `changes` | A stream | Tier-1 playback |
+|---|---|---|---|---|
+| a `history` text the type cannot read (`twelve` for a BIGINT) | NULL, `history-value-uncastable` | the text | the text, `stream-value-sent-as-text` | the text |
+| a text the type reads that is not its own (`" 16"`, `TRUE`) | the value: it looks clean | the text | the text, `stream-value-sent-as-text` | the text |
+| the same, under `decimal`, `instant` or `duration` | the elected value | the elected value | the elected value: it looks clean | the text |
+| a value the `DECIMAL` cannot hold (`nan`, `inf`, too many digits), under `decimal` | the export fails | the export fails | the text, `stream-value-sent-as-text` | the text |
+| a length that is not whole units, under `duration` | NULL, `duration-not-whole` | the nanoseconds | the nanoseconds, a string, `stream-value-sent-as-text` | the nanoseconds |
+| a third text, under `bool_parse` (`YES` where the text is `yes`) | NULL, `bool-text-unmatched` | the text | the text, `stream-value-sent-as-text` | the text |
+| an id no step of the translated order resolves, in a column that is not text | NULL, `reference-unrenderable` | the id | the id, a string, `stream-value-sent-as-text` | the id |
+
+- **In a stream the damage reaches the consumer.** The Debezium schema says `int64` and the
+  payload holds `"twelve"`. A consumer that checks types rejects the message. One that does not
+  check stores a wrong value: Kafka Connect's own `JsonConverter` reads `0` ([`streaming.md`](streaming.md) § Values on
+  the wire).
+- **The counts differ by design.** A table's notice counts output rows, a stream's counts
+  events: one bad `history` value rides every event of its record until the next change.
+- **Marked and unmarked.** A text the type cannot read is treated alike on both. The rows about
+  a text that is not the type's own, a `DECIMAL`, a length and a third text are a marked bundle's:
+  an unmarked one sends a readable text as its value, and refuses the last three.
 
 ### What `defects.json` promises a grader
 
@@ -264,8 +293,8 @@ promise to a grader is the table above plus five rules:
    - no zero-length version;
    - no empty `update`;
    - no unresolved reference and no orphan key;
-   - no `reference-unrenderable`, `history-value-uncastable` or `window-key-duplicate`
-     notice.
+   - no `reference-unrenderable`, `history-value-uncastable`, `stream-value-sent-as-text`,
+     `duration-not-whole`, `bool-text-unmatched` or `window-key-duplicate` notice.
 5. A NULL cell in an export may be planted or real. `null_cells` touches the records
    cell only: on a tracked column of a type C6 round-trips (BIGINT, DOUBLE, BOOLEAN,
    VARCHAR) the series still ends on a value, so the bundle fails C6 and `defects.json` lists the cell, while a real emptying — a later NULL `history`
@@ -454,3 +483,5 @@ highest peak is the tier-1 play's 3.59 GiB.
 | [`migrations/typed-values-and-defects-json-4.md`](../migrations/typed-values-and-defects-json-4.md) | The same, for `defects.json` version 4, mistyped references and typed values |
 | [`migrations/defects-json-5.md`](../migrations/defects-json-5.md) | What a reader of `defects.json` meets in version 5 |
 | [`declared-types.md`](declared-types.md) | What an unreadable `history` value renders |
+| [`value-rendering-elections.md`](value-rendering-elections.md) | What `duration` and `bool_parse` do with a value they cannot publish |
+| [`migrations/stream-values-entity-and-lengths.md`](../migrations/stream-values-entity-and-lengths.md) | What a consumer of a corrupted stream changes |

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from zoneinfo import ZoneInfo
 
 from fabulexa_forge.anchor import EffectiveAnchor
@@ -24,6 +24,10 @@ from fabulexa_forge.exporters.streaming.debezium import (
 from fabulexa_forge.exporters.streaming.types import StreamEvent
 
 from ._helpers import make_anchor
+
+if TYPE_CHECKING:
+    from fabulexa_forge.exporters.streaming.encoding import WireValue
+    from fabulexa_forge.exporters.streaming.wire import ConnectType
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -80,11 +84,11 @@ def _make_event(
     record_id: str = "r1",
     event_sim_time: int = 0,
     ts: str | int = "2026-01-01T00:00:00+00:00",
-    after: dict[str, object] | None = None,
+    after: dict[str, WireValue] | None = None,
     topic: str | None = None,
     route_table: str | None = None,
     key_column: str = "record_id",
-    key_value: str | None = None,
+    key_value: WireValue = None,
 ) -> StreamEvent:
     """Build a StreamEvent.
 
@@ -115,11 +119,11 @@ def _make_membership_event(
     owner_kind: str = "actor",
     record_id: str = "r1",
     event_sim_time: int = 0,
-    after: dict[str, object] | None = None,
+    after: dict[str, WireValue] | None = None,
     topic: str | None = None,
     route_table: str | None = None,
     key_column: str = "record_id",
-    key_value: str | None = None,
+    key_value: WireValue = None,
 ) -> StreamEvent:
     """Build a membership StreamEvent with op in {'join', 'leave'}."""
     if after is None:
@@ -213,12 +217,16 @@ class TestBuildDebeziumValueSchema:
 
     def _build(
         self,
-        columns: list[str] | None = None,
+        columns: list[tuple[str, ConnectType]] | None = None,
         source_name: str = "fabulexa",
         connector: str = "postgresql",
         table: str = "actor",
     ) -> dict[str, object]:
-        cols = columns if columns is not None else ["record_id", "status"]
+        cols: list[tuple[str, ConnectType]] = (
+            columns
+            if columns is not None
+            else [("record_id", "string"), ("status", "string")]
+        )
         return build_debezium_value_schema(table, cols, source_name, connector)
 
     def test_envelope_name(self) -> None:
@@ -252,20 +260,27 @@ class TestBuildDebeziumValueSchema:
 
     def test_before_after_columns_in_order(self) -> None:
         """before/after fields match columns list in order."""
-        cols = ["record_id", "presentation_id", "alpha", "beta"]
+        cols: list[tuple[str, ConnectType]] = [
+            ("record_id", "string"),
+            ("presentation_id", "int64"),
+            ("alpha", "float64"),
+            ("beta", "boolean"),
+        ]
         schema = self._build(columns=cols)
         fields = _schema_fields(schema)
         before_fields = [f["field"] for f in _sub_fields(fields["before"])]
         after_fields = [f["field"] for f in _sub_fields(fields["after"])]
-        assert before_fields == cols
-        assert after_fields == cols
+        assert before_fields == [name for name, _ in cols]
+        assert after_fields == [name for name, _ in cols]
 
-    def test_before_after_column_fields_optional_string(self) -> None:
-        """Each column field inside before/after is optional string."""
-        schema = self._build(columns=["record_id", "x"])
+    def test_before_after_column_fields_optional_of_connect_type(self) -> None:
+        """Each column field inside before/after is optional, of its Connect type."""
+        cols: list[tuple[str, ConnectType]] = [("record_id", "string"), ("x", "int64")]
+        schema = self._build(columns=cols)
         fields = _schema_fields(schema)
-        for col_field in _sub_fields(fields["after"]):
-            assert col_field["type"] == "string"
+        after_fields = _sub_fields(fields["after"])
+        for col_field, (_, connect) in zip(after_fields, cols, strict=True):
+            assert col_field["type"] == connect
             assert col_field["optional"] is True
 
     def test_source_struct_non_optional(self) -> None:
@@ -353,7 +368,10 @@ class TestRenderDebeziumMessage:
     def setup_method(self) -> None:
         self.identity = _make_identity()
         self.anchor = make_anchor()
-        self.columns = ["record_id", "status"]
+        self.columns: list[tuple[str, ConnectType]] = [
+            ("record_id", "string"),
+            ("status", "string"),
+        ]
         self.schema = build_debezium_value_schema(
             "actor", self.columns, "fabulexa", "postgresql"
         )
@@ -539,7 +557,7 @@ class TestRenderDebeziumMessageSnapshot:
         assert payload["op"] == "r"
 
     def test_before_null_after_full_image(self) -> None:
-        after = {"record_id": "r1", "status": "active"}
+        after: dict[str, WireValue] = {"record_id": "r1", "status": "active"}
         event = _make_event(op="r", after=after)
         payload = self._render(event)
         assert payload["before"] is None
@@ -604,12 +622,12 @@ class TestRenderDebeziumMessageElectedKey:
         assert payload["after"] is None
 
     def test_tombstone_before_is_elected_record_index_key_map(self) -> None:
-        """A record_index-elected 'd' event's before is {"record_index": "<digits>"}."""
+        """A record_index-elected 'd' event's before is {"record_index": <number>}."""
         event = _make_event(
-            op="d", record_id="r1", after=None, key_column="record_index", key_value="3"
+            op="d", record_id="r1", after=None, key_column="record_index", key_value=3
         )
         payload = self._render(event)
-        assert payload["before"] == {"record_index": "3"}
+        assert payload["before"] == {"record_index": 3}
 
     def test_tombstone_before_wrapped_and_bare_agree(self) -> None:
         """The elected before key map is identical wrapped and bare."""
@@ -622,7 +640,10 @@ class TestRenderDebeziumMessageElectedKey:
         )
         ts_ms = rebased_epoch_ms(event.event_sim_time, self.anchor)
         schema = build_debezium_value_schema(
-            "actor", ["presentation_id", "status"], "fabulexa", "postgresql"
+            "actor",
+            [("presentation_id", "string"), ("status", "string")],
+            "fabulexa",
+            "postgresql",
         )
         bare = render_debezium_message(event, ts_ms, self.identity, event.kind, None)
         wrapped = render_debezium_message(
@@ -679,7 +700,11 @@ class TestRenderDebeziumMessageMembership:
     def setup_method(self) -> None:
         self.identity = _make_identity()
         self.anchor = make_anchor()
-        self.columns = ["event", "record_id", "priority"]
+        self.columns: list[tuple[str, ConnectType]] = [
+            ("event", "string"),
+            ("record_id", "string"),
+            ("priority", "string"),
+        ]
         self.schema = build_debezium_value_schema(
             "membership__actor__priority", self.columns, "fabulexa", "postgresql"
         )
@@ -739,7 +764,7 @@ class TestRenderDebeziumMessageMembership:
 
     def test_after_minus_event_equals_event_after_scalar(self) -> None:
         """Membership after minus leading 'event' equals event.after (scalar field)."""
-        event_after = {"record_id": "r1", "priority": "high"}
+        event_after: dict[str, WireValue] = {"record_id": "r1", "priority": "high"}
         event = _make_membership_event(op="join", after=event_after)
         payload = self._render(event)
         after = payload["after"]
@@ -749,7 +774,7 @@ class TestRenderDebeziumMessageMembership:
 
     def test_after_minus_event_equals_event_after_reference_pair(self) -> None:
         """Membership after minus leading 'event' equals event.after (reference-pair fields)."""
-        event_after = {
+        event_after: dict[str, WireValue] = {
             "record_id": "r1",
             "ref_kind": "x1",
             "ref_id": "alpha",
@@ -763,7 +788,7 @@ class TestRenderDebeziumMessageMembership:
 
     def test_after_minus_event_equals_event_after_empty_fields(self) -> None:
         """Membership after minus leading 'event' equals event.after (owner identity only)."""
-        event_after: dict[str, object] = {"record_id": "r1"}
+        event_after: dict[str, WireValue] = {"record_id": "r1"}
         event = _make_membership_event(op="join", after=event_after)
         payload = self._render(event)
         after = payload["after"]
@@ -859,7 +884,11 @@ class TestBuildDebeziumValueSchemaMembership:
 
     def test_before_after_lead_with_event_field(self) -> None:
         """before/after Value structs lead with an 'event' optional-string field."""
-        columns = ["event", "record_id", "priority"]
+        columns: list[tuple[str, ConnectType]] = [
+            ("event", "string"),
+            ("record_id", "string"),
+            ("priority", "string"),
+        ]
         schema = build_debezium_value_schema(
             "membership__actor__priority", columns, "fabulexa", "postgresql"
         )
@@ -871,7 +900,11 @@ class TestBuildDebeziumValueSchemaMembership:
 
     def test_event_field_is_optional_string(self) -> None:
         """The 'event' field in the Value struct is optional string."""
-        columns = ["event", "record_id", "priority"]
+        columns: list[tuple[str, ConnectType]] = [
+            ("event", "string"),
+            ("record_id", "string"),
+            ("priority", "string"),
+        ]
         schema = build_debezium_value_schema(
             "membership__actor__priority", columns, "fabulexa", "postgresql"
         )
@@ -882,7 +915,11 @@ class TestBuildDebeziumValueSchemaMembership:
 
     def test_before_struct_is_optional(self) -> None:
         """The before struct is optional (always-null membership before is schema-legal)."""
-        columns = ["event", "record_id", "priority"]
+        columns: list[tuple[str, ConnectType]] = [
+            ("event", "string"),
+            ("record_id", "string"),
+            ("priority", "string"),
+        ]
         schema = build_debezium_value_schema(
             "membership__actor__priority", columns, "fabulexa", "postgresql"
         )
@@ -891,12 +928,16 @@ class TestBuildDebeziumValueSchemaMembership:
 
     def test_all_columns_present_in_order(self) -> None:
         """All columns including 'event' are present in order in both structs."""
-        columns = ["event", "record_id", "priority"]
+        columns: list[tuple[str, ConnectType]] = [
+            ("event", "string"),
+            ("record_id", "string"),
+            ("priority", "string"),
+        ]
         schema = build_debezium_value_schema(
             "membership__actor__priority", columns, "fabulexa", "postgresql"
         )
         fields = _schema_fields(schema)
         before_cols = [f["field"] for f in _sub_fields(fields["before"])]
         after_cols = [f["field"] for f in _sub_fields(fields["after"])]
-        assert before_cols == columns
-        assert after_cols == columns
+        assert before_cols == [name for name, _ in columns]
+        assert after_cols == [name for name, _ in columns]

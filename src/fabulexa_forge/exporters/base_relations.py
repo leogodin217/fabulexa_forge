@@ -21,10 +21,11 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.exporters.edge_render import UnrenderableSite
     from fabulexa_forge.exporters.history_notice import UncastableSite
+    from fabulexa_forge.exporters.partial_elections import UnpublishableSite
 
 __all__ = ["apply_base_relations", "shadow_base_relations", "wrap_site_counts"]
 
-_SiteT = TypeVar("_SiteT", "UnrenderableSite", "UncastableSite")
+_SiteT = TypeVar("_SiteT", "UnrenderableSite", "UncastableSite", "UnpublishableSite")
 
 
 def shadow_base_relations(sql: str, base_relations: "Mapping[str, str]") -> str:

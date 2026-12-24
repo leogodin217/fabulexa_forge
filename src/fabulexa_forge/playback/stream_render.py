@@ -19,7 +19,8 @@ head's events.
 
 Layer-direction invariant: tier-2 sibling of `shaped.py` / `stream.py` —
 imports `config` and streaming's pure surfaces only (`engine`'s
-`resolve_streams`, `build_topic_set`; `jsonl`; `debezium`; `encoding`),
+`resolve_streams`, `build_topic_set`; `presentation`; `wire`; `jsonl`;
+`debezium`; `encoding`),
 never `driver`, `kafka_sink`, `pacer`.
 """
 
@@ -38,8 +39,12 @@ from fabulexa_forge.exporters.streaming.debezium import (
 )
 from fabulexa_forge.exporters.streaming.encoding import encode_pinned
 from fabulexa_forge.exporters.streaming.engine import StreamResolution, resolve_streams
-from fabulexa_forge.exporters.streaming.jsonl import render_jsonl_object
+from fabulexa_forge.exporters.streaming.jsonl import (
+    render_jsonl_object,
+    resolve_entity_field,
+)
 from fabulexa_forge.exporters.streaming.presentation import (
+    column_elections,
     resolve_membership_output_columns,
     resolve_stream_output_columns,
 )
@@ -47,6 +52,7 @@ from fabulexa_forge.exporters.streaming.routing import (
     membership_route_attributes,
     route_attributes,
 )
+from fabulexa_forge.exporters.streaming.wire import STRING_WIRE
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -101,7 +107,7 @@ def _build_schema_map_kinds(
     for stream in streams:
         identity = resolution.identity_by_stream[stream.name]
         columns = [
-            entry.output_key
+            (entry.output_key, entry.wire.connect)
             for entry in resolve_stream_output_columns(
                 emit.sidecar,
                 stream.kind,
@@ -109,6 +115,8 @@ def _build_schema_map_kinds(
                 stream.rename,
                 identity,
                 stream.created_sim_time,
+                column_elections(stream),
+                resolution.election,
             )
         ]
         leaf = (
@@ -134,9 +142,10 @@ def _build_schema_map_membership(
 ) -> dict[_SchemaKey, dict[str, object]]:
     """Build the (topic, leaf) -> value schema map for membership-events content.
 
-    Each schema's columns are `event`, then the naming authority's output
-    keys — the owner identity entries, `join_index`, the selected fields — so
-    the schema equals the after-image the engine renders.
+    Each schema's columns are `event` (a string), then the naming authority's
+    entries, each its output key and Connect type — the owner identity entries,
+    `join_index`, the selected fields — so the schema equals the after-image
+    the engine renders.
 
     Args:
         emit: The open emit.
@@ -158,16 +167,18 @@ def _build_schema_map_membership(
         )
         leaf = stream.name if table_identity == "topic" else attrs["route_table"]
         payload_columns = [
-            entry.output_key
+            (entry.output_key, entry.wire.connect)
             for entry in resolve_membership_output_columns(
                 emit.sidecar,
                 stream.membership,
                 stream.fields,
                 stream.rename,
                 owner_identity,
+                column_elections(stream),
+                resolution.election,
             )
         ]
-        columns = ["event", *payload_columns]
+        columns = [("event", STRING_WIRE.connect), *payload_columns]
         schema_map[(stream.name, leaf)] = build_debezium_value_schema(
             table=leaf,
             columns=columns,
@@ -236,17 +247,20 @@ class StreamRender:
         table_identity: str | None,
         source_identity: "DebeziumSourceIdentity | None",
         schema_map: "dict[_SchemaKey, dict[str, object]] | None",
+        entity_field: str | None,
     ) -> None:
         self._fmt = fmt
         self._anchor = anchor
         self._table_identity = table_identity
         self._source_identity = source_identity
         self._schema_map = schema_map
+        self._entity_field = entity_field
 
     def render_bytes(self, event: "StreamEvent") -> bytes:
         """The message body: UTF-8 pinned-encoder JSON of the format's
-        rendered object ({seq, op, ts, kind, key, after} for jsonl; the
-        Debezium value message, schema-wrapped when enabled, for debezium).
+        rendered object ({seq, op, ts, <entity field>, key, after} for jsonl, the
+        entity field as the config names or drops it; the Debezium value
+        message, schema-wrapped when enabled, for debezium).
 
         Args:
             event: The event to render.
@@ -255,7 +269,9 @@ class StreamRender:
             The message body bytes, unframed.
         """
         if self._fmt == "jsonl":
-            return encode_pinned(render_jsonl_object(event)).encode("utf-8")
+            return encode_pinned(render_jsonl_object(event, self._entity_field)).encode(
+                "utf-8"
+            )
 
         assert self._source_identity is not None
         assert self._table_identity is not None
@@ -350,8 +366,8 @@ def resolve_stream_render(
 ) -> StreamRender:
     """Resolve the pure per-event render for one (emit, config, fmt, anchor).
 
-    Builds the per-stream naming/schema state once (the naming authority's
-    output keys; for debezium, the (topic, table-identity)-keyed value
+    Builds the naming/schema state once (for jsonl, the run's envelope
+    entity field name; for debezium, the (topic, table-identity)-keyed value
     schemas and the table_identity resolution) and enforces the format's
     business rules. Self-vetting: runs streaming's eager business-rule pass
     exactly as open_stream_playback does (sidecar-only, reading no rows),
@@ -390,6 +406,7 @@ def resolve_stream_render(
             table_identity=None,
             source_identity=None,
             schema_map=None,
+            entity_field=resolve_entity_field(config.envelope),
         )
 
     if config.debezium is None:
@@ -411,4 +428,5 @@ def resolve_stream_render(
         table_identity=debezium_cfg.table_identity,
         source_identity=debezium_cfg.source,
         schema_map=schema_map,
+        entity_field=None,
     )

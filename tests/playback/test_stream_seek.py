@@ -25,6 +25,7 @@ from _support.sidecar_builder import identity_column, prop_column
 from recipes._recipe_fixture import build_recipe_emit
 
 from exporters.streaming._engine_spies import (
+    HISTORY_SCAN,
     CountingEmit,
     plan_operators,
     repeat_defect,
@@ -520,7 +521,8 @@ _STAFF_CREATED_AT = 50
 """s001's creation instant in the recipe world, the Claim 7 seek's T."""
 
 _REPEAT_CHECK = 'SELECT count(*) - count(DISTINCT "record_id")'
-"""The leading text of the engine's repeat check, its one `query` read."""
+"""The leading text of the engine's repeat check, its one `query` read after the
+pre-pass."""
 
 _STATE_CHANGE_SCENARIOS = [
     name
@@ -623,14 +625,17 @@ def test_snapshot_reads_through_query_batches_after_the_count_closes(
     plant_emit: Path, scenario: str
 ) -> None:
     """The snapshot reads its rows only through `query_batches` (its `query`
-    reads are the repeat checks), and every cursor of the `seq` count is
+    reads are the pre-pass's scan of `history` and the repeat checks), and every cursor of the `seq` count is
     closed before the first snapshot batch is pulled (Claim 5, snapshot
     half)."""
     config = scenario_config(scenario)
     counting, count_queries, snapshot_queries = _snapshot_queries(plant_emit, config)
 
     assert counting.sql_of("query_typed") == []
-    assert all(sql.startswith(_REPEAT_CHECK) for sql in counting.sql_of("query"))
+    assert all(
+        sql.startswith((HISTORY_SCAN, _REPEAT_CHECK))
+        for sql in counting.sql_of("query")
+    )
     first_snapshot_batch = next(
         i
         for i, (event, sql) in enumerate(counting.events)

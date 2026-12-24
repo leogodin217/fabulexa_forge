@@ -200,6 +200,9 @@ renders `NULL` everywhere):
 4. **A `VARCHAR` column.** The id verbatim.
 5. **Otherwise** `NULL`, counted by the `reference-unrenderable` notice.
 
+A stream never reaches step 5: a JSON field can hold a string whatever its type is, so step 4
+answers there for every field, one typed as a number included (§ Rendering: streaming).
+
 A step answers when its relation holds the id, so a record whose least key is `NULL`
 (a nulled `presentation_id`) renders `NULL` at the step that holds it, never a later
 step's value. Steps 1–3 are `build_translation_relations`
@@ -254,8 +257,10 @@ type cannot hold), not a config error, and never changes output or exit status. 
 remedy text is the same on every column; on base's `BIGINT` `<p>_key` it shows the
 ids in the `prop__<p>` column beside it, not in the key. A reference rendered by steps
 1–4 draws no notice: the data shows it, `defects.json` is the answer key, and a stderr
-count would hand a student the answer. A text carrier never draws it — a streamed
-field, an event-log `changes` entry.
+count would hand a student the answer. A place that can carry the id never draws it — a
+streamed field, an event-log `changes` entry. A stream has its own count of the ids it sends
+raw in a field typed as a number, `stream-value-sent-as-text`: they break a consumer that
+holds the field to its type.
 
 ### The elected-key uniqueness guard
 
@@ -514,15 +519,16 @@ are:
 
 | Render site | Rendering |
 |---|---|
-| Message key (every op, including the `d` tombstone) | The record's — for membership-events, the **owner's** — elected surface, as the one-entry key map `{<resolved output key>: <codec value>}` (the surface's contract column name, or its per-stream `rename` target — [`streaming.md`](streaming.md) § Output names and `rename`): the Kafka key, the JSONL `key` map, and the Debezium `d` key-only before-image |
+| Message key (every op, including the `d` tombstone) | The record's — for membership-events, the **owner's** — elected surface, as the one-entry key map `{<resolved output key>: <key>}` (the surface's contract column name, or its per-stream `rename` target — [`streaming.md`](streaming.md) § Output names and `rename`): the Kafka key, the JSONL `key` map, and the Debezium `d` key-only before-image |
 | After-image identity (`c`/`u`; the membership `after`'s owner entries) | One entry per **published** surface — the stream's `identity` projection, the elected surface alone absent it ([`streaming.md`](streaming.md) § Identity projection) — each via its identity join at the fold's `record_id`, each under its resolved output key, in sidecar column order. Under a `presentation_id` election the surface publishes once, as identity; no surface ships unelected and undeclared |
 | Reference-valued `prop__<p>` after-image entries | The target's elected surface through the target's identity join — the state-render analog |
 | Membership `member__<f>` reference fields | The member row's kind's elected surface (`__kind` remains the disambiguator) — the junction-member analog |
 
-Elected values keep the streaming codec at every site — codec `VARCHAR`
-(`str`) or `null`, `record_index` digit-form, `presentation_id` its declared
-value's codec rendering — so no site emits a typed JSON number and streaming's
-byte-determinism needs no extra case. A kind stream's message key and identity
+An elected value has its surface's wire type at every site
+([`streaming.md`](streaming.md) § Values on the wire): `record_id` is a string,
+`record_index` a number, `presentation_id` what its kind declares. A key and a reference to
+it are therefore equal JSON values. A reference that may name several kinds has the type
+their elected surfaces share, and is a string for every row when they differ. A kind stream's message key and identity
 fields are the event's own records row's cells (`null` for a nulled key; each copy of
 a duplicated record its own); a membership stream keys by its owner through the
 identity index below.
@@ -531,12 +537,22 @@ identity index below.
 ([`streaming/engine.py`](../../src/fabulexa_forge/exporters/streaming/engine.py))
 collects, statically from the resolved streams, every (kind, non-`record_id` surface)
 the streams render, runs the uniqueness guard on each in sorted order, and builds each
-pair's `record_id` → text index by the translated order at the tape's end: the
+pair's `record_id` → key index, each key in the surface's wire type, by the translated order at the tape's end: the
 record's least key at the **end-of-tape entry point** (a record's creation precedes
 its every event — the event-log argument), then the recorded orphan key, else the
-raw id. Every streamed field is an optional string, so a streamed column is a
-`VARCHAR` column for step 4: an id no step resolves streams verbatim, and streaming
-emits no `reference-unrenderable`. A record present in the index with a `NULL` least
+raw id. **Step 4 answers in every streamed field**, whatever type its schema declares: an id
+no step resolves goes out verbatim, a JSON string even where the field is a number. That is
+an orphan no corrupt run recorded, an id whose row names no usable kind, or an any-kind value
+whose kind was broken (`oredr:o03`). Such an id is counted by `stream-value-sent-as-text`, and
+streaming emits no `reference-unrenderable`. The keys a corrupt run recorded (`-1`, a slipped
+index) are step 3's and stream as numbers. Under `keys: {owner: record_index}`, a reference
+to an owner `ghost` that no record and no corrupt run knows:
+
+```json
+{"seq":5,"op":"u","ts":"2024-01-11T00:00:00+00:00","entity":"gadget","key":{"record_id":"g0"},"after":{"record_id":"g0","owner":"ghost"}}
+```
+
+A record present in the index with a `NULL` least
 key streams `null` there, as the edge render renders `NULL` — streaming the raw id
 would leak `record_id` under a `presentation_id` election and hide the nulled key.
 The index is a pre-pass: the stream engine builds it right after resolving the
@@ -577,8 +593,9 @@ plan-fixed type cannot hold it, its kind column still naming the undeclared kind
 counted by `reference-unrenderable` (steps 4–5 of the translated order); the render
 never errors on it. The no-target column is the same rule: every non-`NULL`
 value names a kind outside the empty set. Cross-kind values carry no uniqueness claim;
-the kind column disambiguates. Streaming's membership `member__<f>` fields are codec
-`VARCHAR` like every streaming site, so the rule does not reach them.
+the kind column disambiguates. Streaming applies the same rule to
+the JSON type of a reference's id: the targets' one type, or a string when they differ
+(§ Rendering: streaming).
 
 ### `init` proposals
 

@@ -11,7 +11,8 @@
 #
 # The sidecar declares `issued_on`, `due_on` and `terms` alike: BIGINT,
 # `unit: ns`. Only the author knows that `terms` is a length of time (14
-# days), so it stays as nanoseconds; no election renders a length.
+# days), so it stays as nanoseconds here; `{duration: days}` would render it
+# (recipe source-duration).
 #
 # Had the config declared an `invoices` table publishing `due_on`, the table
 # would have to elect the same rendering: one property reads one way in the

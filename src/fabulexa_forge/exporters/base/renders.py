@@ -525,7 +525,8 @@ def build_base_uncastable_sites(
                 column=spec.column_renames.get(identity, identity),
                 kind=spec.kind,
                 property_name=prop,
-                sql_type=col.type,
+                read_as=col.type,
+                column_dropped=False,
                 count_parts=(
                     f'SELECT COUNT(*) FROM ({spine_sql}) AS "_base" WHERE {unreadable}',
                 ),

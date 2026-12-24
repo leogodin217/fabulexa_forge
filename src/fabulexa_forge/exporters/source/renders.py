@@ -41,7 +41,9 @@ recorded orphan key, then the id in a VARCHAR column, else NULL). Each
 column whose rendering can reach NULL that way is an `UnrenderableSite`
 (`build_state_unrenderable_sites` / `build_junction_unrenderable_sites`).
 Each typed tracked column a horizon compile reconstructs is an
-`UncastableSite` (`build_state_uncastable_sites`).
+`UncastableSite` (`build_state_uncastable_sites`). On a marked bundle each
+column under a `duration` or `bool_parse` election is an `UnpublishableSite`
+(`build_table_unpublishable_sites`).
 A table with every surface at its default `record_id` composes
 byte-identical SQL — no join, no CASE. A projected
 `last_mutation_sim_time` joins the recorded trail
@@ -53,14 +55,16 @@ via `build_recorded_trail_end_sql` / `RECORDED_TRAIL_COLUMNS` (the
 `state` selection) and `typed_tracked_columns`, fabulexa_forge.anchor,
 fabulexa_forge._sql
 (`render_predicate_condition` composes a `where` entry's condition;
-`render_date_parse_expr` / `render_decimal_expr` /
-`render_json_keys_expr` are the three typed-election authorities
-`_render_elected_column` dispatches to — the one dispatch every render
+`render_date_parse_expr` / `render_decimal_expr` / `render_json_keys_expr`,
+and `exporters.partial_elections`' `render_partial_expr`, are the typed-election
+authorities `_render_elected_column` dispatches to — the one dispatch every render
 composes), the mode-neutral
 `exporters.selection_spine` (`build_selection_spine_sql` — the promoted
 row-selection device), the mode-neutral `exporters.edge_render`
 (`build_edge_render`, `EdgeRender`, `UnrenderableSite`) and
-`exporters.history_notice` (`UncastableSite`, `unreadable_at_condition`),
+`exporters.history_notice` (`UncastableSite`, `unreadable_at_condition`) and
+`exporters.partial_elections` (`UnpublishableSite`, `on_unpublishable`,
+`render_partial_expr`, `unpublishable_sql`),
 the reader's `REF_INDEX_PREFIX`, source.columns (`_PROP_PREFIX`, and the one labeling
 authority `build_kind_label_expr` the junction render's
 `member__<f>__kind` and the state render's `ref_kind__<p>` columns render
@@ -68,8 +72,9 @@ through) and source.plan modules (the
 `_MEMBER_PREFIX` / `_MEMBER_KIND_SUFFIX` / `_JOIN_INDEX_COLUMN` name
 constants at runtime; `SourceEdgeSurface` / `SourceStateTablePlan` /
 `SourceJunctionTablePlan` TYPE_CHECKING only), config.models (the
-`RenderElection` typed-election classes — `DateParseElection` /
-`InstantElection` / `DecimalElection` / `JsonKeysElection` — imported
+`SourceRenderElection` typed-election classes — `DateParseElection` /
+`InstantElection` / `DecimalElection` / `JsonKeysElection` /
+`PartialElection` — imported
 at runtime for the render-map form dispatch; TYPE_CHECKING only otherwise),
 and stdlib. Never imports exporters.dimensional.* or exporters.streaming.*.
 """
@@ -82,11 +87,10 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from fabulexa_forge.anchor import EffectiveAnchor, TemporalRender
-    from fabulexa_forge.config.models import RenderElection
+    from fabulexa_forge.config.models import SourceRenderElection
     from fabulexa_forge.exporters.source.plan import (
         SourceEdgeSurface,
         SourceJunctionTablePlan,
-        SourceStateTablePlan,
     )
     from fabulexa_forge.reader.sidecar import Sidecar
 
@@ -103,6 +107,7 @@ from fabulexa_forge.config.models import (
     DecimalElection,
     InstantElection,
     JsonKeysElection,
+    PartialElection,
 )
 from fabulexa_forge.derivations.recorded_trail import (
     RECORDED_TRAIL_COLUMNS,
@@ -119,6 +124,13 @@ from fabulexa_forge.exporters.history_notice import (
     UncastableSite,
     unreadable_at_condition,
 )
+from fabulexa_forge.exporters.partial_elections import (
+    UnpublishableSite,
+    on_unpublishable,
+    partial_elections,
+    render_partial_expr,
+    unpublishable_sql,
+)
 from fabulexa_forge.exporters.selection_spine import (
     build_selection_spine_sql,
     matching_no_row_sql,
@@ -126,9 +138,11 @@ from fabulexa_forge.exporters.selection_spine import (
 )
 from fabulexa_forge.exporters.source.columns import _PROP_PREFIX, build_kind_label_expr
 from fabulexa_forge.exporters.source.plan import (
+    _ELEM_PREFIX,
     _JOIN_INDEX_COLUMN,
     _MEMBER_KIND_SUFFIX,
     _MEMBER_PREFIX,
+    SourceStateTablePlan,
 )
 from fabulexa_forge.reader.records_columns import (
     REF_INDEX_PREFIX,
@@ -179,7 +193,7 @@ _JUNCTION_FIXED_COLUMNS: frozenset[str] = frozenset(
 
 
 def _shorthand_render(
-    render_map: "Mapping[str, RenderElection]", key: str
+    render_map: "Mapping[str, SourceRenderElection]", key: str
 ) -> "TemporalRender":
     """The bare-shorthand rendering elected for a structural instant column key.
 
@@ -207,7 +221,7 @@ def _render_wallclock_column(
     alias: str,
     anchor: "EffectiveAnchor",
     wallclock_columns: "frozenset[str]",
-    render_map: "Mapping[str, RenderElection]",
+    render_map: "Mapping[str, SourceRenderElection]",
 ) -> str:
     """Render one faithful-read column expression.
 
@@ -242,9 +256,10 @@ def _render_elected_column(
     qualified_source: str,
     out: str,
     src: str,
-    value: "RenderElection",
+    value: "SourceRenderElection",
     anchor: "EffectiveAnchor",
     table_name: str,
+    sidecar: "Sidecar",
 ) -> str:
     """Render one typed-election column's SQL fragment — the one dispatch
     every render composes for a `render`-map entry outside the bare
@@ -258,6 +273,8 @@ def _render_elected_column(
         value: The elected typed election (never the bare shorthand form).
         anchor: The resolved wallclock anchor.
         table_name: The output table name, for guard attribution.
+        sidecar: The plan's sidecar, whose corruption marker decides what a
+            value the election cannot publish does (`on_unpublishable`).
 
     Returns:
         A SQL SELECT-list expression fragment ending in `AS "<out>"`.
@@ -272,8 +289,17 @@ def _render_elected_column(
         precision, scale = value.decimal
         expr = render_decimal_expr(qualified_source, precision, scale, src, table_name)
         return f'{expr} AS "{out}"'
+    if isinstance(value, PartialElection):
+        expr = render_partial_expr(
+            qualified_source,
+            value,
+            on_unpublishable(sidecar),
+            table_name,
+            out,
+        )
+        return f'{expr} AS "{out}"'
     assert isinstance(value, JsonKeysElection), (
-        f"unrecognized RenderElection form for {src!r}: {value!r}"
+        f"unrecognized render election form for {src!r}: {value!r}"
     )
     expr = render_json_keys_expr(
         qualified_source,
@@ -563,7 +589,8 @@ def build_state_uncastable_sites(
                 column=out,
                 kind=table.kind,
                 property_name=prop,
-                sql_type=col.type,
+                read_as=col.type,
+                column_dropped=False,
                 count_parts=(f"SELECT COUNT(*) FROM {from_sql} WHERE {where}",),
             )
         )
@@ -667,6 +694,7 @@ def build_state_render_sql(
                     render_map[src],
                     anchor,
                     table.name,
+                    sidecar,
                 )
             )
         else:
@@ -755,6 +783,57 @@ def build_junction_unrenderable_sites(
     )
 
 
+def build_table_unpublishable_sites(
+    sidecar: "Sidecar",
+    fork_path: str,
+    table: "SourceStateTablePlan | SourceJunctionTablePlan",
+) -> tuple[UnpublishableSite, ...]:
+    """The table's columns under a `duration` or `bool_parse` election, on a marked
+    bundle.
+
+    Args:
+        sidecar: The plan's sidecar.
+        fork_path: The sole branch.
+        table: The resolved state-table or junction unit.
+
+    Returns:
+        The sites, output column order, each counting the table's rows (its row
+        selection applied) whose value the election cannot publish; none on an unmarked
+        bundle, which refuses such a value, nor under `table.where_matches_no_row`.
+    """
+    partials = partial_elections(table.render)
+    if (
+        not partials
+        or table.where_matches_no_row
+        or on_unpublishable(sidecar) == "error"
+    ):
+        return ()
+    if isinstance(table, SourceStateTablePlan):
+        alias, prefix, owner = _STATE_ALIAS, _PROP_PREFIX, table.kind
+        from_sql, conditions = _state_from_and_conditions(sidecar, fork_path, table)
+    else:
+        alias, prefix = _JUNCTION_ALIAS, _ELEM_PREFIX
+        owner = f"{table.owner_kind}.{table.property}"
+        from_sql, conditions = _junction_from_and_conditions(sidecar, fork_path, table)
+    sites: list[UnpublishableSite] = []
+    for src, out in table.columns:
+        if src not in partials:
+            continue
+        unpublishable = unpublishable_sql(f'"{alias}"."{src}"', partials[src])
+        where = " AND ".join([*conditions, unpublishable])
+        sites.append(
+            UnpublishableSite(
+                table=table.name,
+                column=out,
+                source=f"{owner}.{src.removeprefix(prefix)}",
+                election=partials[src],
+                column_dropped=False,
+                count_parts=(f"SELECT COUNT(*) FROM {from_sql} WHERE {where}",),
+            )
+        )
+    return tuple(sites)
+
+
 def build_junction_render_sql(
     sidecar: "Sidecar",
     fork_path: str,
@@ -808,7 +887,13 @@ def build_junction_render_sql(
         elif src in render_map and not isinstance(render_map[src], str):
             select_parts.append(
                 _render_elected_column(
-                    f'"_mem"."{src}"', out, src, render_map[src], anchor, table.name
+                    f'"_mem"."{src}"',
+                    out,
+                    src,
+                    render_map[src],
+                    anchor,
+                    table.name,
+                    sidecar,
                 )
             )
         elif src.startswith(_MEMBER_PREFIX) and src.endswith(_MEMBER_KIND_SUFFIX):

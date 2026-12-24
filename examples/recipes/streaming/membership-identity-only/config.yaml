@@ -18,8 +18,8 @@
 #   b002 is never held                                  -> nothing
 #
 # Output (one bed_occupancy.jsonl topic):
-#   seq 1  join  b001  after {record_id: b001, join_index: "0"}   @2024-01-03  (taken)
-#   seq 2  leave b001  after {record_id: b001, join_index: "0"}   @2024-01-04  (freed)
+#   seq 1  join  b001  after {record_id: b001, join_index: 0}   @2024-01-03  (taken)
+#   seq 2  leave b001  after {record_id: b001, join_index: 0}   @2024-01-04  (freed)
 
 content: membership-events
 

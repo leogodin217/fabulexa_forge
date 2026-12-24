@@ -33,8 +33,9 @@ checks) modules, the sibling
 `derivations.guard` (`require_single_branch`),
 `derivations.reference_resolution` (`column_target_kinds`, a referencing
 column's declared targets), config.models (the
-`RenderElection` typed-election classes — `DateParseElection` /
-`InstantElection` / `DecimalElection` / `JsonKeysElection` — imported at
+`SourceRenderElection` typed-election classes — `DateParseElection` /
+`InstantElection` / `DecimalElection` / `JsonKeysElection` /
+`PartialElection` — imported at
 runtime for the render-map form dispatch; TYPE_CHECKING only otherwise,
 except `KeySurface`), and stdlib. Never imports exporters.dimensional.* or
 exporters.streaming.*.
@@ -54,9 +55,9 @@ if TYPE_CHECKING:
         ExportConfig,
         KeySurface,
         PredicateValue,
-        RenderElection,
         SourceEventsDecl,
         SourceEventSourceDecl,
+        SourceRenderElection,
         SourceTableDecl,
         StateSelection,
     )
@@ -72,6 +73,7 @@ from fabulexa_forge.config.models import (
     DecimalElection,
     InstantElection,
     JsonKeysElection,
+    PartialElection,
 )
 from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.derivations.reference_resolution import column_target_kinds
@@ -98,6 +100,12 @@ from fabulexa_forge.errors import (
 )
 from fabulexa_forge.exporters.election import rendered_reference_type
 from fabulexa_forge.exporters.json_keys import kept_keys_by_property
+from fabulexa_forge.exporters.partial_elections import (
+    check_partial_source_not_reference,
+    check_partial_source_type,
+    election_gate_types,
+    partial_elections,
+)
 from fabulexa_forge.exporters.populations import check_kind_declared
 from fabulexa_forge.exporters.query_spec import (
     KindValueEntry,
@@ -280,7 +288,7 @@ class SourceStateTablePlan:
     absent. Defaults to empty so a unit built for pure type discrimination
     (never compiled) needs no change; `_build_state_table_plan` always
     passes it explicitly."""
-    render: "tuple[tuple[str, RenderElection], ...]" = ()
+    render: "tuple[tuple[str, SourceRenderElection], ...]" = ()
     """Resolved rendering elections, (source identity, elected form) pairs,
     `decl.render` iteration order; keys gated at plan time
     (`RenderKeyResolves`) against the value form's key domain — the bare
@@ -361,7 +369,7 @@ class SourceJunctionTablePlan:
     """True when a marked bundle lacks a `where` key (Decision 25): the
     key is dropped from `where` with its notice and the render yields no row.
     False on an unmarked bundle, whose gate refuses such a key."""
-    render: "tuple[tuple[str, RenderElection], ...]" = ()
+    render: "tuple[tuple[str, SourceRenderElection], ...]" = ()
     """Resolved rendering elections over the membership category's interval
     columns (`joined_sim_time` / `left_sim_time`, bare shorthand only) and
     `elem__<f>` scalar payload columns (typed elections only), (source
@@ -1108,7 +1116,7 @@ def _verify_render_key_is_payload(key: str, category: str, table_name: str) -> N
 
 
 def _verify_date_parse_source_varchar(
-    key: str, col_types: dict[str, str], table_name: str
+    key: str, col_types: "Mapping[str, str]", table_name: str
 ) -> None:
     """Enforce DateParseSourceColumn: a `date_parse` election's key resolves
     to a declared VARCHAR column.
@@ -1132,7 +1140,8 @@ def _verify_date_parse_source_varchar(
 
 
 #: Per typed-election kind (excluding `date_parse`, whose message shape
-#: predates this map and stays its own function): the required declared
+#: predates this map and stays its own function, and the partial
+#: elections, `check_partial_source_type`): the required declared
 #: source type, the error class its gate raises, and the full reason clause
 #: spliced into that error's message ahead of "(got <type>)".
 _TYPED_ELECTION_SOURCE_GATES: dict[str, tuple[str, type[ExportError], str]] = {
@@ -1155,11 +1164,11 @@ _TYPED_ELECTION_SOURCE_GATES: dict[str, tuple[str, type[ExportError], str]] = {
 
 
 def _verify_typed_election_source_type(
-    key: str, form: str, col_types: dict[str, str], table_name: str
+    key: str, form: str, col_types: "Mapping[str, str]", table_name: str
 ) -> None:
     """Enforce one typed election's source-type gate (`DecimalSourceIsDouble`
     / `InstantSourceIsBigint` / `JsonKeysSourceIsVarchar`) — the one
-    shape every non-`date_parse` typed election's gate shares, per
+    shape every other typed election's gate shares, per
     `_TYPED_ELECTION_SOURCE_GATES`.
 
     Args:
@@ -1184,9 +1193,9 @@ def _verify_typed_election_source_type(
 
 def _verify_render_election(
     key: str,
-    value: "RenderElection",
+    value: "SourceRenderElection",
     category: str,
-    col_types: dict[str, str],
+    col_types: "Mapping[str, str]",
     table_name: str,
 ) -> None:
     """Enforce RenderKeyResolves' form-domain check plus the election's own
@@ -1203,8 +1212,9 @@ def _verify_render_election(
     Raises:
         RenderKeyResolves: `key` is outside `value`'s form domain.
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonKeysSourceIsVarchar, DateParseSourceColumn: `key`'s
-            declared type fails the election's source-type gate.
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn:
+            `key`'s declared type fails the election's source-type gate.
     """
     if isinstance(value, str):
         _verify_render_key_is_instant(key, category, table_name)
@@ -1213,10 +1223,48 @@ def _verify_render_election(
     _verify_typed_election_gate(key, value, col_types, table_name)
 
 
+def _verify_state_render_election(
+    key: str,
+    value: "SourceRenderElection",
+    sidecar: "Sidecar",
+    kind: str,
+    col_types: dict[str, str],
+    table_name: str,
+) -> None:
+    """Enforce one `state` table `render` entry's rules: every table's
+    (`_verify_render_election`), and that no `json_keys`, `date_parse` or partial
+    election reads a reference.
+
+    Args:
+        key: The `render` key, already confirmed a projected column source.
+        value: The parsed election value.
+        sidecar: The open emit's sidecar.
+        kind: The table's record kind.
+        col_types: Every real column of the kind's records table, name ->
+            declared DuckDB type.
+        table_name: The table's output name, for errors.
+
+    Raises:
+        RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: Propagated from
+            `_verify_render_election`; `BoolParseSourceIsVarchar`,
+            `JsonKeysSourceIsVarchar` and `DateParseSourceColumn` also when the
+            election names a reference.
+    """
+    source_table = f"{RECORDS_TABLE_PREFIX}{kind}"
+    gate_types = election_gate_types(sidecar, source_table, key, value, col_types)
+    _verify_render_election(key, value, "records", gate_types, table_name)
+    if isinstance(value, PartialElection):
+        check_partial_source_not_reference(
+            f"render key '{key}' on '{table_name}'", value, sidecar, source_table, key
+        )
+
+
 def _verify_typed_election_gate(
     key: str,
-    value: "RenderElection",
-    col_types: dict[str, str],
+    value: "SourceRenderElection",
+    col_types: "Mapping[str, str]",
     table_name: str,
 ) -> None:
     """Enforce one typed election's own source-type gate.
@@ -1230,18 +1278,23 @@ def _verify_typed_election_gate(
 
     Raises:
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonKeysSourceIsVarchar, DateParseSourceColumn: `key`'s
-            declared type fails the election's source-type gate.
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn:
+            `key`'s declared type fails the election's source-type gate.
     """
     if isinstance(value, DecimalElection):
         _verify_typed_election_source_type(key, "decimal", col_types, table_name)
+    elif isinstance(value, PartialElection):
+        check_partial_source_type(
+            f"render key '{key}' on '{table_name}'", value, col_types.get(key)
+        )
     elif isinstance(value, InstantElection):
         _verify_typed_election_source_type(key, "instant", col_types, table_name)
     elif isinstance(value, JsonKeysElection):
         _verify_typed_election_source_type(key, "json_keys", col_types, table_name)
     else:
         assert isinstance(value, DateParseElection), (
-            f"unrecognized RenderElection form for key {key!r}: {value!r}"
+            f"unrecognized render election form for key {key!r}: {value!r}"
         )
         _verify_date_parse_source_varchar(key, col_types, table_name)
 
@@ -1286,8 +1339,9 @@ def _resolve_temporal_key_map(
         SourceColumnUnresolved, SourceColumnNotAddressable, SourceSliceOnlyRead:
             Propagated from `check_name`.
         RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonKeysSourceIsVarchar, DateParseSourceColumn: Propagated
-            from `verify`.
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn:
+            Propagated from `verify`.
     """
     if entries is None:
         return ()
@@ -1306,14 +1360,14 @@ def _resolve_temporal_key_map(
 
 def _resolve_state_table_render(
     columns: tuple[tuple[str, str], ...],
-    render: "dict[str, RenderElection] | None",
+    render: "dict[str, SourceRenderElection] | None",
     identity_surface: "KeySurface",
     sidecar: "Sidecar",
     kind: str,
     table_name: str,
     all_source_columns: frozenset[str],
     col_types: dict[str, str],
-) -> "tuple[tuple[str, RenderElection], ...]":
+) -> "tuple[tuple[str, SourceRenderElection], ...]":
     """Resolve a `state` table's declared unified `render` map
     (§ `SourceStateTablePlan.render`).
 
@@ -1336,8 +1390,9 @@ def _resolve_state_table_render(
     Raises:
         SourceColumnUnresolved, SourceColumnNotAddressable, SourceSliceOnlyRead,
             RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonKeysSourceIsVarchar, DateParseSourceColumn: Propagated
-            from `_resolve_temporal_key_map`.
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn:
+            Propagated from `_resolve_temporal_key_map`.
     """
     sources = frozenset(src for src, _ in columns)
     return _resolve_temporal_key_map(
@@ -1353,8 +1408,8 @@ def _resolve_state_table_render(
             table_name,
             allow_identity=False,
         ),
-        lambda key, value: _verify_render_election(
-            key, value, "records", col_types, table_name
+        lambda key, value: _verify_state_render_election(
+            key, value, sidecar, kind, col_types, table_name
         ),
     )
 
@@ -1602,11 +1657,11 @@ def _resolve_junction_table_descriptions(
 
 def _resolve_junction_table_render(
     columns: tuple[tuple[str, str], ...],
-    render: "dict[str, RenderElection] | None",
+    render: "dict[str, SourceRenderElection] | None",
     table_name: str,
     all_source_columns: frozenset[str],
     col_types: dict[str, str],
-) -> "tuple[tuple[str, RenderElection], ...]":
+) -> "tuple[tuple[str, SourceRenderElection], ...]":
     """Resolve a `junction` table's declared unified `render` map (§
     `SourceJunctionTablePlan.render`) — the membership category's interval
     columns (`joined_sim_time` / `left_sim_time`, bare shorthand only) and
@@ -1627,8 +1682,9 @@ def _resolve_junction_table_render(
     Raises:
         SourceColumnUnresolved, SourceColumnNotAddressable,
             RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonKeysSourceIsVarchar, DateParseSourceColumn: Propagated
-            from `_resolve_temporal_key_map`.
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn:
+            Propagated from `_resolve_temporal_key_map`.
     """
     sources = frozenset(src for src, _ in columns)
     return _resolve_temporal_key_map(
@@ -2018,8 +2074,9 @@ def _build_state_table_plan(
             PredicateSelectsNothing, SourceWhereColumnUnresolved: `state`
             resolution fails (`_resolve_unit_state`).
         RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonKeysSourceIsVarchar, DateParseSourceColumn: `render`
-            resolution fails.
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn:
+            `render` resolution fails.
     """
     assert decl.kind is not None, "a records tables[] declaration carries kind"
     kind = decl.kind
@@ -2124,7 +2181,10 @@ def _build_state_table_plan(
         state=state,
         render=render,
         provenance=build_carried_provenance(
-            source_table, columns, kept_keys_by_property(render)
+            source_table,
+            columns,
+            kept_keys_by_property(render),
+            partial_elections(render),
         ),
         author_descriptions=author_descriptions,
         description=decl.description,
@@ -2170,8 +2230,9 @@ def _build_junction_table_plan(
             resolution fails (the constant-column gate, applied to the owner
             kind).
         RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonKeysSourceIsVarchar, DateParseSourceColumn: `render`
-            resolution fails.
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn:
+            `render` resolution fails.
     """
     assert decl.membership is not None, "a membership tables[] declaration carries it"
     owner_kind = decl.membership.kind
@@ -2251,7 +2312,10 @@ def _build_junction_table_plan(
         where_matches_no_row=where_matches_no_row,
         render=render,
         provenance=build_carried_provenance(
-            source_table, columns, kept_keys_by_property(render)
+            source_table,
+            columns,
+            kept_keys_by_property(render),
+            partial_elections(render),
         ),
         author_descriptions=author_descriptions,
         description=decl.description,
@@ -2429,13 +2493,13 @@ def _apply_membership_field_rename(
 
 
 def _resolve_event_source_render(
-    render: "dict[str, RenderElection] | None",
+    render: "dict[str, SourceRenderElection] | None",
     audited: tuple[str, ...],
     unaddressable: frozenset[str],
     col_types: dict[str, str],
     owner: str,
     check_name: "Callable[[str], None]",
-) -> "tuple[tuple[str, RenderElection], ...]":
+) -> "tuple[tuple[str, SourceRenderElection], ...]":
     """Resolve one events source's declared `render` map (§
     `SourceEventSourceDecl.render`): each key an audited payload property,
     each value a typed election passing the table sites' source-type gate.
@@ -2462,8 +2526,9 @@ def _resolve_event_source_render(
         RenderKeyResolves: A key takes the bare shorthand, or names a
             reference or `join_index`.
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonKeysSourceIsVarchar, DateParseSourceColumn: A key's declared
-            type fails its election's gate.
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: A
+            key's declared type fails its election's gate.
     """
     if render is None:
         return ()
@@ -2475,8 +2540,8 @@ def _resolve_event_source_render(
         if isinstance(value, str):
             raise RenderKeyResolves(
                 f"{owner}: render key '{key}' takes a typed election (instant,"
-                " decimal, json_keys or date_parse); the log's own instant is"
-                " elected by the events block's render"
+                " decimal, duration, bool_parse, json_keys or date_parse); the log's"
+                " own instant is elected by the events block's render"
             )
         if key in unaddressable:
             raise RenderKeyResolves(
@@ -2715,7 +2780,7 @@ def _build_event_source_plan(
     location: str,
     notice_sink: "NoticeSink",
     kind_labels: "tuple[tuple[str, str], ...]",
-) -> "tuple[SourceEventSourcePlan, tuple[tuple[str, RenderElection], ...]]":
+) -> "tuple[SourceEventSourcePlan, tuple[tuple[str, SourceRenderElection], ...]]":
     """Resolve one `events.sources[]` declaration to a `SourceEventSourcePlan`
     and its own declared `render` entries.
 
@@ -2749,8 +2814,9 @@ def _build_event_source_plan(
         SourceColumnUnresolved, SourceSliceOnlyRead: An `only` / `ignore` /
             `rename` / `render` entry is unresolved.
         RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonKeysSourceIsVarchar, DateParseSourceColumn: A `render` entry
-            fails its election's rules (`_resolve_event_source_render`).
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: A
+            `render` entry fails its election's rules (`_resolve_event_source_render`).
         SourceNameCollision: Two audited properties (or an any-kind
             property's expanded `_kind` name, or a membership pair's
             expanded `_kind` / `_id` names) resolve one `changes` key — a
@@ -3126,7 +3192,7 @@ under the line-length limit."""
 
 def _table_emitted_properties(
     table: "_DeclaredTable",
-) -> "tuple[tuple[str, RenderElection | None], ...]":
+) -> "tuple[tuple[str, SourceRenderElection | None], ...]":
     """One declared table's emitted payload properties: bare name -> its
     table-level elected form, or None when the table is silent on it (the
     default raw rendering). State table: `prop__<p>` columns of
@@ -3229,8 +3295,8 @@ def _group_tables_by_membership(
 def _raise_election_kind_conflict(
     bare: str,
     kind_label: str,
-    first: "tuple[str, RenderElection | None]",
-    second: "tuple[str, RenderElection | None]",
+    first: "tuple[str, SourceRenderElection | None]",
+    second: "tuple[str, SourceRenderElection | None]",
 ) -> None:
     """Raise ElectionKindConflict for one property's disagreeing pair —
     either the silent-table message shape (one side elects, one is silent)
@@ -3263,7 +3329,7 @@ def _raise_election_kind_conflict(
     )
 
 
-def _agreement_form(election: "RenderElection | None") -> object:
+def _agreement_form(election: "SourceRenderElection | None") -> object:
     """The form two tables' elections are compared in: equal forms agree.
 
     Args:
@@ -3282,10 +3348,10 @@ def _agreement_form(election: "RenderElection | None") -> object:
 
 
 def _resolve_membership_property_election(
-    entries: "list[tuple[str, RenderElection | None]]",
+    entries: "list[tuple[str, SourceRenderElection | None]]",
     bare: str,
     kind_label: str,
-) -> "RenderElection | None":
+) -> "SourceRenderElection | None":
     """Agreement-gate one `(kind, property)` membership's one audited
     property across every declared table that emits it: unanimous election
     wins; uniform silence is legal (raw codec text); any disagreement —
@@ -3315,8 +3381,8 @@ def _resolve_membership_property_election(
 def _resolve_election_kind_conflicts(
     tables: "tuple[_DeclaredTable, ...]",
     sources: "tuple[SourceEventSourcePlan, ...]",
-    declared: "tuple[tuple[str, tuple[tuple[str, RenderElection], ...]], ...]",
-) -> "dict[tuple[str, str | None], dict[str, RenderElection]]":
+    declared: "tuple[tuple[str, tuple[tuple[str, SourceRenderElection], ...]], ...]",
+) -> "dict[tuple[str, str | None], dict[str, SourceRenderElection]]":
     """Enforce `ElectionKindConflict` and resolve the agreed per-property
     election every log-rendered property carries (doc § Event-log and
     after-image reach). Scoped to properties inside some events source's
@@ -3348,11 +3414,11 @@ def _resolve_election_kind_conflicts(
     """
     log_rendered = _log_rendered_properties(sources)
     by_membership = _group_tables_by_membership(tables)
-    resolved: dict[tuple[str, str | None], dict[str, RenderElection]] = {}
+    resolved: dict[tuple[str, str | None], dict[str, SourceRenderElection]] = {}
     for membership, rendered_names in log_rendered.items():
         if not rendered_names:
             continue
-        per_property: dict[str, list[tuple[str, RenderElection | None]]] = {}
+        per_property: dict[str, list[tuple[str, SourceRenderElection | None]]] = {}
         for table in by_membership.get(membership, []):
             for bare, election in _table_emitted_properties(table):
                 if bare in rendered_names:
@@ -3363,7 +3429,7 @@ def _resolve_election_kind_conflicts(
             for bare, election in source_entries:
                 per_property.setdefault(bare, []).append((label, election))
         kind_label = _membership_label(*membership)
-        agreed: dict[str, RenderElection] = {}
+        agreed: dict[str, SourceRenderElection] = {}
         for bare, entries in per_property.items():
             election = _resolve_membership_property_election(entries, bare, kind_label)
             if election is not None:
@@ -3375,8 +3441,8 @@ def _resolve_election_kind_conflicts(
 
 def _source_render_entries(
     source: SourceEventSourcePlan,
-    election_map: "dict[tuple[str, str | None], dict[str, RenderElection]]",
-) -> "tuple[tuple[str, RenderElection], ...]":
+    election_map: "dict[tuple[str, str | None], dict[str, SourceRenderElection]]",
+) -> "tuple[tuple[str, SourceRenderElection], ...]":
     """One source's resolved log-site render entries (§
     `SourceEventSourcePlan.render`): its membership's agreed election per
     audited bare name, excluding any bare name carrying a change_edge — a
@@ -3594,8 +3660,9 @@ def _build_event_log_plan(
             `event_sim_time`, or a source's `render` entry is outside its
             domain (`_resolve_event_source_render`).
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonKeysSourceIsVarchar, DateParseSourceColumn: A source's
-            `render` entry fails its election's source-type gate.
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: A
+            source's `render` entry fails its election's source-type gate.
         ElectionKindConflict: Two declaring parties of one `(kind,
             property)` membership — declared tables, electing sources —
             disagree on a render election for a property this log renders

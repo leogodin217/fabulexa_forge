@@ -20,7 +20,7 @@ look for it, and open no file but the two named here.
      booleans, a date, time or number held as text, a length of time in raw nanoseconds,
      money whose unit neither the name nor the type tells, one id typed two ways in two tables, a
      stream field typed otherwise than the same column in the database (in the
-     stream's JSON, text has quotes).
+     stream's JSON, text has quotes; so has every date and time, which is no finding).
 3. Only then read `<world>-described.md`, and mark each finding: the text explains it but the
    name should still change; or the name is right and you did not know it.
 

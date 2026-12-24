@@ -6,13 +6,13 @@ streams:
     contains_events:
       - seq: 1
         op: c
-        kind: team
+        entity: team
         record_id: t001
         after.status: forming
         after.shift: day
       - seq: 2
         op: c
-        kind: team
+        entity: team
         record_id: t002
         after.status: forming
         after.shift: day
@@ -22,7 +22,7 @@ streams:
       # event_count of 3 pins down.
       - seq: 3
         op: u
-        kind: team
+        entity: team
         record_id: t001
         after.status: active
         after.shift: day

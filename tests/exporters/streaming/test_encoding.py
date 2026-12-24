@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import json
+import sys
+from concurrent.futures import ThreadPoolExecutor
 
-from fabulexa_forge.exporters.streaming.encoding import encode_pinned
+import pytest
+
+from fabulexa_forge.exporters.streaming.encoding import ExactNumber, encode_pinned
 
 # ---------------------------------------------------------------------------
 # encode_pinned — unit tests
@@ -48,3 +52,57 @@ def test_encode_pinned_nested_dict() -> None:
     """Nested dicts are compactly serialized."""
     result = encode_pinned({"key": {"record_id": "abc"}})
     assert result == '{"key":{"record_id":"abc"}}'
+
+
+def test_encode_pinned_exact_numbers_beside_look_alike_strings() -> None:
+    """Each ExactNumber is its own digits in its own place, at any depth, and a
+    string that reads like the encoder's placeholder is itself."""
+    obj: dict[str, object] = {
+        "schema": {"fields": [{"field": "a"}, {"field": ""}]},
+        "after": {
+            "a": ExactNumber("12.50"),
+            "text": '[""]',
+            '[""]': "[",
+            "empty": "",
+            "b": ExactNumber("-0.00"),
+        },
+        "last": ExactNumber("3"),
+    }
+    assert encode_pinned(obj) == (
+        '{"schema":{"fields":[{"field":"a"},{"field":""}]},'
+        '"after":{"a":12.50,"text":"[\\"\\"]","[\\"\\"]":"[","empty":"",'
+        '"b":-0.00},"last":3}'
+    )
+
+
+def test_encode_pinned_refuses_a_value_json_has_no_form_for() -> None:
+    """A leaf that is no wire value raises, beside an ExactNumber too."""
+    with pytest.raises(TypeError):
+        encode_pinned({"a": ExactNumber("1"), "b": object()})
+
+
+def test_encode_pinned_keeps_nothing_of_an_object_it_refused() -> None:
+    """The number set aside before the refusal does not reach the next object."""
+    with pytest.raises(TypeError):
+        encode_pinned({"a": ExactNumber("1"), "b": object()})
+
+    assert encode_pinned({"a": ExactNumber("2")}) == '{"a":2}'
+
+
+def test_encode_pinned_threads_keep_their_own_numbers() -> None:
+    """Objects encoded at the same time each carry their own digits."""
+
+    def encoded(worker: int) -> set[str]:
+        leaves = {f"k{index}": ExactNumber(str(worker)) for index in range(20)}
+        return {encode_pinned({**leaves}) for _ in range(300)}
+
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        with ThreadPoolExecutor(4) as pool:
+            results = list(pool.map(encoded, range(4)))
+    finally:
+        sys.setswitchinterval(interval)
+
+    for worker, texts in enumerate(results):
+        assert [set(json.loads(text).values()) for text in texts] == [{worker}]

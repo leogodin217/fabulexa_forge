@@ -32,6 +32,8 @@ from _support.notices import discard_notice_sink
 from _support.source_export import export_source_tables
 from _support.typed_places import (
     run_export,
+    stream_object,
+    stream_value,
     text_rows,
 )
 from _support.typed_world import (
@@ -92,6 +94,13 @@ def created_values(index: int) -> tuple[str, ...]:
 def changed_values(index: int) -> tuple[str, ...]:
     """Gadget `index`'s tracked values from the change, as text."""
     return tuple(tracked.changed[index] for tracked in TRACKED_PROPERTIES.values())
+
+
+def streamed(texts: tuple[str, ...]) -> tuple[object, ...]:
+    """A gadget's tracked values as a stream carries them."""
+    return tuple(
+        stream_value(name, text) for name, text in zip(_TRACKED, texts, strict=True)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -180,8 +189,8 @@ _VERSION_COLUMNS = ("id", "valid_from", "valid_to", *_TRACKED)
 def test_stream_carries_every_typed_value_and_no_reconciliation_event(
     bundle: Path, tmp_path: Path
 ) -> None:
-    """Each gadget gets its creation and its change, the tracked values as
-    written in both, and no `r` event follows."""
+    """Each gadget gets its creation and its change, the tracked values in
+    their JSON types in both, and no `r` event follows."""
     config_path = tmp_path / "stream.yaml"
     config_path.write_text(_STREAM_CONFIG, encoding="utf-8")
     out = tmp_path / "stream"
@@ -191,7 +200,7 @@ def test_stream_carries_every_typed_value_and_no_reconciliation_event(
     assert main(["stream", str(bundle), str(config_path), *sink]) == 0
 
     events = [
-        json.loads(line)
+        stream_object(line)
         for path in out.rglob("*.jsonl")
         for line in path.read_text(encoding="utf-8").splitlines()
     ]
@@ -205,10 +214,10 @@ def test_stream_carries_every_typed_value_and_no_reconciliation_event(
         for event in events
     ]
     assert images == [
-        ("c", gadget, GADGET_OWNER_CREATED, *created_values(index))
+        ("c", gadget, GADGET_OWNER_CREATED, *streamed(created_values(index)))
         for index, gadget in enumerate(GADGET_IDS)
     ] + [
-        ("u", gadget, GADGET_OWNER_CHANGED, *changed_values(index))
+        ("u", gadget, GADGET_OWNER_CHANGED, *streamed(changed_values(index)))
         for index, gadget in enumerate(GADGET_IDS)
     ]
 

@@ -1,0 +1,11 @@
+world: billing
+tables:
+  dim_invoice:
+    columns: [invoice_id, terms_days]
+    row_count: 2
+    contains_rows:
+      # 1209600000000000 ns / 86400000000000 ns per day = 14
+      - invoice_id: i001
+        terms_days: 14
+      - invoice_id: i002
+        terms_days: 14

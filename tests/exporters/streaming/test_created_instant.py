@@ -15,7 +15,7 @@ import csv
 import json
 from collections import defaultdict
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
@@ -226,7 +226,8 @@ def _after(event: StreamEvent) -> dict[str, object]:
 
 def _text(tick: int) -> str:
     """`tick` as both worlds' default rendering prints it."""
-    return str(datetime(2024, 1, 1) + timedelta(microseconds=tick * TICK_NS // 1000))
+    instant = datetime(2024, 1, 1) + timedelta(microseconds=tick * TICK_NS // 1000)
+    return instant.isoformat()
 
 
 # ---------------------------------------------------------------------------
@@ -271,9 +272,7 @@ def test_reentering_a_state_selection_keeps_the_creation_instant(
     creates = [e for e in events if e.record_id == "e3" and e.op == "c"]
     assert [e.event_sim_time for e in creates] == [0, 40 * TICK_NS]
     assert [_after(e)[CREATED] for e in creates] == [_text(0), _text(0)]
-    assert [str(e.ts) for e in creates] == [
-        _text(tick).replace(" ", "T") + "+00:00" for tick in (0, 40)
-    ]
+    assert [str(e.ts) for e in creates] == [f"{_text(tick)}+00:00" for tick in (0, 40)]
 
 
 # ---------------------------------------------------------------------------
@@ -350,8 +349,8 @@ def test_every_kind_agrees_with_source_csv(
     worlds: dict[str, Path],
     tmp_path: Path,
 ) -> None:
-    """For every kind and record, the feed's text is source's
-    `created_sim_time` cell as CSV writes it, under one rendering and clock."""
+    """For every kind and record, the feed carries the value of source's
+    `created_sim_time` CSV cell, in ISO form, under one rendering and clock."""
     bundle = worlds["spanning"]
     with open_emit(bundle) as emit:
         kinds = emit.sidecar.record_kinds()
@@ -373,12 +372,17 @@ def test_every_kind_agrees_with_source_csv(
     out = _export_source(
         bundle, _source_config(kinds, rebase, **render), tmp_path / "source", "csv"
     )
+    readers = {"date": date.fromisoformat, "time": time.fromisoformat}
+    read = readers.get(form or "", datetime.fromisoformat)
 
     events = _events(bundle, config, None, None)
     populated = set()
     for kind in kinds:
         with (out / f"{kind}.csv").open(encoding="utf-8", newline="") as handle:
-            expected = {row["id"]: row[CREATED] for row in csv.DictReader(handle)}
+            expected = {
+                row["id"]: read(row[CREATED]).isoformat()
+                for row in csv.DictReader(handle)
+            }
         streamed = materialize_topic(events, kind, SLICE_TICK * TICK_NS)
         assert {rid: row[CREATED] for rid, row in streamed.items()} == expected, kind
         populated.update({kind} if expected else ())
@@ -448,7 +452,9 @@ def test_bounded_events_agree_with_sources_window(
     folded = materialize_topic(bounded, "patients", at)
     assert folded
     assert {rid: row[CREATED] for rid, row in folded.items()} == {
-        row["id"]: str(row[CREATED]) for row in window.rows["patient"] if row["active"]
+        row["id"]: row[CREATED].isoformat()
+        for row in window.rows["patient"]
+        if row["active"]
     }
 
 
@@ -573,11 +579,11 @@ def test_each_copy_streams_its_own_instant_in_one_order(
     live = _copy_values(_events(worlds[bundle], config, None, None))
     seeded = _copy_values(_snapshot(worlds[bundle], config, 45 * TICK_NS))
 
-    copies = [("0", _text(3)), ("0", _text(5)), ("7", _text(2))]
+    copies = [(0, _text(3)), (0, _text(5)), (7, _text(2))]
     creates = [
-        (2, "c", "7", _text(2)),
-        (3, "c", "0", _text(3)),
-        (5, "c", "0", _text(5)),
+        (2, "c", 7, _text(2)),
+        (3, "c", 0, _text(3)),
+        (5, "c", 0, _text(5)),
     ]
     assert [move for move in live if move[1] == "c"] == creates
     for tick in (30, 60):

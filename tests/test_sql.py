@@ -15,12 +15,15 @@ TIMESTAMP denotation authority — and `render_date_parse_expr`, the one
 VARCHAR->{DATE,TIME,TIMESTAMP} parse renderer every mode (dimensional,
 source, base) shares (temporal-elections sprint Phase 4;
 scd2-derived-temporal-parse sprint Phase 1 widens the family beyond DATE).
-Also covers `render_decimal_expr` and the JSON cell functions
+Also covers `render_decimal_expr`, `render_duration_expr`, `render_bool_parse_expr` and the
+JSON cell functions
 (`published_json_text` / `kept_json_text`, the two expressions that call them
 and `register_render_functions`).
 Also covers `is_varchar_type`, the one VARCHAR predicate, `holds_zoned_instant`, the
 one test of a type printed in the session's zone, and the producer-declared
 type surface: `is_declared_type_name` and the one cast, `cast_to_declared_type`.
+Also covers `render_wire_instant_expr`, an instant's text on the stream wire,
+against Python's `isoformat`, and `instant_family`, which types it takes.
 """
 
 from __future__ import annotations
@@ -34,11 +37,12 @@ import re
 import subprocess
 import sys
 from collections import Counter
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from unittest.mock import Mock
+from zoneinfo import ZoneInfo
 
 import duckdb
 import pytest
@@ -47,12 +51,16 @@ from pydantic import TypeAdapter
 import fabulexa_forge
 from fabulexa_forge import _sql
 from fabulexa_forge._sql import (
+    DurationUnit,
+    bool_text_unmatched_sql,
     cast_predicate_element,
     cast_to_declared_type,
     date_key_expr,
     date_parse_denoted_type,
     date_parse_expr,
+    duration_inexact_sql,
     holds_zoned_instant,
+    instant_family,
     is_declared_type_name,
     is_integer_type,
     is_signed_integer_type,
@@ -62,12 +70,15 @@ from fabulexa_forge._sql import (
     published_json_text,
     quote_identifier,
     register_render_functions,
+    render_bool_parse_expr,
     render_date_parse_expr,
     render_decimal_expr,
+    render_duration_expr,
     render_json_keys_expr,
     render_predicate_condition,
+    render_wire_instant_expr,
 )
-from fabulexa_forge.config.models import PredicateValue
+from fabulexa_forge.config.models import BoolTexts, PredicateValue
 from fabulexa_forge.reader.errors import SidecarStructureError
 
 if TYPE_CHECKING:
@@ -1286,6 +1297,118 @@ def test_render_decimal_expr_negative_value_rounds_correctly() -> None:
 
 
 # ---------------------------------------------------------------------------
+# render_duration_expr: the one duration rendering authority
+# ---------------------------------------------------------------------------
+
+
+def _duration(
+    ns: str, unit: DurationUnit, on_inexact: Literal["error", "null"]
+) -> tuple[object, ...]:
+    """The rendered value of one SQL literal of nanoseconds, and its type."""
+    expr = render_duration_expr('"ns"', unit, on_inexact, "orders", "terms")
+    with duckdb.connect() as conn:
+        row = conn.execute(
+            f'SELECT {expr}, typeof({expr}) FROM (SELECT {ns} AS "ns")'
+        ).fetchone()
+    assert row is not None
+    return row
+
+
+@pytest.mark.parametrize(
+    ("ns", "unit", "whole"),
+    [
+        ("864000000000000", "days", 10),
+        ("90000000000000", "hours", 25),
+        ("5400000000000", "minutes", 90),
+        ("0", "days", 0),
+        ("-864000000000000", "days", -10),
+        ("CAST(120000000000 AS UBIGINT)", "minutes", 2),
+        ("CAST(172800000000000 AS HUGEINT)", "days", 2),
+        ("9223372020000000000", "minutes", 153722867),
+        ("CAST(NULL AS BIGINT)", "days", None),
+    ],
+)
+@pytest.mark.parametrize("on_inexact", ["error", "null"])
+def test_render_duration_expr_gives_whole_units(
+    ns: str, unit: DurationUnit, whole: int | None, on_inexact: Literal["error", "null"]
+) -> None:
+    """A whole length, negative and near BIGINT's end included, is its exact
+    count of units as BIGINT on either rule; NULL stays NULL."""
+    assert _duration(ns, unit, on_inexact) == (whole, "BIGINT")
+
+
+@pytest.mark.parametrize(
+    ("ns", "unit"),
+    [("90000000000000", "days"), ("-90000000000000", "days"), ("1", "minutes")],
+)
+def test_render_duration_expr_inexact_length(ns: str, unit: DurationUnit) -> None:
+    """A length that is not whole is NULL, or an error naming the table, the
+    column, the value and the unit."""
+    assert _duration(ns, unit, "null") == (None, "BIGINT")
+    message = (
+        f"column 'terms' on 'orders': value {ns} ns is not a whole number of {unit}"
+    )
+    with pytest.raises(duckdb.InvalidInputException, match=re.escape(message)):
+        _duration(ns, unit, "error")
+
+
+def test_duration_inexact_sql_is_never_null() -> None:
+    """Only a length that is not whole meets the predicate; NULL does not."""
+    predicate = duration_inexact_sql('"ns"', "days")
+    with duckdb.connect() as conn:
+        rows = conn.execute(
+            f"SELECT {predicate} FROM (VALUES (1, 864000000000000), (2, 90000000000000),"
+            f' (3, NULL)) AS "t"("id", "ns") ORDER BY "id"'
+        ).fetchall()
+    assert rows == [(False,), (True,), (False,)]
+
+
+# ---------------------------------------------------------------------------
+# render_bool_parse_expr: the one bool_parse rendering authority
+# ---------------------------------------------------------------------------
+
+
+def _flag(
+    text: str, texts: BoolTexts, on_unmatched: Literal["error", "null"]
+) -> tuple[object, ...]:
+    """The rendered value of one SQL expression of a text, its type, and whether
+    the predicate holds it unmatched."""
+    expr = render_bool_parse_expr('"text"', texts, on_unmatched, "orders", "it's")
+    predicate = bool_text_unmatched_sql('"text"', texts)
+    with duckdb.connect() as conn:
+        row = conn.execute(
+            f'SELECT {expr}, typeof({expr}), {predicate} FROM (SELECT {text} AS "text")'
+        ).fetchone()
+    assert row is not None
+    return row
+
+
+@pytest.mark.parametrize(
+    ("text", "truth"),
+    [("'yes'", True), ("'n''o'", False), ("CAST(NULL AS VARCHAR)", None)],
+)
+@pytest.mark.parametrize("on_unmatched", ["error", "null"])
+def test_render_bool_parse_expr_reads_the_two_texts(
+    text: str, truth: bool | None, on_unmatched: Literal["error", "null"]
+) -> None:
+    """Each text is its truth value as BOOLEAN on either rule, one holding a quote
+    too; NULL stays NULL and is not unmatched."""
+    texts = BoolTexts(true="yes", false="n'o")
+    assert _flag(text, texts, on_unmatched) == (truth, "BOOLEAN", False)
+
+
+@pytest.mark.parametrize("text", ["maybe", "YES", " yes", "yes ", "", "true"])
+def test_render_bool_parse_expr_other_text(text: str) -> None:
+    """Matching is exact: any other text is NULL, or an error naming the table, the
+    column, the value and the two texts."""
+    texts = BoolTexts(true="yes", false="n'o")
+    assert _flag(f"'{text}'", texts, "null") == (None, "BOOLEAN", True)
+    message = f"column 'it's' on 'orders': value '{text}' is neither 'yes' nor 'n'o'"
+    with pytest.raises(duckdb.InvalidInputException, match=re.escape(message)):
+        _flag(f"'{text}'", texts, "error")
+
+
+# ---------------------------------------------------------------------------
 # published_json_text / kept_json_text — what a JSON cell shows (pure functions)
 # ---------------------------------------------------------------------------
 
@@ -2151,3 +2274,104 @@ def test_no_admitted_name_changes_the_statement_it_is_spliced_into() -> None:
             assert result.fetchall() == [(None,)], sql_type
         _assert_never_evaluated(conn)
     assert admitted > read_as_type > 0
+
+
+# ---------------------------------------------------------------------------
+# render_wire_instant_expr: an instant's text on the stream wire
+# ---------------------------------------------------------------------------
+
+
+def _wire_instant(text: str | None, sql_type: str, zone: str) -> object:
+    """`text` read as `sql_type` and printed for the wire in a session in `zone`."""
+    with duckdb.connect(":memory:") as conn:
+        conn.execute(f"SET TimeZone = '{zone}'")
+        typed = f"CAST($1 AS {sql_type})"
+        row = conn.execute(
+            f"SELECT {render_wire_instant_expr(typed, sql_type)}", [text]
+        ).fetchone()
+    assert row is not None
+    return row[0]
+
+
+@pytest.mark.parametrize(
+    ("sql_type", "value"),
+    [
+        ("DATE", date(2026, 1, 5)),
+        ("DATE", date(44, 3, 15)),
+        ("TIME", time(8, 0)),
+        ("TIME", time(8, 0, 0, 500000)),
+        ("TIMESTAMP", datetime(2026, 1, 5, 8, 0)),
+        ("TIMESTAMP", datetime(2026, 1, 5, 8, 0, 0, 1)),
+        ("TIMESTAMP", datetime(1960, 2, 29, 23, 59, 59, 120000)),
+        ("TIMESTAMP", datetime(1, 1, 1)),
+        ("TIMESTAMP", datetime(9999, 12, 31, 23, 59, 59, 999999)),
+        ("TIMESTAMP_S", datetime(2026, 1, 5, 8, 0)),
+        ("TIMESTAMP_MS", datetime(2026, 1, 5, 8, 0, 0, 120000)),
+    ],
+)
+def test_wire_instant_is_isoformat(sql_type: str, value: date | time) -> None:
+    """Every type without a zone prints as Python prints the value."""
+    text = value.isoformat()
+    assert _wire_instant(text, sql_type, "America/New_York") == text
+
+
+@pytest.mark.parametrize(
+    ("zone", "instant", "expected"),
+    [
+        ("UTC", "2026-01-05 08:00:00", "2026-01-05T08:00:00+00:00"),
+        ("Asia/Kolkata", "2026-01-05 08:00:00.5", "2026-01-05T13:30:00.500000+05:30"),
+        ("America/St_Johns", "2026-01-05 08:00:00", "2026-01-05T04:30:00-03:30"),
+        ("America/New_York", "2026-11-01 05:30:00", "2026-11-01T01:30:00-04:00"),
+        ("America/New_York", "2026-11-01 06:30:00", "2026-11-01T01:30:00-05:00"),
+        ("Africa/Monrovia", "1960-01-01 00:00:00", "1959-12-31T23:15:30-00:44:30"),
+    ],
+)
+def test_zoned_wire_instant_is_isoformat(
+    zone: str, instant: str, expected: str
+) -> None:
+    """A zoned value prints its wall clock and offset in the session's zone, both
+    passes of a repeated hour and an offset with seconds included."""
+    utc = datetime.fromisoformat(instant).replace(tzinfo=timezone.utc)
+    assert utc.astimezone(ZoneInfo(zone)).isoformat() == expected
+    for sql_type in ("TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE"):
+        assert _wire_instant(f"{instant}+00", sql_type, zone) == expected
+
+
+@pytest.mark.parametrize(
+    ("sql_type", "text", "expected"),
+    [
+        ("TIMESTAMP", "infinity", "infinity"),
+        ("TIMESTAMPTZ", "-infinity", "-infinity"),
+        ("DATE", "infinity", "infinity"),
+        ("TIMESTAMP", "12026-01-05 08:00:00.5", "12026-01-05T08:00:00.5"),
+        ("TIMESTAMP", "0044-03-15 (BC) 08:00:00", "0044-03-15 (BC)T08:00:00"),
+        ("TIMESTAMPTZ", "12026-01-05 08:00:00+00", "12026-01-05T08:00:00+00"),
+        (
+            "TIMESTAMP_NS",
+            "2026-01-05 08:00:00.123456789",
+            "2026-01-05T08:00:00.123456789",
+        ),
+        ("TIME", "24:00:00", "24:00:00"),
+        ("TIMESTAMP", None, None),
+        ("TIMESTAMPTZ", None, None),
+        ("TIME", None, None),
+    ],
+)
+def test_wire_instant_python_cannot_hold(
+    sql_type: str, text: str | None, expected: str | None
+) -> None:
+    """A value outside Python's range, or of a nanosecond type, is DuckDB's text
+    with a `T` before the time; NULL is NULL."""
+    assert _wire_instant(text, sql_type, "UTC") == expected
+
+
+def test_instant_family_names_the_temporal_types() -> None:
+    """Each spelling DuckDB has for a type it can declare, in any case; nothing
+    nested, and no time with a zone."""
+    with duckdb.connect(":memory:") as conn:
+        for sql_type in ("DATE", "time", "Timestamp", "TIMESTAMPTZ", "TIMESTAMP_NS"):
+            row = conn.execute(f"SELECT typeof(CAST(NULL AS {sql_type}))").fetchone()
+            assert row is not None
+            assert instant_family(sql_type) == instant_family(row[0]) is not None
+    for other in ("VARCHAR", "BIGINT", "DATE[]", "TIME WITH TIME ZONE", "TIMETZ"):
+        assert instant_family(other) is None

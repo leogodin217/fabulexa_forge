@@ -6,7 +6,7 @@ streams:
     contains_events:
       - seq: 1
         op: c
-        kind: staff
+        entity: staff
         record_id: s001
         after.name: Nora Vega
   cdc.physician:
@@ -14,6 +14,6 @@ streams:
     contains_events:
       - seq: 2
         op: c
-        kind: staff
+        entity: staff
         record_id: s002
         after.name: Owen Reed

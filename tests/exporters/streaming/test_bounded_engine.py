@@ -56,6 +56,7 @@ from fabulexa_forge.playback.stream import open_stream_playback
 from fabulexa_forge.reader.emit import open_emit
 
 from ._engine_spies import (
+    HISTORY_SCAN,
     Batches,
     CountingEmit,
     add_row_count,
@@ -407,9 +408,10 @@ def test_stream_reads_go_through_query_batches(
     plant_emit: Path, scenario: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every per-stream read is one `query_batches` answer; the only `query`
-    reads at pull time are the identity indexes, one guard count per index
-    (the pre-pass at the head's first pull, spec decision 11) and one
-    repeat-check row per kind stream (Claim 5, live half)."""
+    reads at pull time are the identity indexes, one guard count per index and
+    at most one scan of `history` (the pre-pass at the head's first pull, spec
+    decision 11), and one repeat-check row per kind stream (Claim 5, live
+    half)."""
     identity_reads: list[tuple[str, str]] = []
     monkeypatch.setattr(
         engine,
@@ -427,9 +429,11 @@ def test_stream_reads_go_through_query_batches(
     assert counting.sql_of("query_typed") == []
     guard_counts = [sql for sql in queries if sql.startswith(_GUARD_COUNT)]
     repeat_checks = [sql for sql in queries if sql.startswith(_REPEAT_CHECK)]
+    history_scans = [sql for sql in queries if sql.startswith(HISTORY_SCAN)]
     assert len(guard_counts) == len(identity_reads)
     assert len(repeat_checks) == kind_streams
-    assert len(queries) == len(guard_counts) + len(repeat_checks)
+    assert len(history_scans) <= 1
+    assert len(queries) == len(guard_counts) + len(repeat_checks) + len(history_scans)
     assert bool(identity_reads) == (config.keys is not None)
 
 

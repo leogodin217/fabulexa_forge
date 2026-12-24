@@ -2,8 +2,9 @@
 
 Every derivation is a function of the sidecar plus plain parameters, returning
 one complete SELECT over base tables. No I/O, no connection handling; the mode
-materializes it through the reader's query surfaces. The one exception is
-`unreadable_properties`, which runs its own scan through the emit it is given.
+materializes it through the reader's query surfaces. The exceptions are
+`unreadable_properties` and `text_carried_properties`, which each run their own
+scan through the emit they are given.
 
 Layer-direction invariant: this package imports only the reader,
 fabulexa_forge.errors, and stdlib. Modes import derivations; derivations never
@@ -46,6 +47,7 @@ Public surface:
     build_translation_relations — the translated-site order's steps 1-3
     typed_tracked_columns     — a kind's tracked columns of a non-VARCHAR type
     unreadable_properties     — the properties whose history holds an unreadable value
+    text_carried_properties   — the properties with a value a stream sends as text
     build_unreadable_ids_sql  — the records reconstructing one at an instant
     build_state_selected_at_sql — the record ids a `state` selector selects at a horizon
     build_state_selection_intervals_sql — each records row's `state` selection spans
@@ -105,6 +107,7 @@ from fabulexa_forge.derivations.truncated_tape import (
 )
 from fabulexa_forge.derivations.unreadable_history import (
     build_unreadable_ids_sql,
+    text_carried_properties,
     typed_tracked_columns,
     unreadable_properties,
 )
@@ -151,6 +154,7 @@ __all__ = [
     "least_key_relation_sql",
     "build_translation_relations",
     "typed_tracked_columns",
+    "text_carried_properties",
     "unreadable_properties",
     "build_unreadable_ids_sql",
     "build_state_selected_at_sql",

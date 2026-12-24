@@ -58,19 +58,27 @@ from fabulexa_forge.exporters.dimensional.columns import (
     build_date_parse_expr,
     build_decimal_expr,
     build_json_keys_expr,
+    build_partial_expr,
     build_timestamp_expr,
     build_value_map_expr,
+    partial_derivation,
     render_date_ref_expr,
     resolve_carried_source_column,
     resolve_source_column_type,
 )
 from fabulexa_forge.exporters.dimensional.populations import state_selected_sql
+from fabulexa_forge.exporters.partial_elections import unpublishable_sql
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from fabulexa_forge.anchor import EffectiveAnchor
-    from fabulexa_forge.config.models import ColumnDecl, PredicateValue, TableDecl
+    from fabulexa_forge.config.models import (
+        ColumnDecl,
+        PartialElection,
+        PredicateValue,
+        TableDecl,
+    )
     from fabulexa_forge.reader.sidecar import Sidecar
 
 # Alias for the versioned-intervals derivation subquery.
@@ -292,6 +300,42 @@ def build_one_version_sql(
     )
 
 
+def _scd2_source_expr(
+    sidecar: "Sidecar",
+    source_table_name: str,
+    src: str,
+    tracked_props: frozenset[str],
+    version_alias: str,
+    records_alias: str,
+) -> str:
+    """A type-2 column's source value: per version for a tracked source, read as
+    its declared type (`_version_history_value`), per record otherwise.
+
+    Args:
+        sidecar: The emit's typed sidecar.
+        source_table_name: The dim's source records table.
+        src: The source column name.
+        tracked_props: The projected tracked properties, bare names.
+        version_alias: Alias of the versioned-intervals derivation subquery.
+        records_alias: Alias of the records-relation subquery.
+
+    Returns:
+        The typed SQL expression.
+
+    Raises:
+        ExportError: source_table_name is not found in the sidecar.
+        SidecarStructureError: The column's declared type is not a type name.
+    """
+    if not (src.startswith("prop__") and src[len("prop__") :] in tracked_props):
+        return f'"{records_alias}"."{src}"'
+    source_col_type = resolve_source_column_type(
+        sidecar, source_table_name, src, f"tracked column '{src}'"
+    )
+    return _version_history_value(
+        sidecar, source_table_name, src, source_col_type, version_alias
+    ).expr
+
+
 def build_scd2_column_expr_flag(
     col_decl: "ColumnDecl",
     version_alias: str,
@@ -327,10 +371,11 @@ def build_scd2_column_expr_flag(
       declared-type cast, untracked per record, the source-class-blind
       posture the other value renderings have.
     - A pure per-row value rendering (`derived: timestamp` / `date_parse` /
-      `value_map` / `decimal` / `json_keys`) compiles through the same
-      per-column builder every records-grain column uses
+      `value_map` / `decimal` / `duration` / `bool_parse` / `json_keys`) compiles
+      through the same per-column builder every records-grain column uses
       (build_timestamp_expr / build_date_parse_expr / build_value_map_expr /
-      build_decimal_expr / build_json_keys_expr), handed a source
+      build_decimal_expr / build_partial_expr / build_json_keys_expr),
+      handed a source
       expression per the source class: tracked ->
       `"<version_alias>"."prop__<p>"` read as the sidecar declared type
       (read_history_value; a text the type cannot hold is NULL) — the
@@ -398,27 +443,9 @@ def build_scd2_column_expr_flag(
     src = resolve_carried_source_column(col_decl)
     assert src is not None, f"column '{col_decl.name}': no source column resolved"
 
-    is_value_map = (
-        col_decl.derived is not None and col_decl.derived.value_map is not None
+    source_expr = _scd2_source_expr(
+        sidecar, source_table_name, src, tracked_props, version_alias, records_alias
     )
-    is_tracked = src.startswith("prop__") and src[len("prop__") :] in tracked_props
-
-    if is_tracked:
-        source_col_type = resolve_source_column_type(
-            sidecar, source_table_name, src, f"tracked column '{col_decl.name}'"
-        )
-        source_expr = _version_history_value(
-            sidecar, source_table_name, src, source_col_type, version_alias
-        ).expr
-    else:
-        source_expr = f'"{records_alias}"."{src}"'
-        source_col_type = (
-            resolve_source_column_type(
-                sidecar, source_table_name, src, f"value_map column '{col_decl.name}'"
-            )
-            if is_value_map
-            else "VARCHAR"
-        )
 
     if col_decl.date_ref is not None:
         return render_date_ref_expr(
@@ -431,11 +458,17 @@ def build_scd2_column_expr_flag(
     if col_decl.derived is not None and col_decl.derived.date_parse is not None:
         return build_date_parse_expr(col_decl, source_expr, table_label)
 
-    if is_value_map:
+    if col_decl.derived is not None and col_decl.derived.value_map is not None:
+        source_col_type = resolve_source_column_type(
+            sidecar, source_table_name, src, f"value_map column '{col_decl.name}'"
+        )
         return build_value_map_expr(col_decl, source_expr, source_col_type)
 
     if col_decl.derived is not None and col_decl.derived.decimal is not None:
         return build_decimal_expr(col_decl, source_expr, table_label)
+
+    if partial_derivation(col_decl) is not None:
+        return build_partial_expr(col_decl, source_expr, table_label, sidecar)
 
     if col_decl.derived is not None and col_decl.derived.json_keys is not None:
         return build_json_keys_expr(col_decl, source_expr, table_label)
@@ -628,6 +661,50 @@ def build_scd2_unreadable_count_sql(
         sidecar, source_table_name, src, sql_type, _VERSIONS_ALIAS
     ).unreadable
     return f"{with_sql} SELECT COUNT(*) {from_sql} WHERE {unreadable}"
+
+
+def build_scd2_unpublishable_count_sql(
+    table_decl: "TableDecl",
+    source_table_name: str,
+    sidecar: "Sidecar",
+    fork_path: str,
+    source_column: str,
+    election: "PartialElection",
+    *,
+    reconcile_at: int | None,
+) -> str:
+    """Count a type-2 table's version rows whose own value a `derived: duration`
+    or `bool_parse` column cannot publish.
+
+    Args:
+        table_decl: The output table declaration (scd: type2, grain: records).
+        source_table_name: The resolved records__<kind> DuckDB table name.
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch fork_path.
+        source_column: The column's source.
+        election: Its election.
+        reconcile_at: As `build_scd2_sql`.
+
+    Returns:
+        A SELECT returning one BIGINT, over the rows `build_scd2_sql` renders.
+
+    Raises:
+        SidecarStructureError: The source's declared type is not a type name.
+    """
+    tracked_props = projected_tracked_props(table_decl, sidecar, source_table_name)
+    with_sql, from_sql = _scd2_relation_sql(
+        table_decl, source_table_name, sidecar, fork_path, tracked_props, reconcile_at
+    )
+    source_expr = _scd2_source_expr(
+        sidecar,
+        source_table_name,
+        source_column,
+        tracked_props,
+        _VERSIONS_ALIAS,
+        _RECORDS_ALIAS,
+    )
+    unpublishable = unpublishable_sql(source_expr, election)
+    return f"{with_sql} SELECT COUNT(*) {from_sql} WHERE {unpublishable}"
 
 
 def build_scd2_sql(

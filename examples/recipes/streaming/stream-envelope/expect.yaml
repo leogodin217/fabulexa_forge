@@ -1,0 +1,25 @@
+streams:
+  # `entity: null` holds because no message has the field under its default name
+  doctor:
+    event_count: 1
+    contains_events:
+      - seq: 1
+        op: c
+        record_type: doctor
+        entity: null
+        record_id: d001
+  patient:
+    event_count: 4
+    contains_events:
+      - seq: 2
+        op: c
+        record_type: patient
+        entity: null
+        record_id: p001
+        after.status: pending
+      - seq: 5
+        op: u
+        record_type: patient
+        entity: null
+        record_id: p001
+        after.status: discharged

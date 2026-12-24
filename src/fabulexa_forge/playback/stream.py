@@ -112,7 +112,8 @@ class StreamPlayback:
         """The head's stream identity, built on first use and memoized.
 
         The pre-pass that builds it also reports each `json_keys` key no value
-        has, so a head reports them once, at its first pull.
+        has and each field whose events carry a value as text, so a head
+        reports them once, at its first pull.
 
         Returns:
             `build_stream_identity` over the head's resolution, run once with
@@ -121,6 +122,9 @@ class StreamPlayback:
         Raises:
             ElectedKeyDuplicate: An elected key the streams render is not a
                 bijection on record_id, and the bundle is unmarked.
+            DurationNotWhole, BoolTextUnmatched: A stream's `duration` or
+                `bool_parse` cannot publish a value it can show, and the bundle
+                is unmarked.
             RunDatabaseError: A pre-pass query fails.
         """
         if self._identity is None:
@@ -204,7 +208,8 @@ class StreamPlayback:
         Raises:
             PlaybackError: start > end, or a negative bound.
             PlaybackRefused: From a pull forge cannot answer; an
-                ElectedKeyDuplicate from the first pull, as the pre-pass.
+                ElectedKeyDuplicate, a DurationNotWhole or a BoolTextUnmatched
+                from the first pull, as the pre-pass.
         """
         _validate_stream_event_bounds(start, end)
         return refusing_iter(self._live_events(start, end))
@@ -236,7 +241,8 @@ class StreamPlayback:
         Raises:
             PlaybackError: at_sim_time is negative, or end <= at_sim_time.
             PlaybackRefused: From a pull forge cannot answer; an
-                ElectedKeyDuplicate from the first pull, as the pre-pass.
+                ElectedKeyDuplicate, a DurationNotWhole or a BoolTextUnmatched
+                from the first pull, as the pre-pass.
         """
         _validate_seek_position(at_sim_time, end)
         return refusing_iter(

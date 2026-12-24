@@ -155,8 +155,9 @@ class KeyStyle:
     orphan: object
     """The misspelt id's key in a typed column."""
     orphan_text: str
-    """The misspelt id's key in a text carrier (a stream, an event log's
-    `changes`), which shows the id itself where no key is recorded."""
+    """The misspelt id's key in a text carrier (an event log's `changes`),
+    which shows the id itself where no key is recorded. A stream shows the id
+    there too, and a recorded key in the key's own type."""
 
 
 STYLES: dict[str, KeyStyle] = {

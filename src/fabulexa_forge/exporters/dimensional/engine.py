@@ -18,7 +18,9 @@ two computations cannot disagree), before any writer runs. After each compile
 it counts every fk column's `reference-unrenderable` rows (§
 `_unrenderable_fk_sites`, the same recompute posture) and reports them, then
 does the same for every column rendering an unreadable `history` value NULL
-(`history-value-uncastable`, § `_uncastable_sites`).
+(`history-value-uncastable`, § `_uncastable_sites`), and on a marked bundle for
+every column rendering NULL a value its election cannot publish
+(`duration-not-whole`, `bool-text-unmatched`, § `_unpublishable_sites`).
 
 Each table compiles from its resolution (`validation.resolve_table`): on a
 bundle `corrupt` marked, the resolved declaration without the columns the
@@ -39,7 +41,12 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from fabulexa_forge.anchor import EffectiveAnchor
-    from fabulexa_forge.config.models import ColumnDecl, ExportConfig, TableDecl
+    from fabulexa_forge.config.models import (
+        ColumnDecl,
+        ExportConfig,
+        SourceDecl,
+        TableDecl,
+    )
     from fabulexa_forge.derivations import TruncatedTape
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
     from fabulexa_forge.exporters.election import Election
@@ -69,8 +76,12 @@ from fabulexa_forge.exporters.date_dimension import (
     stage_guarded_specs,
 )
 from fabulexa_forge.exporters.dimensional.columns import (
+    election_source,
+    is_untyped_history_value,
     json_keys_reads,
+    partial_derivation,
     resolve_carried_source_column,
+    untyped_value_read,
 )
 from fabulexa_forge.exporters.dimensional.fk import (
     build_fk_expr,
@@ -88,7 +99,10 @@ from fabulexa_forge.exporters.dimensional.populations import (
 from fabulexa_forge.exporters.dimensional.references import (
     resolve_dimensional_references,
 )
-from fabulexa_forge.exporters.dimensional.scd import build_scd2_unreadable_count_sql
+from fabulexa_forge.exporters.dimensional.scd import (
+    build_scd2_unpublishable_count_sql,
+    build_scd2_unreadable_count_sql,
+)
 from fabulexa_forge.exporters.dimensional.shapes import dimensional_shape
 from fabulexa_forge.exporters.dimensional.validation import (
     TableResolution,
@@ -117,6 +131,13 @@ from fabulexa_forge.exporters.output_target import (
     fresh_output_target,
     full_export_files,
     refuse_existing_outputs,
+)
+from fabulexa_forge.exporters.partial_elections import (
+    UnpublishableSite,
+    on_unpublishable,
+    partial_source_type,
+    report_unpublishable_values,
+    unpublishable_sql,
 )
 from fabulexa_forge.exporters.query_spec import (
     QuerySpec,
@@ -307,7 +328,8 @@ def _uncastable_sites(
     type-2 table's version rows (`build_scd2_unreadable_count_sql`); a
     history grain's rows, by the `history` text behind `value`
     (`HISTORY_TEXT_COLUMN`), for a column carrying `value` or an `elapsed`
-    whose end bound is `value`; and,
+    whose end bound is `value`, by what the column's election reads where a
+    corrupt run dropped the property (`untyped_value_read`); and,
     when the records cells are themselves reconstructed
     (`reconstructed_at`), a records table's rows by the record's value at
     that instant. A table narrowed to no row gives none.
@@ -330,13 +352,18 @@ def _uncastable_sites(
     table_decl = resolution.table_decl
     source = table_decl.source
     typed = typed_tracked_columns(sidecar, source.kind)
+    untyped = is_untyped_history_value(source, sidecar, "value")
+    history_text = f'"_grain"."{HISTORY_TEXT_COLUMN}"'
     sites: list[UncastableSite] = []
     for col_decl in table_decl.columns:
         src = _history_backed_column(table_decl, col_decl)
-        if src is None or src not in typed:
+        if src is None:
+            continue
+        untyped_read = untyped_value_read(col_decl, history_text) if untyped else None
+        if untyped_read is None and src not in typed:
             continue
         prop = src[len("prop__") :]
-        sql_type = typed[src].type
+        read_as = typed[src].type if untyped_read is None else untyped_read.read_as
         if table_decl.scd == "type2":
             count_parts: tuple[str, ...] = (
                 build_scd2_unreadable_count_sql(
@@ -345,15 +372,15 @@ def _uncastable_sites(
                     sidecar,
                     fork_path,
                     src,
-                    sql_type,
+                    read_as,
                     reconcile_at=reconcile_at,
                 ),
             )
         else:
-            if source.grain != "records":
-                unreadable = read_history_value(
-                    f'"_grain"."{HISTORY_TEXT_COLUMN}"', sql_type
-                ).unreadable
+            if untyped_read is not None:
+                unreadable = untyped_read.unreadable
+            elif source.grain != "records":
+                unreadable = read_history_value(history_text, read_as).unreadable
             elif reconstructed_at is not None:
                 unreadable = unreadable_at_condition(
                     sidecar, fork_path, source.kind, prop, reconstructed_at, "_grain"
@@ -376,7 +403,117 @@ def _uncastable_sites(
                 column=col_decl.name,
                 kind=source.kind,
                 property_name=prop,
-                sql_type=sql_type,
+                read_as=read_as,
+                column_dropped=untyped_read is not None,
+                count_parts=count_parts,
+            )
+        )
+    return tuple(sites)
+
+
+def _payload_label(source: "SourceDecl", column: str) -> str:
+    """A grain's payload column, as a notice names it.
+
+    Args:
+        source: The table's grain source.
+        column: The grain-surface column (`prop__<p>`, `elem__<f>`, or a history
+            grain's `value`).
+
+    Returns:
+        `<kind>.<property>`; `<kind>.<property>.<field>` for an element field.
+    """
+    if column.startswith("prop__"):
+        return f"{source.kind}.{column.removeprefix('prop__')}"
+    owner = f"{source.kind}.{source.property}"
+    if column.startswith("elem__"):
+        return f"{owner}.{column.removeprefix('elem__')}"
+    return owner
+
+
+def _unpublishable_sites(
+    resolution: TableResolution,
+    sidecar: "Sidecar",
+    anchor: "EffectiveAnchor | None",
+    fork_path: str,
+    config: DimensionalConfig,
+    election: "Election",
+    reconcile_at: int | None,
+) -> tuple[UnpublishableSite, ...]:
+    """One site per `derived: duration` (`duration-not-whole`) or `bool_parse`
+    (`bool-text-unmatched`) column, on a marked bundle.
+
+    Each counts the table's output rows whose own value the election cannot
+    publish: a type-2 table's version rows
+    (`build_scd2_unpublishable_count_sql`), any other table's grain rows. An
+    unreadable text is NULL on both, so it is no such row.
+
+    Args:
+        resolution: The table's resolution (its resolved declaration).
+        sidecar: The compile's sidecar.
+        anchor: The resolved EffectiveAnchor, or None.
+        fork_path: The sole branch.
+        config: The dimensional config.
+        election: The resolved election.
+        reconcile_at: As `_compile_tables`.
+
+    Returns:
+        The sites, column order, each `count_parts` unwrapped; none on an
+        unmarked bundle, which refuses such a value, nor for a table narrowed
+        to no row.
+    """
+    table_decl = resolution.table_decl
+    partials = [
+        (col_decl.name, *read)
+        for col_decl in table_decl.columns
+        if (read := partial_derivation(col_decl)) is not None
+    ]
+    if (
+        not partials
+        or resolution.matches_no_row
+        or on_unpublishable(sidecar) == "error"
+    ):
+        return ()
+    sites: list[UnpublishableSite] = []
+    for name, source_column, partial_election in partials:
+        if table_decl.scd == "type2":
+            count_parts: tuple[str, ...] = (
+                build_scd2_unpublishable_count_sql(
+                    table_decl,
+                    resolution.source_table_name,
+                    sidecar,
+                    fork_path,
+                    source_column,
+                    partial_election,
+                    reconcile_at=reconcile_at,
+                ),
+            )
+        else:
+            source_expr, _ = election_source(
+                table_decl,
+                sidecar,
+                "_grain",
+                source_column,
+                partial_source_type(partial_election),
+            )
+            count_parts = build_grain_count_sql(
+                table_decl,
+                resolution.source_table_name,
+                sidecar,
+                anchor,
+                fork_path,
+                config,
+                election,
+                unpublishable_sql(source_expr, partial_election),
+            )
+        sites.append(
+            UnpublishableSite(
+                table=table_decl.name,
+                column=name,
+                source=_payload_label(table_decl.source, source_column),
+                election=partial_election,
+                column_dropped=is_untyped_history_value(
+                    table_decl.source, sidecar, source_column
+                ),
                 count_parts=count_parts,
             )
         )
@@ -394,12 +531,15 @@ class _CompiledTable:
             `count_parts` wrapped as `spec.parts` are.
         uncastable_sites: Its `history-value-uncastable` sites, wrapped
             likewise.
+        unpublishable_sites: Its `duration-not-whole` and `bool-text-unmatched`
+            sites, wrapped likewise.
     """
 
     resolution: TableResolution
     spec: QuerySpec
     sites: tuple[UnrenderableSite, ...]
     uncastable_sites: tuple[UncastableSite, ...]
+    unpublishable_sites: tuple[UnpublishableSite, ...]
 
 
 def _table_author_descriptions(table_decl: "TableDecl") -> "Mapping[str, str]":
@@ -620,9 +760,13 @@ def build_query_specs(
     over `_unrenderable_fk_sites`; sprint decision 16: each compile counts
     its own rows), then one `history-value-uncastable` notice per column
     rendering an unreadable `history` value NULL
-    (`report_uncastable_history_values` over `_uncastable_sites`), then one
-    `json-key-unseen` notice per table, column and key a `json_keys` column
-    names and no value of the whole emit has (`emit_unseen_json_keys`).
+    (`report_uncastable_history_values` over `_uncastable_sites`), then, on a
+    marked bundle, one `duration-not-whole` or `bool-text-unmatched` notice per
+    column rendering NULL a value its election cannot publish
+    (`report_unpublishable_values` over
+    `_unpublishable_sites`), then one `json-key-unseen` notice per table, column and
+    key a `json_keys` column names and no value of the whole emit has
+    (`emit_unseen_json_keys`).
 
     Args:
         emit: The open emit (trunk-only; sole branch).
@@ -836,8 +980,9 @@ def _report_sites(
     notice_sink: "NoticeSink",
 ) -> None:
     """Report one compile's sites: every `reference-unrenderable` notice, then
-    every `history-value-uncastable` one, then every `json-key-unseen` one,
-    each in table then column order.
+    every `history-value-uncastable` one, then every `duration-not-whole`
+    and `bool-text-unmatched` one, then every `json-key-unseen` one, each in table then
+    column order.
 
     Args:
         emit: The open emit.
@@ -852,6 +997,11 @@ def _report_sites(
         emit,
         fork_path,
         [site for table in compiled for site in table.uncastable_sites],
+        notice_sink,
+    )
+    report_unpublishable_values(
+        emit,
+        [site for table in compiled for site in table.unpublishable_sites],
         notice_sink,
     )
     emit_unseen_json_keys(
@@ -890,7 +1040,9 @@ def _compile_tables(
     names an absent column, wrapped by `base_relations`, its fk relations
     guarded, its spec stamped from the resolved declaration, and its fk
     columns' `reference-unrenderable` sites (`_unrenderable_fk_sites`) and
-    its `history-value-uncastable` sites (`_uncastable_sites`) wrapped by
+    its `history-value-uncastable` (`_uncastable_sites`) and
+    `duration-not-whole` / `bool-text-unmatched` (`_unpublishable_sites`) sites
+    wrapped by
     `base_relations` too. Every spec's references are stamped last, over the
     whole compile (`_with_references`). The caller reports the sites.
 
@@ -967,12 +1119,16 @@ def _compile_tables(
             reconcile_at,
             reconstructed_at,
         )
+        unpublishable_sites = _unpublishable_sites(
+            resolution, sidecar, anchor, fork_path, config, election, reconcile_at
+        )
         compiled.append(
             _CompiledTable(
                 resolution,
                 spec,
                 wrap_site_counts(sites, wrap),
                 wrap_site_counts(uncastable_sites, wrap),
+                wrap_site_counts(unpublishable_sites, wrap),
             )
         )
     return _with_references(compiled, election)

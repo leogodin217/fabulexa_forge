@@ -14,7 +14,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import DebeziumSourceIdentity
+    from fabulexa_forge.exporters.streaming.encoding import WireValue
     from fabulexa_forge.exporters.streaming.types import StreamEvent
+    from fabulexa_forge.exporters.streaming.wire import ConnectType
 
 # ---------------------------------------------------------------------------
 # Internal helpers — schema construction
@@ -50,12 +52,15 @@ def _int64_field(optional: bool) -> dict[str, object]:
 
 
 def _build_value_struct(
-    columns: list[str],
+    columns: "list[tuple[str, ConnectType]]",
     name: str,
     optional: bool,
 ) -> dict[str, object]:
-    """Build an optional Connect struct for the before/after value schema."""
-    fields = [{"field": col, **_string_field(True)} for col in columns]
+    """Build an optional Connect struct for the before/after value schema:
+    one optional field per (output key, Connect type)."""
+    fields = [
+        {"field": name, "type": connect, "optional": True} for name, connect in columns
+    ]
     return {
         "type": "struct",
         "fields": fields,
@@ -99,7 +104,7 @@ def _build_transaction_struct() -> dict[str, object]:
 
 def build_debezium_value_schema(
     table: str,
-    columns: list[str],
+    columns: "list[tuple[str, ConnectType]]",
     source_name: str,
     connector: str,
 ) -> dict[str, object]:
@@ -108,18 +113,20 @@ def build_debezium_value_schema(
     Args:
         table: The table identity (route_table or topic per table_identity policy);
             the schema namespace component.
-        columns: The carried-column names in after-image order — the naming
-            authority's output keys (resolve_stream_output_columns, or
+        columns: (output key, Connect type) per after-image column, in
+            after-image order — the naming authority's entries
+            (resolve_stream_output_columns, or
             resolve_membership_output_columns behind `event`, `join_index`
-            included), so the schema equals the event's keys.
+            included), so the schema equals the event's keys and types.
         source_name: The source.name; the envelope/value schema namespace.
         connector: The source.connector; names the source schema struct.
 
     Returns:
         A JSON-serializable Connect struct schema: optional before/after structs of
-        optional-string columns (named <source_name>.<table>.Value), a non-optional
-        source struct, a non-optional string op, an optional int64 ts_ms, an optional
-        transaction struct, named <source_name>.<table>.Envelope.
+        optional columns, each of its Connect type (named
+        <source_name>.<table>.Value), a non-optional source struct, a
+        non-optional string op, an optional int64 ts_ms, an optional transaction struct,
+        named <source_name>.<table>.Envelope.
     """
     value_name = f"{source_name}.{table}.Value"
     envelope_name = f"{source_name}.{table}.Envelope"
@@ -225,8 +232,8 @@ def _build_envelope(
       - 'join' / 'leave' -> before=null; after={'event': op, **event.after}; op='c'.
     """
     if event.op == "d":
-        before: dict[str, object] | None = {event.key_column: event.key_value}
-        after: dict[str, object] | None = None
+        before: dict[str, WireValue] | None = {event.key_column: event.key_value}
+        after: dict[str, WireValue] | None = None
         envelope_op: str = event.op
     elif event.op in ("join", "leave"):
         before = None
@@ -282,7 +289,7 @@ def render_debezium_message(
             None for the bare payload.
 
     Returns:
-        A JSON-serializable dict: {schema, payload} when value_schema is non-None,
+        A dict for `encode_pinned`: {schema, payload} when value_schema is non-None,
         else the bare envelope payload.
     """
     envelope = _build_envelope(event, ts_ms, source_identity, table)

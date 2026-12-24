@@ -68,7 +68,7 @@
 # gives them the source database's vocabulary (decision_type -> event_type,
 # context -> details)
 # and the identity surface a domain name (record_index -> event_id /
-# server_id). `kind_label` sets each envelope's `kind` (security_event /
+# server_id). `kind_label` sets each envelope's `entity` (security_event /
 # server) instead of the engine kind name.
 #
 # KEYS: engine__decision, host and server elect record_index, as in

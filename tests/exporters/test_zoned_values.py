@@ -58,7 +58,11 @@ _STORED = {
 
 _SEEN_TEXT = {"a0": "2024-07-05 08:00:00-04", "a1": "2024-01-05 07:00:00-05"}
 _DUE_TEXT = {"a0": "2024-07-06 08:00:00-04", "a1": "2024-01-06 07:00:00-05"}
-"""`_STORED` as a text place prints it in New York."""
+"""`_STORED` as the event log and tier-1 playback print it in New York."""
+
+_SEEN_WIRE = {"a0": "2024-07-05T08:00:00-04:00", "a1": "2024-01-05T07:00:00-05:00"}
+_DUE_WIRE = {"a0": "2024-07-06T08:00:00-04:00", "a1": "2024-01-06T07:00:00-05:00"}
+"""`_STORED` as a stream prints it in New York."""
 
 _SEEN_CELL = {
     "a0": "2024-07-05 08:00:00.000000-04:00",
@@ -164,7 +168,7 @@ def _stream(**options: object) -> Config:
 
 def _images(
     emit_dir: Path, streams: list[Config], out: Path
-) -> dict[str, list[tuple[str, dict[str, str | None]]]]:
+) -> dict[str, list[tuple[str, dict[str, str | int | None]]]]:
     """Each stream's (op, after-image) pairs, by stream name, in `seq` order."""
     config: Config = {"content": "state-changes", "streams": streams}
     assert run_stream(emit_dir, config, out) == 0
@@ -341,13 +345,13 @@ def test_a_stream_prints_one_zone_from_creation_to_the_closing_event(
     seen = [
         (op, image["record_id"], image["seen"], image["due"]) for op, image in images
     ]
-    first, changed = _SEEN_TEXT, _DUE_TEXT
+    first, changed = _SEEN_WIRE, _DUE_WIRE
     assert seen == [
         ("c", "a0", first["a0"], first["a0"]),
         ("c", "a1", first["a1"], first["a1"]),
         ("u", "a0", first["a0"], changed["a0"]),
         ("u", "a1", first["a1"], changed["a1"]),
-        ("r", "a0", first["a0"], "2024-07-07 08:00:00-04"),
+        ("r", "a0", first["a0"], "2024-07-07T08:00:00-04:00"),
     ]
 
 
@@ -360,14 +364,14 @@ def test_an_election_on_another_column_does_not_change_the_zone(
     electing = _stream(render={"lag": {"instant": "timestamp"}})
     elected = _images(emit_dir, [electing], tmp_path / "elected")["visits"]
 
-    assert {image["lag"] for _, image in plain} == {"1000000000"}
-    assert {image["lag"] for _, image in elected} == {"2024-01-01 00:00:01"}
+    assert {image["lag"] for _, image in plain} == {1000000000}
+    assert {image["lag"] for _, image in elected} == {"2024-01-01T00:00:01"}
     for images in (plain, elected):
         assert [(image["seen"], image["due"]) for _, image in images] == [
-            (_SEEN_TEXT["a0"], _SEEN_TEXT["a0"]),
-            (_SEEN_TEXT["a1"], _SEEN_TEXT["a1"]),
-            (_SEEN_TEXT["a0"], _DUE_TEXT["a0"]),
-            (_SEEN_TEXT["a1"], _DUE_TEXT["a1"]),
+            (_SEEN_WIRE["a0"], _SEEN_WIRE["a0"]),
+            (_SEEN_WIRE["a1"], _SEEN_WIRE["a1"]),
+            (_SEEN_WIRE["a0"], _DUE_WIRE["a0"]),
+            (_SEEN_WIRE["a1"], _DUE_WIRE["a1"]),
         ]
 
 
@@ -496,8 +500,9 @@ def test_an_unreadable_text_is_itself_in_text_and_null_when_typed(
         played = [event.after or {} for event in playback.events(None, None)]
         snapshot = playback.snapshot(_CHANGE).record_state("visit").to_pylist()
 
+    streamed = [i["due"] for _, i in images if i["record_id"] == "a0"]
+    assert streamed == [_SEEN_WIRE["a0"], "soon", _DUE_WIRE["a0"]]
     shown = [_SEEN_TEXT["a0"], "soon", _DUE_TEXT["a0"]]
-    assert [i["due"] for _, i in images if i["record_id"] == "a0"] == shown
     assert [i["prop__due"] for i in played if i["record_id"] == "a0"] == shown
     assert _log_changes(log)["a0"][1] == {"due": [_SEEN_TEXT["a0"], "soon"]}
     assert _by_visit(fact["fact_due"], "due")["a0"] == [_SEEN_CELL["a0"], ""]

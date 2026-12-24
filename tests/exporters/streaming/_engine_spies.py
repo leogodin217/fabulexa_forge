@@ -26,6 +26,9 @@ if TYPE_CHECKING:
 Row = tuple[object, ...]
 Batches = list[list[Row]]
 
+HISTORY_SCAN = 'SELECT DISTINCT "kind", "property" FROM main."history"'
+"""The leading text of `text_carried_properties`' one scan (the pre-pass)."""
+
 _PLAN_OPERATOR = re.compile(r"│\s*([A-Z][A-Z_]+)\s*│")
 """An operator name in DuckDB's boxed EXPLAIN rendering."""
 

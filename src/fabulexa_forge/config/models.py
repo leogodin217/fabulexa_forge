@@ -10,7 +10,7 @@ import math
 import re
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, time
-from typing import TYPE_CHECKING, Annotated, Literal, TypeAlias
+from typing import TYPE_CHECKING, Annotated, Final, Literal, TypeAlias
 
 from pydantic import (
     AfterValidator,
@@ -28,6 +28,7 @@ from pydantic import (
 from typing_extensions import Self
 
 from fabulexa_forge._sql import (
+    DurationUnit,
     date_parse_denoted_type,
     is_recognized_sql_type,
     validate_date_parse_format,
@@ -183,6 +184,91 @@ class DecimalElection(StrictBaseModel):
         return self
 
 
+class DurationElection(StrictBaseModel):
+    """A length of time in nanoseconds, published as whole units."""
+
+    duration: DurationUnit
+    """The unit; the column renders the nanoseconds divided by it, exactly."""
+
+
+class BoolTexts(StrictBaseModel):
+    """A column's two texts by truth value, matched exactly: case and spaces count."""
+
+    true: str
+    """The text that means TRUE, quoted: YAML reads a bare yes as a boolean.
+    An empty text is a text too."""
+    false: str
+    """The text that means FALSE, quoted, and not the text of TRUE."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def boolean_keys_as_names(cls, data: object) -> object:
+        """Read the keys `true` and `false` as the fields they name.
+
+        YAML gives a bare one as a boolean and a quoted one as a string.
+
+        Args:
+            data: The raw block.
+
+        Returns:
+            The block with every boolean key as its field's name; anything but a
+            mapping unchanged.
+
+        Raises:
+            ValueError: A key is written both bare and quoted.
+        """
+        if not isinstance(data, Mapping):
+            return data
+        named: dict[object, object] = {}
+        for key, value in data.items():
+            name = str(key).lower() if isinstance(key, bool) else key
+            if name in named:
+                raise ValueError(f"names {name} twice, bare and quoted")
+            named[name] = value
+        return named
+
+    @field_validator("true", "false", mode="before")
+    @classmethod
+    def text_is_quoted(cls, value: object, info: ValidationInfo) -> object:
+        """Refuse a text YAML did not read as one.
+
+        Args:
+            value: The field's raw value.
+            info: The validation context, which names the field.
+
+        Returns:
+            The value unchanged.
+
+        Raises:
+            ValueError: The value is no string.
+        """
+        if not isinstance(value, str):
+            raise ValueError(
+                f"the text for {info.field_name} is read as {value!r}, not as a"
+                " text: quote it (YAML reads a bare yes or no as a boolean)"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def texts_differ(self) -> Self:
+        """The two texts are not the same one.
+
+        Raises:
+            ValueError: They are equal.
+        """
+        if self.true == self.false:
+            raise ValueError(f"true and false name the same text {self.true!r}")
+        return self
+
+
+class BoolParseElection(StrictBaseModel):
+    """A text of two values, published as BOOLEAN."""
+
+    bool_parse: BoolTexts
+    """The text of TRUE and the text of FALSE; any other text is refused. A
+    reference is refused too: its values are ids."""
+
+
 class InstantElection(StrictBaseModel):
     """Payload sim-instant declaration: BIGINT ns source, rendered via the anchor through the shared instant-election vocabulary."""  # noqa: E501
 
@@ -327,10 +413,20 @@ RenderElection = (
 """A render-map value: a bare temporal-election literal (structural instant
 shorthand) or one typed election object. Source identity -> RenderElection."""
 
-StreamRenderElection = DecimalElection | JsonKeysElection | InstantElection
-"""A stream `render`-map value: the typed elections that change value *text*
-only — `decimal`, `json_keys`, and the payload `instant` declaration
-(rendered to the pinned temporal text form at the codec seam). It holds no
+PartialElection = DurationElection | BoolParseElection
+"""An election whose source type can hold a value it cannot publish: a length
+that is not a whole number of the unit, a text that is neither of the two."""
+
+SourceRenderElection = RenderElection | PartialElection
+"""A source `render`-map value, of a table or an events source: every
+`RenderElection` form, and `duration` and `bool_parse`, which base does not take."""
+
+StreamRenderElection = (
+    DecimalElection | JsonKeysElection | InstantElection | PartialElection
+)
+"""A stream `render`-map value: the typed elections a stream admits —
+`decimal`, `json_keys`, `duration`, `bool_parse`, and the payload `instant`
+declaration (printed in the form the event's `ts` has). It holds no
 bare structural shorthand, which `KindStream.render` admits beside it for the
 creation instant alone (an event's own instant is `ts`'s separate contract),
 and no `date_parse` (design doc § Streaming attach)."""
@@ -761,6 +857,24 @@ class DecimalSpec(StrictBaseModel):
         return self
 
 
+class DurationSpec(StrictBaseModel):
+    """Dimensional derived spelling of the duration election."""
+
+    from_: str = Field(alias="from")
+    """The grain-surface source column (an integer payload column of nanoseconds)."""
+    unit: DurationUnit
+    """The unit; the column renders the nanoseconds divided by it, exactly."""
+
+
+class BoolParseSpec(StrictBaseModel):
+    """Dimensional derived spelling of the bool_parse election."""
+
+    from_: str = Field(alias="from")
+    """The grain-surface source column (a VARCHAR payload column of two texts)."""
+    texts: BoolTexts
+    """The text of TRUE and the text of FALSE; any other text is refused."""
+
+
 class JsonKeysSpec(JsonKeys):
     """The dimensional `derived` form."""
 
@@ -827,7 +941,7 @@ class ElapsedSpec(StrictBaseModel):
 
 
 class DerivedSpec(StrictBaseModel):
-    """A computed column; exactly one of the eight derivation kinds is set."""
+    """A computed column; exactly one of the ten derivation kinds is set."""
 
     ordinal: OrdinalSpec | None = None
     """Assigns a ROW_NUMBER within a partition ordered by a named column."""
@@ -846,13 +960,23 @@ class DerivedSpec(StrictBaseModel):
     """Numeric precision rendering of a DOUBLE grain-surface column."""
     json_keys: JsonKeysSpec | None = None
     """Key selection and rounding of a VARCHAR JSON grain-surface column."""
+    duration: DurationSpec | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    """Whole-unit rendering of an integer grain-surface column of nanoseconds.
+    Absent = left out of the config's dump."""
+    bool_parse: BoolParseSpec | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    """BOOLEAN rendering of a VARCHAR grain-surface column of two texts.
+    Absent = left out of the config's dump."""
 
     @model_validator(mode="after")
     def exactly_one_derived(self) -> Self:
         """A DerivedSpec sets exactly one derived kind.
 
         Exactly one of ordinal/value_map/timestamp/scd_window/elapsed/
-        date_parse/decimal/json_keys must be set.
+        date_parse/decimal/json_keys/duration/bool_parse must be set.
         """
         set_fields = [
             f
@@ -865,6 +989,8 @@ class DerivedSpec(StrictBaseModel):
                 ("date_parse", self.date_parse),
                 ("decimal", self.decimal),
                 ("json_keys", self.json_keys),
+                ("duration", self.duration),
+                ("bool_parse", self.bool_parse),
             ]
             if v is not None
         ]
@@ -872,7 +998,7 @@ class DerivedSpec(StrictBaseModel):
             raise ValueError(
                 "DerivedSpec must set exactly one of"
                 " ordinal/value_map/timestamp/scd_window/elapsed/date_parse/"
-                "decimal/json_keys; "
+                "decimal/json_keys/duration/bool_parse; "
                 f"got {len(set_fields)}: {set_fields}"
             )
         return self
@@ -1419,19 +1545,91 @@ def _require_distinct_nonempty(value: "Sequence[str] | None", field_name: str) -
         raise ValueError(f"{field_name} entries must be distinct: {duplicates}")
 
 
-def _require_rename_map_valid(value: dict[str, str] | None, field_name: str) -> None:
+def _require_name_or_false(value: object, field_name: str) -> None:
+    """A field an author names or drops: a non-empty string, or the boolean false.
+
+    Read on the raw value, before type coercion: Pydantic alone reads `0` as
+    `Literal[False]`.
+
+    Args:
+        value: The field's raw value.
+        field_name: The field's dotted name, for the error message.
+
+    Raises:
+        ValueError: The value is neither a string nor false, or is the empty
+            string.
+    """
+    if value is False:
+        return
+    if not isinstance(value, str):
+        raise ValueError(
+            f"{field_name} must be a field name, or false to drop the field;"
+            f" got {value!r}"
+        )
+    _require_nonempty_str(value, field_name)
+
+
+class PairRename(StrictBaseModel):
+    """A reference pair's two output names: an any-kind property or a membership member."""  # noqa: E501
+
+    id: str
+    """The id field's output key."""
+    kind: str | Literal[False]
+    """The kind field's output key; False drops it."""
+
+    @field_validator("id")
+    @classmethod
+    def id_is_named(cls, value: str) -> str:
+        """id is non-empty.
+
+        Raises:
+            ValueError: The name is the empty string.
+        """
+        _require_nonempty_str(value, "rename id")
+        return value
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def kind_is_name_or_false(cls, value: object) -> object:
+        """kind is a non-empty string or the boolean false.
+
+        Raises:
+            ValueError: The value is neither a string nor false, or is the
+                empty string.
+        """
+        _require_name_or_false(value, "rename kind")
+        return value
+
+
+def _rename_output_names(target: str | PairRename) -> tuple[str, ...]:
+    """The output names one rename entry writes out.
+
+    Args:
+        target: The entry's value.
+
+    Returns:
+        The string itself; a pair's id name, then its kind name unless dropped.
+    """
+    if isinstance(target, str):
+        return (target,)
+    return (target.id,) if target.kind is False else (target.id, target.kind)
+
+
+def _require_rename_map_valid(
+    value: Mapping[str, str | PairRename] | None, field_name: str
+) -> None:
     """A rename map: when present, non-empty, with distinct output names.
 
     Keys (source column names) are already distinct by dict construction;
-    this additionally enforces that two source columns may not rename to
-    the same output name.
+    this additionally enforces that no output name is written twice, by two
+    source columns or by the two halves of one reference pair.
 
     Args:
         value: The field's value, or None when absent.
         field_name: The field's dotted name, for the error message.
 
     Raises:
-        ValueError: `value` is an empty dict, or two keys share a value.
+        ValueError: `value` is an empty dict, or an output name repeats.
     """
     if value is None:
         return
@@ -1440,9 +1638,10 @@ def _require_rename_map_valid(value: dict[str, str] | None, field_name: str) -> 
     seen: set[str] = set()
     duplicates: list[str] = []
     for target in value.values():
-        if target in seen:
-            duplicates.append(target)
-        seen.add(target)
+        for name in _rename_output_names(target):
+            if name in seen:
+                duplicates.append(name)
+            seen.add(name)
     if duplicates:
         raise ValueError(f"{field_name} values must be distinct: {duplicates}")
 
@@ -1500,9 +1699,10 @@ def _require_records_state(
 
 
 def _require_dict_entries_nonempty(
-    value: dict[str, str] | None, field_name: str
+    value: Mapping[str, str | PairRename] | None, field_name: str
 ) -> None:
-    """A dict field: when present, every key and value is non-empty.
+    """A dict field: when present, every key and string value is non-empty
+    (`PairRename` checks its own names).
 
     Shared by every dict-valued field whose grammar refuses empty keys or
     values on top of `_require_rename_map_valid`'s present-but-empty /
@@ -1616,7 +1816,7 @@ class SourceTableDecl(StrictBaseModel):
     form a set `state` is refused at parse: "`state` selects records; on a
     membership unit select with `where` over element fields" (doc § Validation
     Rules)."""
-    render: "dict[str, RenderElection] | None" = None
+    render: "dict[str, SourceRenderElection] | None" = None
     """Per-column rendering election, keyed by source identity (e.g.
     `created_sim_time`, `prop__error_rate`). A bare temporal literal elects a
     structural instant column (shorthand); a typed election object elects a
@@ -1672,7 +1872,7 @@ class SourceTableDecl(StrictBaseModel):
                 `description` is present and empty or whitespace-only.
                 (Value emptiness / duplication is carried by `PredicateValue`
                 per entry; each `render` entry's own shape is carried by its
-                `RenderElection` model.)
+                `SourceRenderElection` model.)
         """
         _require_nonempty_str(self.name, "SourceTableDecl.name")
         label = f"table {self.name!r}"
@@ -1725,7 +1925,7 @@ class SourceEventSourceDecl(StrictBaseModel):
     the source logs a record's events while it is selected, `create` on
     entering and `destroy` on leaving (state-selection.md). On the `membership` form a
     set `state` is refused at parse, as on SourceTableDecl."""
-    render: "dict[str, RenderElection] | None" = Field(
+    render: "dict[str, SourceRenderElection] | None" = Field(
         default=None, exclude_if=lambda value: value is None
     )
     """Per-property rendering election for this source's `changes` entries,
@@ -2819,8 +3019,8 @@ class KindStream(StrictBaseModel):
     name `created_sim_time`. Absent = not published."""
     render: "dict[str, StreamRenderElection | TemporalRender] | None" = None
     """Per-property value rendering election, keyed by bare property name
-    (a member of `properties`). `decimal` / `json_keys` / `instant` —
-    the text-only typed elections; `date_parse` does not attach (design doc
+    (a member of `properties`). `decimal` / `json_keys` / `instant` /
+    `duration` / `bool_parse`; `date_parse` does not attach (design doc
     § Streaming attach). With the `created_sim_time` field set, that key, and
     no other, takes a bare temporal rendering.
     Absent = default rendering (`timestamp` there)."""
@@ -2843,13 +3043,14 @@ class KindStream(StrictBaseModel):
     ignore: list[str] | None = None
     """Change-scope exclusion by bare property name; mutually exclusive with
     `only`."""
-    rename: dict[str, str] | None = None
+    rename: dict[str, str | PairRename] | None = None
     """Selected bare property name -> after-image output key; also a published
     identity surface's contract column name -> its wire name. Keys are source
     names, never output keys: renaming any-kind `<p>` to `<r>` yields `<r>` /
-    `<r>_kind`, and a key `<p>_kind` is refused."""
+    `<r>_kind`, `{id: <i>, kind: <k>}` yields `<i>` / `<k>` (`kind: false`, the
+    id alone), and a key `<p>_kind` is refused."""
     kind_label: str | None = None
-    """This stream's envelope `kind` value, verbatim, overriding the
+    """This stream's envelope entity value, verbatim, overriding the
     kind_labels / kind-name default. Non-empty when present. Feed
     presentation, not a kind claim — shareable across streams; must not
     equal a different kind's rendered name (business pass)."""
@@ -2973,7 +3174,7 @@ class MembershipStream(StrictBaseModel):
     render: "dict[str, StreamRenderElection] | None" = None
     """Per-field value rendering election, keyed by bare element-schema
     field name (a member of `fields`). `decimal` / `json_keys` /
-    `instant` (the text-only typed elections); a reference field is outside
+    `instant` / `duration` / `bool_parse`; a reference field is outside
     the domain (reference identity is key election's surface). Absent =
     default rendering."""
 
@@ -2983,14 +3184,14 @@ class MembershipStream(StrictBaseModel):
     `origin_number`, or `ref_kind__<p>`; any other key (bare property name,
     element field, `record_id`, ...) is refused. Literals typed by the
     sidecar; entries AND-joined. Absent = every owner's intervals."""
-    rename: dict[str, str] | None = None
-    """Selected bare element-field name -> after-image output key; additionally,
-    a published owner identity surface's contract column name -> that surface's
-    wire name (legality against the published set is a business rule). A
-    reference field's entry renames its expanded `<f>_kind` / `<f>_id`
-    pair in place. The Debezium `event` column is not addressable."""
+    rename: dict[str, str | PairRename] | None = None
+    """Selected bare element-field name, or a published owner identity surface's
+    contract column name (legality is a business rule) -> after-image output key.
+    A reference field's `<r>` yields `<r>_kind` / `<r>_id` in place, and
+    `{id: <i>, kind: <k>}` yields `<k>` / `<i>` (`kind: false`, the id alone); the
+    Debezium `event` column is not addressable."""
     kind_label: str | None = None
-    """This stream's envelope `kind` value (the owner-kind slot), verbatim.
+    """This stream's envelope entity value (the owner-kind slot), verbatim.
     Non-empty when present."""
 
     @model_validator(mode="after")
@@ -3188,6 +3389,45 @@ class KafkaConfig(StrictBaseModel):
         return self
 
 
+_JSONL_FIXED_FIELDS: Final = ("seq", "op", "ts", "key", "after")
+"""The JSONL envelope fields whose names the format fixes; the author-named
+entity field takes none of them."""
+
+
+class StreamEnvelope(StrictBaseModel):
+    """The JSONL envelope's author-named fields."""
+
+    entity: str | Literal[False]
+    """The name of the field that carries the stream's kind label; False drops
+    the field."""
+
+    @field_validator("entity", mode="before")
+    @classmethod
+    def entity_is_name_or_false(cls, value: object) -> object:
+        """entity is a non-empty string or the boolean false.
+
+        Raises:
+            ValueError: The value is neither a string nor false, or is the
+                empty string.
+        """
+        _require_name_or_false(value, "envelope.entity")
+        return value
+
+    @model_validator(mode="after")
+    def entity_name_free(self) -> Self:
+        """A named entity field equals none of the envelope's fixed fields.
+
+        Raises:
+            ValueError: The name is seq, op, ts, key or after.
+        """
+        if self.entity in _JSONL_FIXED_FIELDS:
+            raise ValueError(
+                f"envelope.entity {self.entity!r} is a field the JSONL envelope"
+                f" already has (reserved: {', '.join(_JSONL_FIXED_FIELDS)})"
+            )
+        return self
+
+
 class StreamConfig(StrictBaseModel):
     """Streaming delivery envelope: content and the declared streams."""
 
@@ -3221,10 +3461,14 @@ class StreamConfig(StrictBaseModel):
     rebase / debezium / clock. Inert unless --sink kafka."""
     kind_labels: dict[str, str] | None = None
     """Kind -> domain label, applied at every kind-name-as-value site: the
-    envelope `kind` default, membership `<f>_kind` values, and an any-kind
+    envelope entity default, membership `<f>_kind` values, and an any-kind
     property's `<p>_kind` value. No two keys share a label (parse time);
     kind existence and masquerade-refusal are gated at validation time.
     Absent: verbatim kind names."""
+    envelope: StreamEnvelope | None = None
+    """The run's JSONL envelope naming, one for every stream; absent, the field that
+    carries the kind label has the format's published name, `entity`. Inert under
+    `--fmt debezium`, whose envelope has no such field."""
 
     @model_validator(mode="after")
     def kind_labels_well_formed(self) -> Self:

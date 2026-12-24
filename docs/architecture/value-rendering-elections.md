@@ -3,14 +3,16 @@
 The cross-mode surface for author-elected renderings of payload column
 *values* — numeric precision (`decimal`: DOUBLE → exact `DECIMAL(p, s)`),
 payload sim-instants (`instant`: a BIGINT declared to carry sim-time ns,
-rendered through the temporal-election vocabulary and the anchor), and
-the keys of a JSON payload (`json_keys`: which top-level keys are
-published, and which numeric ones are rounded). Together with the
+rendered through the temporal-election vocabulary and the anchor), the
+keys of a JSON payload (`json_keys`: which top-level keys are
+published, and which numeric ones are rounded), a length of time
+(`duration`: integer nanoseconds → whole days, hours or minutes), and a text
+of two values (`bool_parse`: `yes` / `no` → BOOLEAN). Together with the
 temporal family's structural shorthand and declared parse, the elections
 are declared in one property-first `render:` map on the source and base
-declaration grammars; dimensional declares the numeric pair through its
-derived one-of, and streaming per declared stream (`decimal` /
-`json_keys` / payload `instant` — the text-only forms).
+declaration grammars; dimensional declares them through its derived one-of,
+and streaming per declared stream. Base takes neither `duration` nor
+`bool_parse`.
 Elections are renderings composed **above** the faithful read: the reader
 and the derivations layer serve unrendered values, conformance and the
 corrupters read unrendered values, and one rendering authority per
@@ -19,11 +21,16 @@ election kind keeps every mode byte-identical for the same election.
 **Source:** the election grammar in
 [`config/models.py`](../../src/fabulexa_forge/config/models.py)
 (`RenderElection` and its members `DecimalElection` / `InstantElection` /
-`JsonKeysElection` / `DateParseElection`; `StreamRenderElection`;
-the dimensional spellings `DecimalSpec` / `JsonKeysSpec`); the
+`JsonKeysElection` / `DateParseElection`; `DurationElection` /
+`BoolParseElection`, together `PartialElection`; `SourceRenderElection`;
+`StreamRenderElection`; the dimensional spellings `DecimalSpec` /
+`JsonKeysSpec` / `DurationSpec` / `BoolParseSpec`); the
 rendering authorities in [`_sql.py`](../../src/fabulexa_forge/_sql.py)
-(`render_decimal_expr`, `render_json_keys_expr`, the two registered JSON
-functions, `register_render_functions`). Per-mode
+(`render_decimal_expr`, `render_json_keys_expr`, `render_duration_expr`,
+`render_bool_parse_expr`, the two registered JSON
+functions, `register_render_functions`); what the last two share in every mode, the
+source gates and the notices, in
+[`exporters/partial_elections.py`](../../src/fabulexa_forge/exporters/partial_elections.py). Per-mode
 wiring lives with each mode's own compile code. Examples: the per-mode
 test suites under [`tests/`](../../tests/).
 
@@ -34,7 +41,8 @@ test suites under [`tests/`](../../tests/).
 - **Inputs.** A payload column's values as the faithful read serves them —
   a declared-DOUBLE source for `decimal`, a declared-BIGINT sim-offset
   source for `instant`, a declared-VARCHAR JSON payload for
-  `json_keys`; the resolved `EffectiveAnchor` for `instant`; the
+  `json_keys`, a declared-integer source of nanoseconds for `duration`, a
+  declared-VARCHAR text for `bool_parse`; the resolved `EffectiveAnchor` for `instant`; the
   author's election declarations from the config grammar.
 - **Outputs.** SQL SELECT-list fragments producing the elected
   representation, compiled by the one authority per election kind.
@@ -46,7 +54,7 @@ test suites under [`tests/`](../../tests/).
   comparison functions on the emit's connection at open — the same species
   of connection-scoped setup as the session-zone pin
   ([`reader.md`](reader.md)).
-- **Closed surface.** The election set covers the three value renderings
+- **Closed surface.** The election set covers the five value renderings
   plus the temporal family's spellings only — there is no general "cast
   this column to that type" grammar (§ Rationale).
 
@@ -66,6 +74,8 @@ addressable by its source name). Map values are:
 | `{instant: <temporal election>}` | Payload sim-instant declaration + rendering |
 | `{decimal: [p, s]}` | Numeric precision rendering |
 | `{json_keys: {keep: [<key>, …], round: {<key>: <digits>, …}}}` | The keys of a JSON payload to publish, and to round; either part alone, or both ([`json-keys.md`](json-keys.md)) |
+| `{duration: days}` · `hours` · `minutes` | A length of time in whole units; source, not base |
+| `{bool_parse: {true: "<text>", false: "<text>"}}` | A text of two values as BOOLEAN; source, not base |
 
 One column, one election — YAML key uniqueness makes a conflicting pair
 unrepresentable. Every entry re-renders the projected column **in place**:
@@ -99,8 +109,9 @@ payload properties, never a reference or `join_index`. Each entry passes the
 table sites' source-type gate, and the source joins the declared tables in the
 agreement gate (§ Event-log and after-image reach).
 
-Dimensional keeps its per-column posture: `derived: {decimal: …}` and
-`derived: {json_keys: …}` are members of the derived one-of, siblings
+Dimensional keeps its per-column posture: `derived: {decimal: …}`,
+`derived: {json_keys: …}`, `derived: {duration: {from, unit}}` and
+`derived: {bool_parse: {from, texts: {true, false}}}` are members of the derived one-of, siblings
 of `derived: {timestamp: …}` (which covers the payload-instant case
 there). The cross-mode story: dimensional elects on the column
 declaration, source and base elect on the column key.
@@ -114,10 +125,16 @@ one decimal authority (`render_decimal_expr`).
 |---|---|
 | Source value is a finite float within `DECIMAL(p, s)` range | The value rounded to `s` fraction digits; ties round away from zero |
 | Source value is `NULL` | `NULL` of the output type |
-| Source value overflows `p − s` integer digits | Loud export-time error naming the table, column, and offending value — never a silent `NULL` or saturation |
-| Source value is `NaN` / `±Infinity` | The same loud export-time error — no decimal representation exists |
-| A reconstructed `history` value is no DOUBLE | As `NULL` in a typed column; the text itself in the event log and a stream ([`declared-types.md`](declared-types.md) § Reading a `history` value) |
+| Source value overflows `p − s` integer digits | Loud export-time error naming the table, column, and offending value — never a silent `NULL` or saturation. A stream of a marked bundle sends the text instead (below) |
+| Source value is `NaN` / `±Infinity` | The same: no decimal representation exists |
+| A reconstructed `history` value is no DOUBLE | As `NULL` in a typed column; the text itself in the event log and, a JSON string, in a stream ([`declared-types.md`](declared-types.md) § Reading a `history` value) |
 | Source column's declared type is not DOUBLE — the contract's one floating-point type | Plan-time error; integers and VARCHARs have no precision to elect |
+
+**On a marked bundle a stream goes on.** A value the `DECIMAL` cannot hold (`nan`, `inf`, one with
+too many digits) goes out as its own text, a JSON string, and `stream-value-sent-as-text` counts
+it, as for a length that is not whole units. A table and the event log still fail there, marked or
+not. The one exception is a history fact whose property's column a corrupt run dropped: it shows
+`NULL` ([`dimensional.md`](dimensional.md) § Over a corrupted bundle).
 
 Every mode rounds the `DOUBLE`, never its text: a `history` text is read as a `DOUBLE` first, so
 one value is one number in every mode and at every horizon.
@@ -146,6 +163,98 @@ declares no instant marker for payload properties, and forge does not
 sniff. A wrong assertion renders garbage wallclocks deterministically;
 that is the same trust the `date_parse` format receives.
 
+### The `duration` election
+
+An author assertion that a payload integer column holds a length of time in nanoseconds, and the
+unit to publish it in. The sidecar's `unit: ns` marks instants and lengths alike, so forge cannot
+tell which a column is; the author can.
+
+| Condition | Result |
+|---|---|
+| The value is a whole number of the unit | The value divided by it, `BIGINT`: 1,209,600,000,000,000 ns under `days` is `14`; a negative length divides the same way |
+| `NULL` | `NULL` |
+| The value is not a whole number of the unit | § Inexact and unmatched values |
+| The source is declared no integer type (a DOUBLE, a VARCHAR), or in a source table or a kind stream is a reference | Plan-time error, `DurationSourceIsInteger` |
+| The source is a structural column: `created_sim_time` is an instant | Plan-time error: `DurationSourceIsInteger` in dimensional, `RenderKeyResolves` for a source `render` key |
+
+`days`, `hours` and `minutes` are 86,400, 3,600 and 60 seconds: a length has no calendar, so a
+day under `duration` is 24 hours on the date the clocks change too. The column keeps its name;
+`rename` it if the name says `_ns`. An instant takes `instant`, and the time between two events
+is dimensional's `derived: elapsed`.
+
+```yaml
+# a source table, keyed by the source column
+render: {prop__terms: {duration: days}}
+# a stream, keyed by the bare name
+render: {terms: {duration: days}}
+# a dimensional column
+- {name: terms_days, derived: {duration: {from: prop__terms, unit: days}}}
+```
+
+### The `bool_parse` election
+
+A text column that says yes or no in two words, published as BOOLEAN.
+
+| Condition | Result |
+|---|---|
+| The text equals `true`'s text, or `false`'s | `TRUE`, or `FALSE` |
+| `NULL` | `NULL` |
+| Any other text | § Inexact and unmatched values |
+| One side missing, or both naming one text | Refused at load |
+| A text that is not quoted | Refused at load, with "quote it": YAML reads a bare `yes` or `no` as a boolean |
+| The source is not declared VARCHAR, or in a source table or a kind stream is a reference | Plan-time error, `BoolParseSourceIsVarchar` |
+| The source is a structural column | Plan-time error, as under `duration` |
+
+The match is exact: `YES` and `" yes"` are not `yes`. A looser match would mend a defect a corrupt
+run injected.
+
+```yaml
+render: {prop__back_ordered: {bool_parse: {true: "yes", false: "no"}}}   # source
+render: {back_ordered: {bool_parse: {true: "yes", false: "no"}}}         # stream
+# dimensional
+- {name: back_ordered, derived: {bool_parse: {from: prop__back_ordered, texts: {true: "yes", false: "no"}}}}
+```
+
+`value_map` to `true` / `false` does something else: it delivers a text, and it turns a value it
+does not list into NULL with no notice.
+
+### Inexact and unmatched values
+
+`duration` and `bool_parse` can meet a value of the right type that they cannot publish: a length
+of 25 hours under `days`, a third word. Both follow one rule per place:
+
+| Place | Unmarked bundle | Marked bundle (`forge_corruption`) |
+|---|---|---|
+| a source table, a dimensional column | the export fails, naming the table, the column and the value | `NULL`, counted by one `duration-not-whole` or `bool-text-unmatched` notice per column |
+| a stream | refused before the first event, so nothing is written | the source text, a JSON string (`"90000000000000"`, `"Usd"`), counted by `stream-value-sent-as-text` |
+| the event log's `changes` | the export fails | the source text |
+
+On an unmarked bundle such a value means the config is wrong (the unit, or a text it does not
+know), so it is an error, `DurationNotWhole` or `BoolTextUnmatched`:
+
+`column 'amount' on 'invoice': value 5000 ns is not a whole number of days`
+
+`column 'status' on 'team': value 'forming' is neither 'active' nor 'closed'`
+
+On a marked bundle it may be the defect, and the export goes on. The bare number of nanoseconds
+in a column of days would read as that many days, so a stream sends the string: a consumer that
+checks types can tell it from a number of days. A marked bundle whose second invoice has terms of 25 hours and the currency
+`Usd`, streamed under `terms: {duration: days}` and
+`currency: {bool_parse: {true: "USD", false: "EUR"}}`:
+
+```json
+{"seq":1,"op":"c","ts":"2024-01-02T00:00:00+00:00","entity":"invoice","key":{"record_id":"i001"},"after":{"record_id":"i001","currency":true,"terms":14}}
+{"seq":2,"op":"c","ts":"2024-01-03T00:00:00+00:00","entity":"invoice","key":{"record_id":"i002"},"after":{"record_id":"i002","currency":"Usd","terms":"90000000000000"}}
+```
+
+A source table over the same bundle has NULL in both cells of `i002`, and the log its texts:
+
+`notice: table 'invoices' column 'terms': 1 value(s) of invoice.terms are not a whole number of days, so they render NULL. The event log and a stream carry the nanoseconds`
+
+A `history` text that is no integer at all is NULL in a table too, but `history-value-uncastable`
+counts it and `duration-not-whole` does not ([`declared-types.md`](declared-types.md) § Reading a
+`history` value). No value is counted twice.
+
 ### The `json_keys` election
 
 One election on a JSON payload column, with two optional parts: `keep` names the top-level
@@ -160,7 +269,9 @@ keys to publish, `round` the numeric ones to show at a declared number of fracti
 
 One rendering authority per election kind: every mode compiles the same
 election to the same expression, so the same emit + config renders
-byte-identically in every mode that attaches it. `decimal` and
+to the same value in every mode that attaches it: one table cell byte for byte across the
+table modes, and on a stream the same number, boolean or instant as JSON spells it. `decimal`,
+`duration`, `bool_parse` and
 `json_keys` are pure value functions (no tzdata qualifier) — the
 registered JSON functions are pure functions of their arguments, so
 routing through them changes nothing in the determinism statement;
@@ -169,30 +280,32 @@ routing through them changes nothing in the determinism statement;
 ### Streaming attach
 
 A declared stream's `render:` map accepts `decimal`, `json_keys`,
-and payload `instant` entries keyed by the stream's bare property (or
+`duration`, `bool_parse` and payload `instant` entries keyed by the stream's bare property (or
 membership field) names.
 
 | Site | Rendering |
 |---|---|
-| After-image entry of an elected property (`c` / `u`, `join` / `leave`) | The elected text form — the decimal string with `s` fraction digits, the payload's published keys, or the pinned temporal text of the anchor-rendered instant — in place of the raw codec string |
+| After-image entry of an elected property (`c` / `u` / `r`, `join` / `leave`) | The elected value: `decimal` a JSON number with `s` fraction digits, `duration` a whole number, `bool_parse` `true` / `false`, `json_keys` the payload's published keys as a string, `instant` a string in the form `ts` has ([`streaming.md`](streaming.md) § Values on the wire) |
 | `d` tombstone | Unaffected — carries no after-image |
-| Debezium value schema | Unaffected — elected entries remain string-typed by codec; the election changes value text only |
+| Debezium value schema | The election's type: `float64` for `decimal`, `int64` for `duration`, `boolean` for `bool_parse`, `string` for `json_keys` and `instant` |
 | Message key, merge order, `seq`, `ts` | Unaffected — identity is key election's, ordering is raw sim-time's, and `ts` remains the event's own separate rendering contract |
 
-The authorities apply at the codec seam — the fold's output values stay raw:
-`decimal` applies to the after-image entry's codec string cast back to
-its declared `DOUBLE` type (exact — the codec round-trips float64
-values), `json_keys` to the payload string directly (it is already
-the payload's own text), and `instant` to the codec string cast back to
-its declared `BIGINT` type, rendered through the shared wallclock
-renderer and pinned to the writers' temporal text form — the same pinned
-text the event log's `changes` entries carry (§ Event-log and
-after-image reach). All compile through the shared authorities in
-the stream's SQL pipeline — the post-fold SELECT that assembles
-after-images — so payload assembly receives already-elected text and no
-mode carries a second rounding or temporal-text implementation. The
-elected text is therefore identical to the table modes' render of the
-same value. The stream also hands the fold the keys its `json_keys.keep`
+The authorities apply in the post-fold SELECT that feeds the after-image
+assembly — the fold's output values stay raw text. There
+`decimal` applies to that text read back as its declared `DOUBLE`
+(exact — the text round-trips float64
+values), `duration` to it read as its declared integer type, `json_keys` and
+`bool_parse` to the text itself, and `instant` to it read as
+its declared `BIGINT`, rendered through the shared wallclock
+renderer and spelled as the event's `ts` is
+([`temporal-elections.md`](temporal-elections.md) § An instant on a stream). The
+event log's `changes` entries keep the writers' spelling, with a space (§ Event-log and
+after-image reach). No
+mode carries a second rounding or division, so the
+elected value equals the table modes' render of the
+same value. A text the election's source type cannot read goes out as that text, a JSON string. So
+does, on a marked bundle, a value the election cannot publish: one a `DECIMAL` cannot hold, a
+length that is not whole units, a text that is neither of `bool_parse`'s two. The stream also hands the fold the keys its `json_keys.keep`
 entries publish, which is what its `u` events are decided on
 ([`json-keys.md`](json-keys.md) § A change to a left-out key is not a change).
 
@@ -201,7 +314,7 @@ anchorless invocation (`TemporalRenderRequiresAnchor`), never falls back
 to raw integers. `date_parse` does not attach to streaming (§ Boundaries). The bare
 structural shorthand attaches at one key: `created_sim_time`, on a kind stream that
 publishes the record's creation instant ([`streaming.md`](streaming.md) § The record's
-creation instant), rendered and pinned as an `instant` entry is.
+creation instant), rendered and spelled as an `instant` entry is.
 
 ### Event-log and after-image reach (source mode)
 
@@ -232,8 +345,8 @@ the declared price of not auditing the property. A kind audited with no
 declared table renders raw codec text unless a source elects
 ([`source.md`](source.md) § The event log — one rendering per property).
 
-**Every election kind reaches the log.** `decimal` and `json_keys`
-entries carry the elected text; an `instant` or `date_parse` election
+**Every election kind reaches the log.** `decimal`, `json_keys`, `duration` and `bool_parse`
+entries carry the elected value's text (`"14"`, `"true"`); an `instant` or `date_parse` election
 renders its `changes` entries as the elected temporal value's text.
 In-JSON temporal text is pinned to the same per-type forms the writers
 pin for CSV ([`writers.md`](writers.md) § Pinned text forms). Naive
@@ -287,17 +400,19 @@ real underlying change.
 3. **One rendering authority per election kind.** `decimal` compiles
    through `render_decimal_expr`, `json_keys` through
    `render_json_keys_expr` (the registered function its one
-   implementation), payload `instant` through the shared
+   implementation), `duration` through `render_duration_expr`, `bool_parse`
+   through `render_bool_parse_expr`, payload `instant` through the shared
    `render_anchor_temporal_expr` — no mode carries a second
-   implementation, and the elected text is identical at every attach
-   site: table column, `changes` entry, streaming after-image.
+   implementation, and the elected value is the same at every attach
+   site: table column, `changes` entry, streaming after-image. A stream spells an instant as its `ts`
+   is spelled; the tables and the log as the writers do.
 4. **Rendering never moves an event set or an order.** Changeset membership,
    `update` suppression, and audit `id` numbering compare unrendered values;
    row ordering is over raw sim-time keys and identity. How a value is shown
    can never create, suppress, renumber, or reorder a row. `json_keys.keep`
    is the one election that decides content: it removes the events and
    versions of left-out keys, and reorders nothing.
-5. **Determinism.** `decimal` and `json_keys` are pure value
+5. **Determinism.** `decimal`, `json_keys`, `duration` and `bool_parse` are pure value
    functions of their inputs; `instant` inherits the temporal family's
    determinism statement.
 6. **Above the faithful read.** The reader's read surfaces, the
@@ -314,13 +429,17 @@ real underlying change.
 | `DecimalSourceIsDouble` | A `decimal` election's source column carries a declared DOUBLE type | `"render key '{column}' on '{table}': decimal rendering requires a DOUBLE source (got {type})"` |
 | `InstantSourceIsBigint` | An `instant` election's source column carries a declared BIGINT type | `"render key '{column}' on '{table}': instant rendering requires a BIGINT sim-time source (got {type})"` |
 | `TemporalRenderRequiresAnchor` | Payload `instant` elections belong to the explicitly-elected instant set the rule covers ([`temporal-elections.md`](temporal-elections.md) § Validation Rules) | The rule's message |
-| `JsonKeysSourceIsVarchar` | A `json_keys` election's source column carries a declared VARCHAR type | `"render key '{column}' on '{table}': json_keys requires a VARCHAR JSON column (got {type})"` |
+| `JsonKeysSourceIsVarchar` | A `json_keys` election's source column carries a declared VARCHAR type; in a source table and a kind stream, not a reference, whose cells are keys (the message then says `got a reference`) | `"render key '{column}' on '{table}': json_keys requires a VARCHAR JSON column (got {type})"` |
+| `DurationSourceIsInteger` | A `duration` election's source is a payload column of a declared integer type; in a source table and a kind stream, not a reference | `"render key '{column}' on '{table}': duration rendering requires an integer payload column of nanoseconds (got {type})"` |
+| `BoolParseSourceIsVarchar` | A `bool_parse` election's source is a payload column declared VARCHAR; in a source table and a kind stream, not a reference | `"render key '{column}' on '{table}': bool_parse rendering requires a VARCHAR payload column of two texts (got {type})"` |
+| `DurationNotWhole` / `BoolTextUnmatched` | Unmarked bundle: every value the output shows is a whole number of the unit, or one of the two texts. In a table from the SQL that renders it; in a stream before the first event | `"column '{column}' on '{table}': value {ns} ns is not a whole number of {unit}"`; `"column '{column}' on '{table}': value '{text}' is neither '{true}' nor '{false}'"` |
+| `duration-not-whole` / `bool-text-unmatched` (notices) | Marked bundle: the same check; one notice per table column with the count of NULLs, after the `history-value-uncastable` ones and before any data | `"table '{table}' column '{column}': {n} value(s) of {kind}.{property} are not a whole number of {unit}, so they render NULL. The event log and a stream carry the nanoseconds"`; `"… are neither '{true}' nor '{false}', so they render NULL. The event log and a stream carry the text"`. Over a history fact whose property's column a corrupt run dropped, neither place shows the property, so the message ends `The bundle's history holds the nanoseconds` or `The bundle's history holds the text` |
 | Slice-only refusal | An elected source column is not `slice_only` ([`slice-only.md`](slice-only.md)) | The surface's per-mode messages |
-| Export-time overflow guard | In-SQL, per the decimal authority: overflow / NaN / infinity | `"column '{column}' on '{table}': value {value} does not fit DECIMAL({p},{s})"` |
+| Export-time overflow guard | In-SQL, per the decimal authority: overflow / NaN / infinity. Not in a stream of a marked bundle, which sends the text (§ The `decimal` election) | `"column '{column}' on '{table}': value {value} does not fit DECIMAL({p},{s})"` |
 | Export-time payload guards | In-SQL, per the JSON authority: a payload that is no JSON object, and a rounded key that is no number, occurs twice or is too long | What each message may show: [`json-keys.md`](json-keys.md) § What an error may show |
 
 The parse-time (Pydantic) validators — decimal bounds, the
-`json_keys` shape — live on the election models in
+`json_keys` shape, the `duration` unit, the two texts of a `bool_parse` — live on the election models in
 [`config/models.py`](../../src/fabulexa_forge/config/models.py). The
 source-type gates cover every attach point of their election, not the
 render-key form alone: the dimensional `derived` spellings check the
@@ -403,12 +522,19 @@ authority a single cast-shaped expression instead of a hand-rolled
 rounding pipeline, and float64 sources make the tie case vanishingly
 rare (only exact binary halves tie).
 
-**Streaming gets the text-only elections.** A stream render entry can
-change value *text*, which is exactly what a codec surface can carry —
-`decimal`, `json_keys`, and the payload `instant` all qualify,
-because the `changes` entries already pin an elected instant to a text
-form and the streaming after-image carries that same pinned text. What
-stays excluded is what the codec cannot carry or already owns: the
+**Whole units or nothing.** A length under `duration` is exact. Rounding would invent a
+value and truncating would lose one silently; a fraction (`0.0416` days) says less than the
+nanoseconds did. An author with uneven lengths elects a smaller unit.
+
+**`duration` and `bool_parse` refuse a clean bundle and not a corrupted one.** On a clean bundle a
+value they cannot publish means the config is wrong, so the export stops. On a corrupted one it
+may be the injected defect, so the export goes on and a notice counts it. The `forge_corruption`
+mark in `base.json` tells the two apart, as it does for a missing column.
+
+**Streaming gets the elections JSON can carry.** `decimal`, `duration` and `bool_parse`
+have a JSON value of their own, `json_keys` a text, and an instant the text form
+`ts` already has. What
+stays excluded is what the wire cannot carry or already owns: the
 event instant's rendering is `ts`'s separate contract (the bare
 shorthand addresses the record's creation instant and nothing else on a
 stream), and `date_parse` re-reads a
@@ -434,7 +560,9 @@ contract is external and vendored, and this surface reads it as-is.
 
 ## Boundaries
 
-- **No general cast surface.** Integer sources, VARCHAR-to-number
+- **Base takes neither `duration` nor `bool_parse`.** Its `render` entries refuse both at load,
+  so a length in a base export is nanoseconds.
+- **No general cast surface.** Other integer renderings, VARCHAR-to-number
   parses, and free-form type changes stay outside the election set.
 - **No streaming `date_parse`** — the payload `instant` election attaches per
   stream, and the structural shorthand at `created_sim_time` alone (§ Streaming

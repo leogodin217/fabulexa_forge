@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
-    from fabulexa_forge.config.models import JsonKeys, RenderElection
+    from fabulexa_forge.config.models import JsonKeys, SourceRenderElection
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
@@ -35,7 +35,7 @@ from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
 
 def kept_keys_by_property(
-    elections: "Iterable[tuple[str, RenderElection]]",
+    elections: "Iterable[tuple[str, SourceRenderElection]]",
 ) -> dict[str, tuple[str, ...]]:
     """The properties a resolved render map publishes under `keep`.
 
@@ -124,7 +124,7 @@ def render_map_reads(
     sidecar: "Sidecar",
     output_table: str,
     source_table: str,
-    elections: "Iterable[tuple[str, RenderElection]]",
+    elections: "Iterable[tuple[str, SourceRenderElection]]",
 ) -> list[JsonKeysRead]:
     """The reads of one resolved render map.
 

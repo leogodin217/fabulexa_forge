@@ -202,12 +202,13 @@ def test_no_raw_after_image_carries_an_ordinal(
     """The raw after-image every `c`/`u` row builds, before output re-keying
     drops unpublished entries, names neither ordinal: the fold's after-image
     starts past ROW_STATE_EVENT_COLUMNS, on the plain and the copy-ranked
-    fold alike."""
+    fold alike. The identity entry is no part of it: re-keying takes that from
+    the row's identity values."""
     recorder = RawAfterImageKeys()
     monkeypatch.setattr(engine, "_apply_output_columns", recorder)
     for name in ("collide_o01", "copy_then_collide_o01"):
         assert head_events(bundles[name], stream_config((_STATE,)), None, None)
-    assert recorder.keys == {"record_id", f"prop__{_STATE}"}
+    assert recorder.keys == {f"prop__{_STATE}"}
 
 
 def test_stream_event_fields_are_unchanged() -> None:
@@ -232,7 +233,7 @@ def test_projection_adds_no_event(bundles: dict[str, Path]) -> None:
     """Decision 19: over the `run__fulfilment` tie, projecting
     `run__fulfilment` too yields the same events (op, record, instant, seq)
     as projecting `state__fulfilment` alone; the tie's last sub-event carries
-    the winner (`0`, the least value)."""
+    the winner (the number 0, the least value)."""
     narrow = head_events(bundles["run_tie_o03"], stream_config((_STATE,)), None, None)
     wide = head_events(
         bundles["run_tie_o03"], stream_config((_STATE, _RUN)), None, None
@@ -243,7 +244,7 @@ def test_projection_adds_no_event(bundles: dict[str, Path]) -> None:
     o03_at_20 = [
         e.after for e in wide if e.record_id == "o03" and e.event_sim_time == 20
     ]
-    assert [(after or {}).get(_RUN) for after in o03_at_20][-1] == "0"
+    assert [(after or {}).get(_RUN) for after in o03_at_20][-1] == 0
 
 
 def test_copies_stream_contiguously(bundles: dict[str, Path], tmp_path: Path) -> None:

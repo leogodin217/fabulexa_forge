@@ -10,11 +10,12 @@ and has no shipped oracle, so it is exercised in `test_jsonl.py` /
 `value_schema_for`'s table-identity cases including the (topic, leaf)
 schema keying, `value_schemas`' run-level enumeration (one key per declared
 stream, agreeing key-for-key with the per-event answer), the resolve-time gates (self-vetting, anchor/config
-requirements), and render purity.
+requirements), the envelope's entity field, and render purity.
 """
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Literal
 
 import pytest
@@ -25,6 +26,7 @@ from fabulexa_forge.config.models import (
     DebeziumConfig,
     DebeziumSourceIdentity,
     StreamConfig,
+    StreamEnvelope,
 )
 from fabulexa_forge.errors import ExportError, PredicateValueOutsideDomain
 from fabulexa_forge.exporters.streaming.debezium import rebased_epoch_ms
@@ -197,6 +199,106 @@ class TestByteParity:
             assert len(topic_events) == len(topic_lines)
             for event, line in zip(topic_events, topic_lines):
                 assert render.render_bytes(event) == line
+
+
+# ---------------------------------------------------------------------------
+# envelope — the JSONL entity field, on every sink's line
+# ---------------------------------------------------------------------------
+
+
+def _entity_config(envelope: StreamEnvelope | None) -> StreamConfig:
+    """Three streams, one per source of the entity value: a `kind_label`, a
+    `kind_labels` entry, and the bare kind name."""
+    room = kind_stream("patients", "room", ["status"])
+    return StreamConfig(
+        content="state-changes",
+        streams=[
+            room.model_copy(update={"kind_label": "ward_room"}),
+            kind_stream("rooms", "room", ["status"]),
+            kind_stream("widgets", "van", ["count"]),
+        ],
+        kind_labels={"room": "chamber"},
+        debezium=_debezium_config(),
+        envelope=envelope,
+    )
+
+
+def _file_and_stdout(
+    emit_dir: "Path",
+    out_dir: "Path",
+    config: StreamConfig,
+    fmt: Literal["jsonl", "debezium"],
+    capsys: "pytest.CaptureFixture[str]",
+) -> tuple[dict[str, bytes], str]:
+    """One export's file-sink bytes by file name, and its stdout-sink text."""
+    out_dir.mkdir()
+    capsys.readouterr()
+    with open_emit(emit_dir) as emit:
+        stream_export(
+            emit, config, fmt, "file", out_dir, make_anchor(), discard_notice_sink
+        )
+        stream_export(
+            emit, config, fmt, "stdout", None, make_anchor(), discard_notice_sink
+        )
+    files = {path.name: path.read_bytes() for path in sorted(out_dir.iterdir())}
+    return files, capsys.readouterr().out
+
+
+class TestEnvelopeEntityField:
+    @pytest.mark.parametrize(
+        ("envelope", "field"),
+        [
+            (None, "entity"),
+            (StreamEnvelope(entity="object_type"), "object_type"),
+            (StreamEnvelope(entity=False), None),
+        ],
+        ids=["absent", "named", "dropped"],
+    )
+    def test_file_and_stdout_lines_carry_the_field(
+        self,
+        tmp_path: "Path",
+        capsys: "pytest.CaptureFixture[str]",
+        envelope: StreamEnvelope | None,
+        field: str | None,
+    ) -> None:
+        """The field stands between ts and key under the resolved name, or is
+        absent, on both line sinks; its value is the stream's kind label."""
+        emit_dir = build_full_scenario(tmp_path)
+        files, stdout = _file_and_stdout(
+            emit_dir, tmp_path / "out", _entity_config(envelope), "jsonl", capsys
+        )
+        expected = ["seq", "op", "ts", "key", "after"]
+        if field is not None:
+            expected.insert(3, field)
+        labels = {"patients": "ward_room", "rooms": "chamber", "widgets": "van"}
+        assert set(files) == {f"{topic}.jsonl" for topic in labels}
+        for topic, label in labels.items():
+            lines = [json.loads(ln) for ln in files[f"{topic}.jsonl"].splitlines()]
+            assert lines
+            assert all(list(line) == expected for line in lines)
+            if field is not None:
+                assert {line[field] for line in lines} == {label}
+        in_files = [ln for raw in files.values() for ln in raw.decode().splitlines()]
+        assert sorted(stdout.splitlines()) == sorted(in_files)
+
+    @pytest.mark.parametrize("entity", ["object_type", False])
+    def test_debezium_bytes_do_not_move(
+        self,
+        tmp_path: "Path",
+        capsys: "pytest.CaptureFixture[str]",
+        entity: "str | Literal[False]",
+    ) -> None:
+        """Debezium output is byte-identical with and without the block."""
+        emit_dir = build_full_scenario(tmp_path)
+        without = _file_and_stdout(
+            emit_dir, tmp_path / "without", _entity_config(None), "debezium", capsys
+        )
+        declared = _entity_config(StreamEnvelope(entity=entity))
+        with_block = _file_and_stdout(
+            emit_dir, tmp_path / "with", declared, "debezium", capsys
+        )
+        assert without[1]
+        assert with_block == without
 
 
 # ---------------------------------------------------------------------------

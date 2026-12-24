@@ -5,6 +5,8 @@
 - `unreadable_properties` names exactly the pairs holding such a text at any
   instant, never a NULL, a leniently read text or a VARCHAR property, and
   reads nothing when no tracked property has another type.
+- `text_carried_properties` names the same pairs and, on a marked bundle, those
+  holding a text that is not the type's own.
 - `build_unreadable_ids_sql` gives the records whose value in force at an
   instant is one.
 """
@@ -16,6 +18,7 @@ from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
+from _support.corrupted_marker import mark_bundle
 from _support.edited_emit import execute_recounted
 from _support.emit_rows import history_row, structural_row
 from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
@@ -27,7 +30,11 @@ from _support.typed_places import (
 from _support.typed_world import CHANGED_AT, DAY_NS, TYPED_SLICE_AT
 from recipes._recipe_fixture import build_recipe_emit
 
-from fabulexa_forge.derivations import require_single_branch, unreadable_properties
+from fabulexa_forge.derivations import (
+    require_single_branch,
+    text_carried_properties,
+    unreadable_properties,
+)
 from fabulexa_forge.derivations.unreadable_history import build_unreadable_ids_sql
 from fabulexa_forge.reader.emit import Emit, open_emit
 from fabulexa_forge.reader.errors import SidecarStructureError
@@ -191,6 +198,31 @@ def test_type_that_is_no_type_name_is_refused(tmp_path: Path) -> None:
 
     assert bad_type in str(scanned.value)
     assert bad_type in str(selected.value)
+
+
+@pytest.mark.nonconformant_emit(
+    checks={"C6"},
+    reason="numbers and booleans spelled as their types do not write them",
+)
+def test_untidy_text_is_carried_as_text_on_a_marked_bundle_only(tmp_path: Path) -> None:
+    """A padded number and an upper-case boolean read as their type, so only a
+    marked bundle, held to the type's own text, names them; a text no BIGINT
+    reads is named on both."""
+    bundle = write_world(
+        tmp_path,
+        {
+            ("g0", "qty", CHANGED_AT): "twelve",
+            ("g1", "price", CHANGED_AT): " 7",
+            ("g2", "ok", CHANGED_AT): "TRUE",
+        },
+    )
+    with open_emit(bundle) as emit:
+        unmarked = text_carried_properties(emit, "trunk")
+    with open_emit(mark_bundle(bundle)) as emit:
+        marked = text_carried_properties(emit, "trunk")
+
+    assert unmarked == {("gadget", "qty")}
+    assert marked == {("gadget", "qty"), ("gadget", "price"), ("gadget", "ok")}
 
 
 # ---------------------------------------------------------------------------

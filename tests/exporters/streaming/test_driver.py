@@ -939,7 +939,9 @@ class TestKafkaJsonlRenderValue:
         from fabulexa_forge.exporters.streaming.jsonl import render_jsonl_object
 
         for event in events:
-            expected = encode_pinned(render_jsonl_object(event)).encode("utf-8")
+            expected = encode_pinned(render_jsonl_object(event, "entity")).encode(
+                "utf-8"
+            )
             assert render_value(event) == expected
 
     def test_topic_set_matches_build_topic_set(self, tmp_path: Path) -> None:

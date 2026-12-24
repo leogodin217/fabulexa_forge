@@ -43,8 +43,8 @@ def test_open_updates_stream_at_t1_and_t2(tmp_path: Path) -> None:
         for event in events
         if event.op == "u"
     ] == [
-        ("s01", 20 * MINUTE, {"record_id": "s01", "capacity__open": "true"}),
-        ("s01", 60 * MINUTE, {"record_id": "s01", "capacity__open": "false"}),
+        ("s01", 20 * MINUTE, {"record_id": "s01", "capacity__open": True}),
+        ("s01", 60 * MINUTE, {"record_id": "s01", "capacity__open": False}),
     ]
 
 
@@ -68,18 +68,18 @@ def test_waiter_joins_carry_acquired_delay(tmp_path: Path) -> None:
     assert [event.after for event in events if event.op == "join"] == [
         {
             "record_id": "q01",
-            "join_index": "0",
+            "join_index": 0,
             "subject_kind": "patient",
             "subject_id": "p01",
-            "priority": "0",
-            "acquired_delay": str(5 * MINUTE),
+            "priority": 0,
+            "acquired_delay": 5 * MINUTE,
         },
         {
             "record_id": "q01",
-            "join_index": "1",
+            "join_index": 1,
             "subject_kind": "patient",
             "subject_id": "p02",
-            "priority": "0",
-            "acquired_delay": "0",
+            "priority": 0,
+            "acquired_delay": 0,
         },
     ]

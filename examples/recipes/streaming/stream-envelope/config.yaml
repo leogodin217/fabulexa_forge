@@ -1,0 +1,43 @@
+# Recipe: streaming / stream-envelope
+# ============================================================
+# Name the envelope field that says what a message is about.
+#
+# Every JSONL message carries, beside `seq`, `op`, `ts`, `key` and `after`, one
+# field with the kind of record it is about. It is called `entity` unless you
+# name it:
+#
+#   envelope: {entity: record_type}
+#
+# The name is one per run, not per stream: on stdout the topics share one
+# output, so every line has one shape. It cannot be a name the envelope already
+# has (`seq`, `op`, `ts`, `key`, `after`).
+#
+# `envelope: {entity: false}` leaves the field out. That suits a consumer that
+# reads one topic at a time, where the field never changes.
+#
+# Only the field's name moves here. Its value is the kind's name, which
+# `kind_labels` and `kind_label` change (see kind-vocabulary). A Debezium
+# message has no such field.
+#
+# Fixture world (recipe emit):
+#   records__doctor:  d001, created before day 1
+#   records__patient: p001 pending day 1, active day 2, discharged day 3
+#                     p002 pending day 2
+#
+# Output (two topics, one global seq):
+#   doctor.jsonl   seq 1     record_type doctor
+#   patient.jsonl  seq 2-5   record_type patient
+#   no message has an `entity` field
+
+content: state-changes
+
+envelope:
+  entity: record_type
+
+streams:
+  - name: patient
+    kind: patient
+    properties: [status]
+  - name: doctor
+    kind: doctor
+    properties: [name]

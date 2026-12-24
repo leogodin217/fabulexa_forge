@@ -6,6 +6,7 @@ parses successfully — the invariants are tested, not the library.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -13,26 +14,31 @@ import yaml
 from pydantic import ValidationError
 
 from exporters.companion._fixtures import titled_config
-from fabulexa_forge.config.loader import load_export_config
+from fabulexa_forge.config.loader import load_export_config, load_yaml_mapping
 from fabulexa_forge.config.models import (
+    BoolParseElection,
+    BoolTexts,
     ColumnDecl,
     DateParseElection,
     DateParseSpec,
     DecimalSpec,
     DerivedSpec,
     DimensionalConfig,
+    DurationElection,
     ElapsedSpec,
     ExcludeDecl,
     ExportConfig,
     FkClause,
     IncrementalConfig,
     JsonKeysSpec,
+    KindStream,
     LookupClause,
     PathHop,
     RebaseConfig,
     RenameEntry,
     ScdWindowSpec,
     SourceDecl,
+    SourceEventSourceDecl,
     SourceTableDecl,
     StrictBaseModel,
     TableDecl,
@@ -514,6 +520,178 @@ def test_json_keys_spec_digits_out_of_range_rejects() -> None:
         JsonKeysSpec.model_validate(
             {"from": "prop__payload", "round": {"discount": 13}}
         )
+
+
+# ---------------------------------------------------------------------------
+# duration: the `render` form and derived: duration
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("unit", ["days", "hours", "minutes"])
+def test_duration_loads_on_every_source_surface(unit: str) -> None:
+    """A source table's and an events source's `render` take `{duration: <unit>}`,
+    and `derived: duration` takes a source column and the unit."""
+    entry = {"duration": unit}
+    table = SourceTableDecl.model_validate(
+        {"name": "orders", "kind": "order", "render": {"prop__terms": entry}}
+    )
+    events = SourceEventSourceDecl.model_validate(
+        {"kind": "order", "render": {"terms": entry}}
+    )
+    derived = DerivedSpec.model_validate(
+        {"duration": {"from": "prop__terms", "unit": unit}}
+    )
+
+    assert table.render == {"prop__terms": DurationElection.model_validate(entry)}
+    assert events.render == {"terms": DurationElection.model_validate(entry)}
+    assert derived.duration is not None
+    assert (derived.duration.from_, derived.duration.unit) == ("prop__terms", unit)
+
+
+@pytest.mark.parametrize(
+    ("spec", "field"),
+    [
+        pytest.param({"from": "prop__terms"}, "unit", id="no-unit"),
+        pytest.param({"unit": "days"}, "from", id="no-source"),
+        pytest.param({"from": "prop__terms", "unit": "seconds"}, "unit", id="seconds"),
+        pytest.param({"from": "prop__terms", "unit": "days", "as": 1}, "as", id="more"),
+    ],
+)
+def test_derived_duration_refuses_a_malformed_spec(
+    spec: dict[str, object], field: str
+) -> None:
+    """A missing source or unit, a unit outside the three, and an unknown field
+    are refused at load, the error naming the field."""
+    with pytest.raises(ValidationError, match=rf"(?m)^duration\.{field}$"):
+        DerivedSpec.model_validate({"duration": spec})
+
+
+@pytest.mark.parametrize("entry", [{"duration": "seconds"}, {"duration": None}, {}])
+def test_render_duration_refuses_a_malformed_entry(entry: dict[str, object]) -> None:
+    """A unit outside the three, an empty one and an empty entry are refused at
+    load, the error naming the column."""
+    with pytest.raises(ValidationError, match=r"(?m)^render\.prop__terms"):
+        SourceTableDecl.model_validate(
+            {"name": "orders", "kind": "order", "render": {"prop__terms": entry}}
+        )
+
+
+def test_absent_duration_is_left_out_of_the_dump() -> None:
+    """A column that elects no duration dumps without the key, so the manifest
+    and the drip fingerprint of its config do not name it."""
+    spec = DerivedSpec.model_validate(
+        {"decimal": {"from": "prop__amount", "as": [4, 3]}}
+    )
+    assert "duration" not in spec.model_dump(mode="json")
+
+
+def test_derived_duration_excludes_another_kind() -> None:
+    """duration + decimal combination raises."""
+    with pytest.raises(ValidationError, match="must set exactly one of"):
+        DerivedSpec.model_validate(
+            {
+                "duration": {"from": "prop__terms", "unit": "days"},
+                "decimal": {"from": "prop__amount", "as": [4, 3]},
+            }
+        )
+
+
+# ---------------------------------------------------------------------------
+# bool_parse: the `render` form and derived: bool_parse
+# ---------------------------------------------------------------------------
+
+
+def _bool_parse_from_yaml(texts: str) -> tuple[BoolTexts, ...]:
+    """The two texts as a source table, an events source, a kind stream and a
+    `derived` column load them from YAML."""
+    entry = f"{{bool_parse: {texts}}}"
+    table = _from_yaml(f"{{name: t, kind: k, render: {{prop__f: {entry}}}}}")
+    events = _from_yaml(f"{{kind: k, render: {{f: {entry}}}}}")
+    stream = _from_yaml(
+        f"{{name: s, kind: k, properties: [f], render: {{f: {entry}}}}}"
+    )
+    derived = _from_yaml(f"{{bool_parse: {{from: prop__f, texts: {texts}}}}}")
+    elections = [
+        *(SourceTableDecl.model_validate(table).render or {}).values(),
+        *(SourceEventSourceDecl.model_validate(events).render or {}).values(),
+        *(KindStream.model_validate(stream).render or {}).values(),
+    ]
+    spec = DerivedSpec.model_validate(derived).bool_parse
+    assert spec is not None
+    assert spec.from_ == "prop__f"
+    assert all(isinstance(election, BoolParseElection) for election in elections)
+    return (
+        *(e.bool_parse for e in elections if isinstance(e, BoolParseElection)),
+        spec.texts,
+    )
+
+
+def _from_yaml(text: str) -> object:
+    """A YAML text as the config loaders read it."""
+    return load_yaml_mapping(text, "test config", Path("test.yaml"))
+
+
+@pytest.mark.parametrize(
+    ("texts", "true", "false"),
+    [
+        pytest.param('{true: "yes", false: "no"}', "yes", "no", id="bare-keys"),
+        pytest.param('{"true": "yes", "false": "no"}', "yes", "no", id="quoted-keys"),
+        pytest.param("{true: Y, false: N}", "Y", "N", id="bare-texts"),
+        pytest.param('{true: "true", false: "0"}', "true", "0", id="quoted-non-texts"),
+        pytest.param('{true: " yes", false: ""}', " yes", "", id="space-and-empty"),
+    ],
+)
+def test_bool_parse_loads_on_every_surface(texts: str, true: str, false: str) -> None:
+    """YAML's bare `true` and `false` keys and quoted ones name the same two
+    fields, and each text is kept as written, an empty one too."""
+    for loaded in _bool_parse_from_yaml(texts):
+        assert (loaded.true, loaded.false) == (true, false)
+
+
+@pytest.mark.parametrize(
+    ("texts", "message"),
+    [
+        pytest.param("{true: yes, false: no}", "quote it", id="bare-yes-no"),
+        pytest.param('{true: "yes", false: no}', "quote it", id="bare-no"),
+        pytest.param("{true: 1, false: 0}", "quote it", id="numbers"),
+        pytest.param('{true: "yes", false: }', "quote it", id="no-text"),
+        pytest.param('{true: "yes"}', "Field required", id="no-false"),
+        pytest.param('{false: "no"}', "Field required", id="no-true"),
+        pytest.param("{}", "Field required", id="empty"),
+        pytest.param('{true: "yes", false: "no", null: "?"}', "null|None", id="extra"),
+        pytest.param(
+            '{true: a, false: b, maybe: "c"}', "not permitted", id="extra-text"
+        ),
+        pytest.param('{true: "x", false: "x"}', "the same text 'x'", id="equal"),
+        pytest.param('{true: a, "true": b, false: c}', "twice", id="true-twice"),
+        pytest.param('["yes", "no"]', "valid dictionary", id="list"),
+    ],
+)
+def test_bool_parse_refuses_malformed_texts(texts: str, message: str) -> None:
+    """A text YAML does not read as one, a missing side, a third key and equal
+    texts are refused at load, in a `render` map and in `derived`."""
+    entry = _from_yaml(f"{{bool_parse: {texts}}}")
+    with pytest.raises(ValidationError, match=message):
+        SourceTableDecl.model_validate(
+            {"name": "t", "kind": "k", "render": {"prop__f": entry}}
+        )
+    derived = _from_yaml(f"{{bool_parse: {{from: prop__f, texts: {texts}}}}}")
+    with pytest.raises(ValidationError, match=message):
+        DerivedSpec.model_validate(derived)
+
+
+def test_absent_bool_parse_is_left_out_of_the_dump() -> None:
+    """As an absent `duration`; a present one dumps its two texts by name."""
+    spec = {"from": "prop__f", "texts": {True: "yes", False: "no"}}
+    other = {"decimal": {"from": "prop__amount", "as": [4, 3]}}
+    absent = DerivedSpec.model_validate(other)
+    present = DerivedSpec.model_validate({"bool_parse": spec})
+
+    assert "bool_parse" not in absent.model_dump(mode="json")
+    dumped = present.model_dump(mode="json", by_alias=True)["bool_parse"]
+    assert dumped == {"from": "prop__f", "texts": {"true": "yes", "false": "no"}}
+    with pytest.raises(ValidationError, match="must set exactly one of"):
+        DerivedSpec.model_validate({"bool_parse": spec, **other})
 
 
 # ---------------------------------------------------------------------------

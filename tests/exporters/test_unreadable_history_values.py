@@ -4,8 +4,9 @@ mode, over the typed world (`_support.typed_world`).
 One text per type (BIGINT, DOUBLE, DATE, UUID, BOOLEAN, HUGEINT) is written
 over one gadget's value at the change while its records cell stays right:
 
-- No export fails. The typed places show NULL, the text places the text, and
-  every other gadget's value is untouched.
+- No export fails. The typed places show NULL, the log and a stream the text,
+  and every other gadget's value is untouched: in a stream, a JSON number or
+  boolean where the property's type is one.
 - Under a `decimal` or `instant` election the log and a stream show the text,
   and a typed place NULL; a readable value too large for the elected DECIMAL
   still fails.
@@ -43,6 +44,7 @@ from _support.typed_places import (
     run_exports,
     run_one_shot,
     source_config,
+    streamed,
     text_rows,
     type2_config,
     write_bundle,
@@ -177,9 +179,8 @@ def test_unreadable_value_is_null_when_typed_and_itself_in_text(
 
     values = place.delivered(damaged, prop, tmp_path / "out", elected=False)
 
-    assert values == place.expected(
-        prop, DAMAGE[prop].text, tracked.created, tracked.changed
-    )
+    expected = place.expected(prop, DAMAGE[prop].text, tracked.created, tracked.changed)
+    assert values == (streamed(prop, expected) if place is STREAM else expected)
 
 
 @pytest.mark.parametrize("prop", _DAMAGED_PROPS)
@@ -229,12 +230,17 @@ def test_election_over_an_unreadable_value(
     damaged: Path, tmp_path: Path, place: Place, prop: str
 ) -> None:
     """`decimal` and `instant` render every readable value; the unreadable one
-    is the text in the log and a stream, NULL in a typed place."""
+    is the text in the log and a stream, NULL in a typed place. A stream's
+    decimal is a JSON number, its instant a string in ISO form."""
     created, changed = _RENDERED[prop]
+    if place is STREAM and "instant" in ELECTIONS[prop]:
+        created = changed = ("2024-01-01T00:00:00",) * 4
 
     values = place.delivered(damaged, prop, tmp_path / "out", elected=True)
 
-    assert values == place.expected(prop, DAMAGE[prop].text, created, changed)
+    expected = place.expected(prop, DAMAGE[prop].text, created, changed)
+    is_number = place is STREAM and "decimal" in ELECTIONS[prop]
+    assert values == (streamed(prop, expected) if is_number else expected)
 
 
 @pytest.fixture(scope="module")

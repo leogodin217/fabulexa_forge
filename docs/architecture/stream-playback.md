@@ -48,6 +48,26 @@ Public API: [`playback/__init__.py`](../../src/fabulexa_forge/playback/__init__.
 
 ## Semantics
 
+### Typed events
+
+A `StreamEvent`'s `after` values and its `key_value` are typed as the wire is
+([`streaming.md`](streaming.md) § Values on the wire). A caller that reads events without
+rendering them meets:
+
+| Python value | For |
+|---|---|
+| `int` | an integer column of up to 64 signed bits, `record_index`, `join_index`, an integer `presentation_id`, a `duration` |
+| `float` | a finite `FLOAT` or `DOUBLE` |
+| `bool` | a `BOOLEAN`, a `bool_parse` |
+| `ExactNumber` | a `DECIMAL`, a `decimal` election: its `text` holds the digits (`"1.50"`) |
+| `str` | everything else: text, an instant in the form `ts` has, a wider integer, `"NaN"` and the infinities, and any value its field's type cannot carry |
+| `None` | NULL |
+
+So a field typed as a number can hold a `str` on a corrupted bundle, and a caller that adds
+up a column tests for it. `value_schema_for(event)` gives the field's declared type, not the
+value's. A seek's `r`, a closing `r` and a whole-tape play give one state the same typed
+values. `StreamEvent.kind` holds the value the JSONL envelope publishes under `entity`.
+
 ### Bounds
 
 `events(start, end)` follows the seam's one event-time line: half-open over
@@ -121,7 +141,7 @@ that record and stream, and:
   identity entries per the stream's identity projection, then the record's creation
   instant when the stream names it ([`streaming.md`](streaming.md) § The record's creation
   instant), then the declared `properties` — the same naming authority, renames, vocabulary, `render`
-  elections, any-kind pairs and codec (`str`-or-`null`) as a `c`/`u`
+  elections, any-kind pairs and wire types as a `c`/`u`
   after-image, so an `r` image equals a `c`/`u` image of the same state.
   Reconstruction invokes the state fold over the kind's full tracked +
   constant property set and projects afterwards (the seam's normative
@@ -166,9 +186,9 @@ ignored is still live and still snapshots with its state at T.
 
 **`membership-events` content — no snapshot phase.** A membership event's
 payload is streaming's own ([`streaming.md`](streaming.md) § Membership-events
-content): the owner identity entries, `join_index` (digit-form text, always
+content): the owner identity entries, `join_index` (a number, always
 published, renameable), then the selected fields; the stream-shaped render's
-Debezium value schema declares `join_index` as a string field at that position.
+Debezium value schema declares `join_index` as an `int64` field at that position.
 `seek(T, end)` is `events(T + 1, end)` with an empty initial phase. The content is an
 owner-keyed append-only *fact log* — there is no per-key upsert state for a
 snapshot to seed, and a connector snapshot over an outbox table replays
@@ -211,11 +231,13 @@ thereafter a pure per-event function:
 
 - **`render_bytes(event)`** — the message body: the UTF-8 encoding of the
   pinned compact JSON (`encode_pinned` settings) of the format's rendered
-  object. **No framing**: line sinks append their one `\n`; the Kafka sink
+  object. In JSONL the config's `envelope` block names or drops the entity field; the
+  render resolves it once for the run. **No framing**: line sinks append their one `\n`; the Kafka sink
   uses the bytes verbatim as the message value. One event yields one body
   byte sequence regardless of sink.
 - **`render_key_bytes(event)`** — the UTF-8 pinned encoding of the one-entry
-  elected key map `{key_column: key_value}` (the Kafka message key).
+  elected key map `{key_column: key_value}` (the Kafka message key), the value in
+  its surface's type: `{"record_id":"g0"}`, `{"record_index":0}`.
 - **`timestamp_ms(event)`** — the Kafka record timestamp: the rebased event
   instant in epoch milliseconds under the render's anchor, per the
   integer-truncation rule ([`streaming.md`](streaming.md) § The Debezium
@@ -227,7 +249,7 @@ thereafter a pure per-event function:
   and neither covers a sink-free anchorless render. An epoch instant without
   a declared calendar would be an invented value.
 - **`value_schema_for(event)`** — the value schema this event's rendered
-  message embeds, resolved from the event's own
+  message embeds, each after-image field under its column's Connect type, resolved from the event's own
   **`(topic, table-identity value)`** pair: the stream name under
   `table_identity: topic` (the pair degenerates to `(name, name)`) and the
   `route_table` leaf under `source_table`. The topic component is
@@ -280,8 +302,14 @@ snapshot read of that record.
 
 | Format | `r` rendering |
 |---|---|
-| `jsonl` | `{seq, op: "r", ts, kind, key, after}` — the standard object with the full after-image |
+| `jsonl` | `{seq, op: "r", ts, entity, key, after}` — the standard object with the full after-image |
 | `debezium` | Envelope `op: "r"`, `before: null`, `after`: the full after-image; `source.snapshot: "true"` (every other op renders `"false"`). `source.lsn` is the event's `seq` and `sequence` is `"[null,\"<seq>\"]"`. A closing `r` has an ordinary `seq`, unique per message. A seek `r`'s `seq` is the shared snapshot position `N`, so every `r` of one seek phase repeats one `lsn`, deliberately: snapshot reads share one source position, the one place `lsn` is not unique per message. Every other `source` field derives as on any op. Canonical Debezium snapshot-read semantics. Declared deviation: no `"last"` marker on the final snapshot record — every `r` renders `snapshot: "true"` (one fewer stateful special case; the phase boundary is observable as the op change) |
+
+A closing `r` in JSONL, over a record whose last `history` value of `qty` is unreadable:
+
+```json
+{"seq":9,"op":"r","ts":"2024-01-21T00:00:00+00:00","entity":"gadget","key":{"record_id":"g0"},"after":{"record_id":"g0","qty":15,"price":1.75,"ok":false}}
+```
 
 A whole-tape `r` and a seek `r` at `slice_at` over the same row render
 byte-for-byte equal in both formats (the format tests pin it).
@@ -313,8 +341,10 @@ memory adds up only while each is live.
 The identity pre-pass ([`streaming.md`](streaming.md) § Message key) reads
 rows, so it runs at the first pull of any answer, not at open, and once per
 head: the head memoizes it, so a seek's two phases and later asks share one
-index and deliver its `elected-key-duplicate` and `json-key-unseen` notices once. On an unmarked
-bundle its `ElectedKeyDuplicate` refuses that first pull (`PlaybackRefused`, chained
+index and deliver its `elected-key-duplicate`, `json-key-unseen` and
+`stream-value-sent-as-text` notices once; the last counts events over the whole tape, whatever
+the ask's bounds. On an unmarked
+bundle its `ElectedKeyDuplicate`, `DurationNotWhole` or `BoolTextUnmatched` refuses that first pull (`PlaybackRefused`, chained
 from it; [`playback.md`](playback.md) § Edge and error semantics), before any event
 is yielded.
 

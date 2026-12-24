@@ -13,8 +13,8 @@ records, `presentation_id` and element columns beside plain ones), through
   value Python cannot hold is written and drawn exactly.
 - A retype into HUGEINT is written as HUGEINT, one of a UUID into VARCHAR as
   plain text.
-- A corrupted `history` value its column's type cannot read is NULL in a typed
-  export and itself in a text one.
+- A corrupted `history` value its column's type cannot read is NULL in a type-2
+  table and itself in a stream.
 
 Over a bundle without such types no statement carries a column as text.
 """
@@ -47,6 +47,7 @@ from _support.typed_places import (
     STREAM,
     TYPE2,
     Place,
+    streamed,
 )
 from _support.typed_world import (
     CHANGED_AT,
@@ -1008,18 +1009,17 @@ def damaged(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
 
 
 @pytest.mark.parametrize(
-    "place", [pytest.param(TYPE2, id="typed"), pytest.param(STREAM, id="text")]
+    "place", [pytest.param(TYPE2, id="type2"), pytest.param(STREAM, id="stream")]
 )
 @pytest.mark.parametrize("prop", DAMAGE)
 def test_export_of_a_corrupted_history_value(
     damaged: dict[str, Path], tmp_path: Path, place: Place, prop: str
 ) -> None:
     """The export exits 0 and shows the corrupted value as NULL in a column of
-    the property's type, as itself in text, beside every clean value."""
+    the property's type, as its text in a stream, beside every clean value."""
     tracked = TRACKED_PROPERTIES[prop]
 
     values = place.delivered(damaged[prop], prop, tmp_path / "out", elected=False)
 
-    assert values == place.expected(
-        prop, DAMAGE[prop].text, tracked.created, tracked.changed
-    )
+    expected = place.expected(prop, DAMAGE[prop].text, tracked.created, tracked.changed)
+    assert values == (streamed(prop, expected) if place is STREAM else expected)

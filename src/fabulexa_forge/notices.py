@@ -30,14 +30,17 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
 __all__ = [
+    "BOOL_TEXT_UNMATCHED",
     "COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE",
     "CONTRIBUTES_NO_UPDATE",
+    "DURATION_NOT_WHOLE",
     "ENTRY_DROPPED",
     "HISTORY_VALUE_UNCASTABLE",
     "JSON_KEY_UNSEEN",
     "MATCHES_NO_ROW",
     "OMITTED_FROM_OUTPUT",
     "REFERENCE_UNRENDERABLE",
+    "STREAM_VALUE_SENT_AS_TEXT",
     "WINDOW_KEY_DUPLICATE",
     "BundleTableSites",
     "Notice",
@@ -45,6 +48,7 @@ __all__ = [
     "column_absent_notice",
     "record_notice",
     "render_notice_stderr",
+    "text_place",
 ]
 
 COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE: Final = "column-absent-from-corrupted-bundle"
@@ -62,7 +66,20 @@ key is knowable for an unresolved id and the column's type cannot hold the id
 
 HISTORY_VALUE_UNCASTABLE: Final = "history-value-uncastable"
 """The notice code for an output column rendering NULL where a reconstructed
-`history` value is no value of the property's declared type."""
+`history` value is no value of the property's declared type, or, where a corrupt
+run dropped the property's column, none the column's election takes."""
+
+DURATION_NOT_WHOLE: Final = "duration-not-whole"
+"""The notice code for an output column of a marked bundle rendering NULL where a
+length of time is not a whole number of the elected unit."""
+
+BOOL_TEXT_UNMATCHED: Final = "bool-text-unmatched"
+"""The notice code for an output column of a marked bundle rendering NULL where a
+text is neither of the two a `bool_parse` election names."""
+
+STREAM_VALUE_SENT_AS_TEXT: Final = "stream-value-sent-as-text"
+"""The notice code for a stream field some of whose events carry a value as the
+text it is, because the field's type cannot carry it."""
 
 JSON_KEY_UNSEEN: Final = "json-key-unseen"
 """The notice code for a key a `json_keys` election names and no value of its
@@ -142,6 +159,22 @@ def record_notice(
     """
     recorded.append(notice)
     notice_sink(notice)
+
+
+def text_place(column_dropped: bool, shown: str) -> str:
+    """Where the source of a value a table renders NULL can still be read.
+
+    Args:
+        column_dropped: A corrupt run dropped the property's records column, so
+            no log or stream shows the property.
+        shown: What is read there ("text", "nanoseconds").
+
+    Returns:
+        A NULL notice's closing sentence, without its full stop.
+    """
+    if column_dropped:
+        return f"The bundle's history holds the {shown}"
+    return f"The event log and a stream carry the {shown}"
 
 
 def column_absent_notice(table: str, column: str, site: str, result: str) -> Notice:

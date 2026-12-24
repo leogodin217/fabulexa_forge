@@ -3,7 +3,7 @@
 Over the membership scaffold's `engine__queue.waiters` with q1's same-instant
 pair (`derivations.test_membership_join_order.SAME_INSTANT_WAITERS`:
 `join_index` 0 holds element values that sort after `join_index` 1's): the
-JSONL after-image carries `join_index` as digit text between the owner
+JSONL after-image carries `join_index` as a number between the owner
 identity and the fields, the pair comes in join order, `rename` renames it, an
 element field named `join_index` collides until renamed, the Debezium value
 schema equals the after keys, and the stream-playback render equals the
@@ -64,7 +64,7 @@ _FIELDS = ["subject", "priority"]
 _AFTER_KEYS = ["record_id", "join_index", "subject_kind", "subject_id", "priority"]
 """The after-image: owner identity, join_index, then the fields' entries."""
 
-_JOIN_ORDER = [("join", "0", "p2"), ("join", "1", "p1"), ("leave", "0", "p2")]
+_JOIN_ORDER = [("join", 0, "p2"), ("join", 1, "p1"), ("leave", 0, "p2")]
 """(op, join_index, subject_id) of q1's events, in stream order."""
 
 _DEBEZIUM = DebeziumConfig(
@@ -162,10 +162,10 @@ def _export_lines(
 # ---------------------------------------------------------------------------
 
 
-def test_jsonl_after_carries_join_index_digit_text_in_join_order(
+def test_jsonl_after_carries_join_index_number_in_join_order(
     pair_dir: Path, tmp_path: Path
 ) -> None:
-    """Every after-image has join_index as digit text after record_id and
+    """Every after-image has join_index as a number after record_id and
     before the fields; the same-instant joins come 0 (p2) then 1 (p1)."""
     lines = _export_lines(pair_dir, tmp_path / "out", _config(_FIELDS), "jsonl", None)
     afters = [json.loads(line)["after"] for line in lines]
@@ -187,7 +187,7 @@ def test_rename_renames_join_index(pair_dir: Path) -> None:
     assert [list(e.after or {}) for e in events] == [
         ["record_id", "queue_position", "priority"]
     ] * 3
-    assert [(e.after or {})["queue_position"] for e in events] == ["0", "1", "0"]
+    assert [(e.after or {})["queue_position"] for e in events] == [0, 1, 0]
 
 
 def test_element_field_named_join_index_collides(tmp_path: Path) -> None:
@@ -205,7 +205,7 @@ def test_renaming_the_element_field_resolves_the_collision(tmp_path: Path) -> No
     (event,) = collect_events(
         emit_dir, _config(["join_index"], {"join_index": "label"}), discard_notice_sink
     )
-    assert event.after == {"record_id": "q1", "join_index": "0", "label": "front"}
+    assert event.after == {"record_id": "q1", "join_index": 0, "label": "front"}
 
 
 # ---------------------------------------------------------------------------
@@ -217,7 +217,7 @@ def test_debezium_value_schema_equals_after_keys(
     pair_dir: Path, tmp_path: Path
 ) -> None:
     """The value schema's after fields equal each payload's after keys,
-    join_index a string field after record_id."""
+    join_index an int64 field after record_id."""
     lines = _export_lines(
         pair_dir, tmp_path / "out", _config(_FIELDS), "debezium", make_anchor()
     )
@@ -230,7 +230,7 @@ def test_debezium_value_schema_equals_after_keys(
         assert [f["field"] for f in fields] == ["event", *_AFTER_KEYS]
         assert list(message["payload"]["after"]) == ["event", *_AFTER_KEYS]
         assert fields[2]["field"] == "join_index"
-        assert fields[2]["type"] == "string"
+        assert fields[2]["type"] == "int64"
 
 
 @pytest.mark.parametrize("fmt", ["jsonl", "debezium"])
@@ -273,8 +273,7 @@ def test_playback_events_and_snapshot_answer_in_join_order(pair_dir: Path) -> No
         events = list(playback.events(None, None))
         rows = playback.snapshot(JOINED).membership_state(QUEUE_KIND, WAITERS)
     assert [
-        (e.op, str(e.join_index), (e.after or {})["member__subject__id"])
-        for e in events
+        (e.op, e.join_index, (e.after or {})["member__subject__id"]) for e in events
     ] == _JOIN_ORDER
     assert [
         (row["join_index"], row["member__subject__id"]) for row in rows.to_pylist()

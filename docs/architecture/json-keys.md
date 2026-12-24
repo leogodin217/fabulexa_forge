@@ -233,7 +233,7 @@ message names the field and the key.
 
 | Plan-time rule | Checks | Message |
 |---|---|---|
-| `JsonKeysSourceIsVarchar` | The source column is declared VARCHAR, at every attach site | `json_keys requires a VARCHAR JSON column (got {type})`, after the site's own address |
+| `JsonKeysSourceIsVarchar` | The source column is declared VARCHAR, at every attach site; in a source state table and a kind stream it is not a reference, whose cells are keys (`got a reference`) | `json_keys requires a VARCHAR JSON column (got {type})`, after the site's own address |
 | `JsonKeepOnHistoryGrain` | No `keep` on a `history_point` or `history_interval` grain | `column '{column}' on '{table}': json_keys.keep is not available on a {grain} grain, which has one row per write; use an scd: type2 dimension` |
 | `ElectionKindConflict` | Every table emitting a property the log renders declares the same election, `keep` compared as a set ([`value-rendering-elections.md`](value-rendering-elections.md)) | That rule's |
 

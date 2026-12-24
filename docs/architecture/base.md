@@ -406,7 +406,8 @@ exclusion `rename` already makes for it (`RenderKeyResolves`,
 [`temporal-elections.md`](temporal-elections.md) § Validation Rules); the
 typed forms' key domains and source-type gates are the value elections'
 ([`value-rendering-elections.md`](value-rendering-elections.md) § The
-unified render map). A `date_parse` source reads its declared type directly
+unified render map). `duration` and `bool_parse` are not among them: a base config that names
+either is refused at load. A `date_parse` source reads its declared type directly
 from the sidecar and must not be `slice_only` (`DateParseSourceColumn`,
 [`temporal-elections.md`](temporal-elections.md)).
 

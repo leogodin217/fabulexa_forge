@@ -34,6 +34,7 @@ from _support.typed_places import (
     renders,
     run_export,
     run_one_shot,
+    stream_value,
     type2_config,
     write_bundle,
 )
@@ -159,9 +160,17 @@ _UNREADABLE_TEXT = pytest.mark.nonconformant_emit(
 )
 
 
+def shown(place: Place, rounded: Sequence[str | None]) -> list[object]:
+    """DECIMAL(10,2) texts as the place shows them: a stream carries each as a
+    JSON number of the same digits, every other place is read as text."""
+    if place is not STREAM:
+        return list(rounded)
+    return [stream_value("price", text) for text in rounded]
+
+
 def last_values(
     place: Place, bundle: Path, out: Path, *, elected: bool
-) -> list[str | None]:
+) -> list[object]:
     """The last `price` the place shows of each gadget, `GADGET_IDS` order."""
     values = place.delivered(bundle, "price", out, elected=elected)
     return [values[gadget][-1] for gadget in GADGET_IDS]
@@ -193,7 +202,8 @@ def test_elected_decimal_is_one_number_in_every_mode(
     """Every place shows each price as the same DECIMAL(10,2)."""
     for index, (bundle, rounded) in enumerate(priced):
         out = tmp_path / f"out{index}"
-        assert last_values(place, bundle, out, elected=True) == rounded
+        values = last_values(place, bundle, out, elected=True)
+        assert values == shown(place, rounded)
 
 
 @pytest.mark.parametrize("place", _BASE_PLACES)
@@ -255,7 +265,7 @@ def test_tape_end_rounds_the_cell_behind_an_unreadable_text(
 
     values = last_values(place, bundle, tmp_path / "out", elected=True)
 
-    assert values == ["32.53", "32.53", "1.00", "0.13"]
+    assert values == shown(place, ["32.53", "32.53", "1.00", "0.13"])
 
 
 @pytest.mark.parametrize("place", [*_HORIZON_PLACES, *_END_PLACES])

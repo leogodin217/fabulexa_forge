@@ -130,7 +130,7 @@ copying a recipe and, when you change a block, reading that model class via ccls
 | Dimensional (star schema) | `ExportConfig` | `mode: dimensional` | required `title`; `dimensional:` (`tables`, optional `exclude`); optional top-level `keys`, `rebase`, `incremental`, `date_dimension`, `supplements`, `readme_overlay` | `uv run fabulexa-forge export <emit> <config> <out> --fmt <csv\|duckdb>` |
 | Source (operational app database) | `ExportConfig` | `mode: source` | required `title` and `source:` (`tables`, `events`, `declare_keys`, `kind_labels`) | same |
 | Base (flat kind-shaped answer key) | `ExportConfig` | `mode: base` | required `title`; optional `base:` (`exclude`, `rename`, `render`, `include_origin`, `slice_at`, `declare_keys`) | same |
-| Event stream | `StreamConfig` | `content: state-changes` or `membership-events` | `streams:` (a list of `KindStream` or `MembershipStream`); optional `keys`, `rebase`, `debezium`, `clock`, `kafka`, `kind_labels` | `uv run fabulexa-forge stream <emit> <config> --fmt <jsonl\|debezium> --sink <stdout\|file\|kafka> [--out <dir>]` |
+| Event stream | `StreamConfig` | `content: state-changes` or `membership-events` | `streams:` (a list of `KindStream` or `MembershipStream`); optional `keys`, `rebase`, `debezium`, `clock`, `kafka`, `kind_labels`, `envelope` (renames or drops the JSONL field `entity`) | `uv run fabulexa-forge stream <emit> <config> --fmt <jsonl\|debezium> --sink <stdout\|file\|kafka> [--out <dir>]` |
 
 The three `ExportConfig` modes are one discriminated envelope: the named mode's
 section must be present and the others absent (a `title` and `mode: base` alone is the one legal
@@ -1115,12 +1115,21 @@ before you rely on it.
   built from `origin_number` (a rider's trip number) is the learner's
   `ROW_NUMBER()`, not a column. The rule and its reason:
   `docs/architecture/origin-columns.md`.
-- **A duration element column ships as its integer.** A membership element the
-  sidecar declares with a `unit` (a queue waiter's `elem__acquired_delay`,
-  `unit: nanoseconds`) is a span, not an instant: `timestamp` would misread it
-  as a sim time, and `elapsed` measures between two correlated rows, never one
-  column. Ship it `from:` as the BIGINT and name the unit and its conversion in
-  the column's `description`.
+- **A length of time ships in whole units.** A nanosecond column that holds a span
+  (an invoice's `prop__terms`, a queue waiter's `elem__acquired_delay`) takes
+  `derived: {duration: {from: elem__acquired_delay, unit: minutes}}` (`days`, `hours`
+  or `minutes`), and a name that says the unit (`acquired_delay_minutes`).
+  `timestamp` would misread it as a sim time, and `elapsed` measures between two
+  correlated rows, never one column. A value that is not whole units refuses the
+  export (in a corrupted bundle it is NULL, with a notice), so check the values first and pick a smaller unit. If none fits, ship it
+  `from:` as the BIGINT and give the unit in the column's `description`. Source tables
+  and streams take `render: {<column>: {duration: days}}`; base takes none. The pattern
+  is `examples/recipes/derived-duration/config.yaml`.
+- **A yes/no text ships as BOOLEAN**: `derived: {bool_parse: {from: prop__back_ordered,
+  texts: {true: "yes", false: "no"}}}`; in source and streams
+  `render: {<column>: {bool_parse: {true: "yes", false: "no"}}}`. Quote the texts. The
+  match is exact, and a third text refuses the export, or is NULL with a notice in a corrupted bundle.
+  Base takes none.
 - **`date_dimension`** (`from` / `to`, ISO dates) generates `dim_date`
   (`examples/recipes/date-dimension/config.yaml`); `date_ref` columns key into it. Its
   range must cover every date a `date_ref` produces. Span the emit, not its
@@ -1214,7 +1223,7 @@ or `junction` tables (`membership: {kind, property}`); `source.events` is the on
   publishes the property must elect the same, or the export is refused
   (`ElectionKindConflict`). The sidecar marks no author property an instant (a length
   of time is BIGINT `unit: ns` too), so read the atlas and the column's description,
-  and leave a length as it is. A source's
+  and give a length `duration`, never `instant`. A source's
   `rename` reaches properties only: the update that ends a record carries
   `active` and `deactivated_at` under those names, whatever the table renames
   `deactivated_at` to (a source `rename` of it is refused). Say so in the header.
@@ -1364,8 +1373,10 @@ stream per state split one `state` per stream; a `MembershipStream` takes no
   against the source export without translating. An any-kind reference `<p>` publishes `<p>` and
   `<p>_kind`; renaming it to `<r>` yields `<r>` and `<r>_kind`, so pick an `<r>`
   that reads well with the suffix (`subject: patient_id` gives `patient_id` /
-  `patient_id_kind`). Two references to one kind on a payload take the FK rule's
-  role-prefixed names (§ Naming): a rider's `zone` and `dest_zone` publish as
+  `patient_id_kind`), or name each half: `subject: {id: patient_id, kind: patient_type}`
+  (`examples/recipes/streaming/stream-reference-names/config.yaml`). `kind: false` drops
+  the kind field where the reference can name one kind only. Two references to one kind
+  on a payload take the FK rule's role-prefixed names (§ Naming): a rider's `zone` and `dest_zone` publish as
   `pickup_zone_id` and `dropoff_zone_id`, never one bare `zone_id`. An election
   renders as the sidecar has it: `record_index` counts from 0, a
   `presentation_id` counter from its `key_space.start`; say which in the header,

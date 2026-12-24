@@ -39,8 +39,14 @@ from fabulexa_forge.errors import (
     TemporalRenderRequiresAnchor,
 )
 from fabulexa_forge.exporters.streaming.debezium import build_debezium_value_schema
+from fabulexa_forge.exporters.streaming.encoding import ExactNumber
 from fabulexa_forge.exporters.streaming.engine import iter_stream_events
 from fabulexa_forge.exporters.streaming.types import StreamEvent
+from fabulexa_forge.exporters.streaming.wire import (
+    STRING_WIRE,
+    wire_type_for_declared,
+    wire_type_for_election,
+)
 from fabulexa_forge.reader.emit import open_emit
 
 from ._helpers import QUEUE_KIND, WAITERS, write_positional_emit
@@ -454,7 +460,7 @@ class TestMembershipStreamRenderValidation:
 
 
 # ---------------------------------------------------------------------------
-# KindStream render events — elected after-image text, unaffected surfaces
+# KindStream render events — elected after-image values, unaffected surfaces
 # ---------------------------------------------------------------------------
 
 
@@ -490,22 +496,23 @@ class TestKindStreamRenderEvents:
                 iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)
             )
 
-    def test_create_after_image_carries_elected_text(self, tmp_path: Path) -> None:
-        """The 'c' after-image's elected columns carry the rendered text —
-        byte-identical to the table modes' decimal/json_keys render of
-        the same source values."""
+    def test_create_after_image_carries_elected_values(self, tmp_path: Path) -> None:
+        """The 'c' after-image's elected columns carry the rendered values —
+        the decimal an exact number, the json_keys payload a string — with
+        the digits and text of the table modes' render of the same source
+        values."""
         events = self._elect(tmp_path)
         c = _events_by_op(events, "w1")["c"]
         assert c.after is not None
-        assert c.after["volume"] == "5.111"
+        assert c.after["volume"] == ExactNumber("5.111")
         assert c.after["context"] == '{"pct": 0.12}'
 
-    def test_update_after_image_carries_elected_text(self, tmp_path: Path) -> None:
-        """The 'u' after-image's elected columns carry the rendered text too."""
+    def test_update_after_image_carries_elected_values(self, tmp_path: Path) -> None:
+        """The 'u' after-image's elected columns carry the rendered values too."""
         events = self._elect(tmp_path)
         u = _events_by_op(events, "w1")["u"]
         assert u.after is not None
-        assert u.after["volume"] == "8.256"
+        assert u.after["volume"] == ExactNumber("8.256")
         assert u.after["context"] == '{"pct": 0.12}'
 
     def test_delete_tombstone_unaffected(self, tmp_path: Path) -> None:
@@ -515,41 +522,61 @@ class TestKindStreamRenderEvents:
         assert d.after is None
 
     def test_debezium_value_schema_unaffected(self) -> None:
-        """The Debezium value schema stays string-typed — the election
-        changes value text only, never the codec type."""
-        schema = build_debezium_value_schema(
-            table="widget",
-            columns=["record_id", "prop__volume", "prop__context"],
-            source_name="fabulexa",
-            connector="postgresql",
-        )
-        after_struct = next(f for f in schema["fields"] if f["field"] == "after")
-        value_types = {f["field"]: f["type"] for f in after_struct["fields"]}
-        assert set(value_types.values()) == {"string"}
+        """The Debezium value schema types a DOUBLE as float64 and a VARCHAR
+        as string with or without the `decimal` and `json_keys` elections —
+        they change the value only, never the field's Connect type."""
+        elected = {
+            "prop__volume": wire_type_for_election(
+                DecimalElection(decimal=(6, 3)), "DOUBLE"
+            ),
+            "prop__context": wire_type_for_election(
+                JsonKeysElection(json_keys=JsonKeys(round={"pct": 2})), "VARCHAR"
+            ),
+        }
+        silent = {
+            "prop__volume": wire_type_for_declared("DOUBLE"),
+            "prop__context": wire_type_for_declared("VARCHAR"),
+        }
+        for wires in (elected, silent):
+            schema = build_debezium_value_schema(
+                table="widget",
+                columns=[
+                    ("record_id", STRING_WIRE.connect),
+                    *((name, wire.connect) for name, wire in wires.items()),
+                ],
+                source_name="fabulexa",
+                connector="postgresql",
+            )
+            after_struct = next(f for f in schema["fields"] if f["field"] == "after")
+            value_types = {f["field"]: f["type"] for f in after_struct["fields"]}
+            assert value_types == {
+                "record_id": "string",
+                "prop__volume": "float64",
+                "prop__context": "string",
+            }
 
     def test_non_after_fields_unchanged_with_elections_on(self, tmp_path: Path) -> None:
         """Message key, merge order, seq, and ts are unchanged whether or not
-        elections apply — only after-image text differs."""
+        elections apply — only after-image values differ."""
         elected = self._elect(tmp_path)
         silent = self._silent(tmp_path)
         assert [_non_after_fields(e) for e in elected] == [
             _non_after_fields(e) for e in silent
         ]
 
-    def test_no_election_stream_after_image_byte_identical(
-        self, tmp_path: Path
-    ) -> None:
-        """A stream declaring no render map renders after-image text exactly
-        as it does today — unrounded, unrendered."""
+    def test_no_election_stream_after_image_unrendered(self, tmp_path: Path) -> None:
+        """A stream declaring no render map carries each value by its
+        declared type — the DOUBLE a number, unrounded, the VARCHAR its own
+        text, unrendered."""
         events = self._silent(tmp_path)
         c = _events_by_op(events, "w1")["c"]
         assert c.after is not None
-        assert c.after["volume"] == "5.1111"
+        assert c.after["volume"] == 5.1111
         assert c.after["context"] == '{"pct": 0.1234}'
 
 
 # ---------------------------------------------------------------------------
-# MembershipStream render events — elected after-image text
+# MembershipStream render events — elected after-image values
 # ---------------------------------------------------------------------------
 
 
@@ -585,15 +612,16 @@ class TestMembershipStreamRenderEvents:
                 iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)
             )
 
-    def test_join_and_leave_carry_elected_text(self, tmp_path: Path) -> None:
-        """Both the 'join' and 'leave' after-images carry the rendered text —
-        byte-identical to the table modes' render of the same source values."""
+    def test_join_and_leave_carry_elected_values(self, tmp_path: Path) -> None:
+        """Both the 'join' and 'leave' after-images carry the rendered values —
+        the decimal an exact number, the json_keys payload a string — with
+        the digits and text of the table modes' render."""
         events = self._elect(tmp_path)
         by_op = _events_by_op(events, "m1")
         for op in ("join", "leave"):
             after = by_op[op].after
             assert after is not None
-            assert after["amount"] == "8.256"
+            assert after["amount"] == ExactNumber("8.256")
             assert after["payload"] == '{"pct": 0.43}'
 
     def test_non_after_fields_unchanged_with_elections_on(self, tmp_path: Path) -> None:
@@ -605,15 +633,14 @@ class TestMembershipStreamRenderEvents:
             _non_after_fields(e) for e in silent
         ]
 
-    def test_no_election_stream_after_image_byte_identical(
-        self, tmp_path: Path
-    ) -> None:
-        """A stream declaring no render map renders after-image text exactly
-        as it does today."""
+    def test_no_election_stream_after_image_unrendered(self, tmp_path: Path) -> None:
+        """A stream declaring no render map carries each value by its
+        declared type — the DOUBLE a number, unrounded, the VARCHAR its own
+        text, unrendered."""
         events = self._silent(tmp_path)
         after = _events_by_op(events, "m1")["join"].after
         assert after is not None
-        assert after["amount"] == "8.2564"
+        assert after["amount"] == 8.2564
         assert after["payload"] == '{"pct": 0.4321}'
 
 
@@ -644,17 +671,16 @@ class TestKindStreamInstantRenderEvents:
             {"stamped_at": InstantElection(instant="timestamp")},
         )
 
-    def test_after_images_carry_pinned_wallclock_text(self, tmp_path: Path) -> None:
+    def test_after_images_carry_the_wallclock_text(self, tmp_path: Path) -> None:
         """An elected sim-instant property's 'c' and 'u' after-image entries
-        carry the pinned naive-TIMESTAMP text of the anchor-rendered instant
-        — the same text the table modes and the event log's `changes`
-        entries carry — in place of the raw ns offset."""
+        carry the anchor-rendered instant's wall clock in `ts`'s form, without
+        its offset, in place of the raw ns offset."""
         events = self._elect(tmp_path)
         by_op = _events_by_op(events, "w1")
         for op in ("c", "u"):
             after = by_op[op].after
             assert after is not None
-            assert after["stamped_at"] == "2024-01-15 13:00:00"
+            assert after["stamped_at"] == "2024-01-15T13:00:00"
 
     def test_null_sim_instant_stays_null(self, tmp_path: Path) -> None:
         """A NULL sim-instant renders NULL under the election — nothing is
@@ -665,7 +691,7 @@ class TestKindStreamInstantRenderEvents:
         assert c.after["stamped_at"] is None
 
     def test_date_rendering_projects_the_wall_clock(self, tmp_path: Path) -> None:
-        """A `date` instant rendering carries the pinned DATE text of the
+        """A `date` instant rendering carries the DATE text of the
         same local wall clock."""
         events = self._run(
             tmp_path, "date", {"stamped_at": InstantElection(instant="date")}
@@ -676,25 +702,25 @@ class TestKindStreamInstantRenderEvents:
 
     def test_non_after_fields_unchanged_with_election_on(self, tmp_path: Path) -> None:
         """Message key, merge order, seq, and ts are unchanged whether or not
-        the instant election applies — only after-image text differs."""
+        the instant election applies — only after-image values differ."""
         elected = self._elect(tmp_path)
         silent = self._run(tmp_path, "silent", None)
         assert [_non_after_fields(e) for e in elected] == [
             _non_after_fields(e) for e in silent
         ]
 
-    def test_silent_stream_carries_raw_ns_text(self, tmp_path: Path) -> None:
+    def test_silent_stream_carries_raw_ns_number(self, tmp_path: Path) -> None:
         """With no election the sim-instant rides the wire as the raw ns
-        offset — byte-identical to today's default rendering."""
+        offset, a number."""
         events = self._run(tmp_path, "silent", None)
         c = _events_by_op(events, "w1")["c"]
         assert c.after is not None
-        assert c.after["stamped_at"] == str(_HOUR_NS)
+        assert c.after["stamped_at"] == _HOUR_NS
 
 
 class TestMembershipStreamInstantRenderEvents:
-    def test_join_and_leave_carry_pinned_wallclock_text(self, tmp_path: Path) -> None:
-        """An elected BIGINT element field renders the pinned wallclock text
+    def test_join_and_leave_carry_the_wallclock_text(self, tmp_path: Path) -> None:
+        """An elected BIGINT element field renders the wallclock text
         on both interval boundaries."""
         emit_dir = _build_membership_render_emit(_scoped_dir(tmp_path, "elect"))
         config = _membership_events_config(
@@ -716,5 +742,5 @@ class TestMembershipStreamInstantRenderEvents:
         for op in ("join", "leave"):
             after = by_op[op].after
             assert after is not None
-            assert after["stamped"] == "2024-01-15 14:00:00"
-            assert after["amount"] == "8.2564"
+            assert after["stamped"] == "2024-01-15T14:00:00"
+            assert after["amount"] == 8.2564

@@ -133,22 +133,22 @@ class TestDefaultByteIdentity:
             )
 
         by_op = _events_by_op(events, "w1")
-        assert render_jsonl_object(by_op["c"]) == {
+        assert render_jsonl_object(by_op["c"], "entity") == {
             "seq": 1,
             "op": "c",
             "ts": 0,
-            "kind": "widget",
+            "entity": "widget",
             "key": {"record_id": "w1"},
             "after": {
                 "record_id": "w1",
                 "status": "new",
             },
         }
-        assert render_jsonl_object(by_op["u"]) == {
+        assert render_jsonl_object(by_op["u"], "entity") == {
             "seq": 3,
             "op": "u",
             "ts": 100,
-            "kind": "widget",
+            "entity": "widget",
             "key": {"record_id": "w1"},
             "after": {
                 "record_id": "w1",
@@ -157,11 +157,11 @@ class TestDefaultByteIdentity:
         }
 
         w2_delete = _events_by_op(events, "w2")["d"]
-        assert render_jsonl_object(w2_delete) == {
+        assert render_jsonl_object(w2_delete, "entity") == {
             "seq": 4,
             "op": "d",
             "ts": 200,
-            "kind": "widget",
+            "entity": "widget",
             "key": {"record_id": "w2"},
             "after": None,
         }
@@ -200,10 +200,16 @@ class TestPresentationIdElection:
         """Every op's key map is {"presentation_id": <elected value>}."""
         events = self._events(tmp_path)
         by_op = _events_by_op(events, "w1")
-        assert render_jsonl_object(by_op["c"])["key"] == {"presentation_id": "W_001"}
-        assert render_jsonl_object(by_op["u"])["key"] == {"presentation_id": "W_001"}
+        assert render_jsonl_object(by_op["c"], "entity")["key"] == {
+            "presentation_id": "W_001"
+        }
+        assert render_jsonl_object(by_op["u"], "entity")["key"] == {
+            "presentation_id": "W_001"
+        }
         w2_delete = _events_by_op(events, "w2")["d"]
-        assert render_jsonl_object(w2_delete)["key"] == {"presentation_id": "W_002"}
+        assert render_jsonl_object(w2_delete, "entity")["key"] == {
+            "presentation_id": "W_002"
+        }
 
     def test_tombstone_and_debezium_before_carry_the_same_one_entry(
         self, tmp_path: Path
@@ -213,7 +219,7 @@ class TestPresentationIdElection:
         events = self._events(tmp_path)
         w2_delete = _events_by_op(events, "w2")["d"]
 
-        jsonl_key = render_jsonl_object(w2_delete)["key"]
+        jsonl_key = render_jsonl_object(w2_delete, "entity")["key"]
         anchor = make_anchor()
         ts_ms = rebased_epoch_ms(w2_delete.event_sim_time, anchor)
         envelope = render_debezium_message(
@@ -259,7 +265,7 @@ class TestPresentationIdElection:
         assert list(create.after.keys()) == ["id", "status"]
         assert create.after["id"] == "W_001"
 
-        jsonl_key = render_jsonl_object(create)["key"]
+        jsonl_key = render_jsonl_object(create, "entity")["key"]
         assert jsonl_key == {"id": "W_001"}
 
     def test_debezium_value_schema_follows_elect_after_image_columns(
@@ -302,12 +308,12 @@ class TestPresentationIdElection:
 
 
 # ---------------------------------------------------------------------------
-# record_index election: digit-form values, surrogate ships verbatim
+# record_index election: integer values, surrogate ships verbatim
 # ---------------------------------------------------------------------------
 
 
 class TestRecordIndexElection:
-    """`keys: {widget: record_index}` renders digit-form values; the kind's
+    """`keys: {widget: record_index}` renders integer values; the kind's
     own presentation_id column never rides the after-image — it is not the
     elected surface."""
 
@@ -332,14 +338,14 @@ class TestRecordIndexElection:
                 iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)
             )
 
-    def test_key_value_is_digit_form_str(self, tmp_path: Path) -> None:
-        """The elected key value is the digit-form record_index, as a str."""
+    def test_key_value_is_integer_record_index(self, tmp_path: Path) -> None:
+        """The elected key value is the record_index, as an integer."""
         events = self._events(tmp_path)
         w1_create = _events_by_op(events, "w1")["c"]
         w2_create = _events_by_op(events, "w2")["c"]
         assert w1_create.key_column == "record_index"
-        assert w1_create.key_value == "0"
-        assert w2_create.key_value == "1"
+        assert w1_create.key_value == 0
+        assert w2_create.key_value == 1
 
     def test_unelected_surrogate_never_rides_the_after_image(
         self, tmp_path: Path
@@ -350,7 +356,7 @@ class TestRecordIndexElection:
         create = _events_by_op(events, "w1")["c"]
         assert create.after is not None
         assert list(create.after.keys()) == ["record_index", "status"]
-        assert create.after["record_index"] == "0"
+        assert create.after["record_index"] == 0
 
     def test_debezium_value_schema_follows_elect_after_image_columns(
         self, tmp_path: Path
@@ -463,7 +469,7 @@ class TestRenameAddressesElectedSurface:
         assert renamed_create.after["id"] == default_create.after["record_index"]
         assert renamed_create.after["status"] == default_create.after["status"]
 
-        jsonl_key = render_jsonl_object(renamed_create)["key"]
+        jsonl_key = render_jsonl_object(renamed_create, "entity")["key"]
         assert jsonl_key == {"id": renamed_create.key_value}
 
         w2_delete = _events_by_op(renamed_events, "w2")["d"]
@@ -515,7 +521,7 @@ class TestReferenceEdgeTranslation:
         assert by_id["g1"].key_column == "record_id"
 
     def test_reference_renders_target_record_index(self, tmp_path: Path) -> None:
-        """gadget.target_id renders widget's elected record_index digits."""
+        """gadget.target_id renders widget's elected record_index as an integer."""
         emit_dir = build_election_emit(tmp_path, presentation_keys=FULL_REGISTRY)
         config = _kind_config(
             "gadgets", "gadget", ["target_id"], keys={"widget": "record_index"}
@@ -526,8 +532,8 @@ class TestReferenceEdgeTranslation:
             )
 
         by_id = {e.record_id: e for e in events}
-        assert by_id["g1"].after["target_id"] == "0"
-        assert by_id["g2"].after["target_id"] == "1"
+        assert by_id["g1"].after["target_id"] == 0
+        assert by_id["g2"].after["target_id"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -570,7 +576,7 @@ class TestMembershipOwnerRekeyAndMemberFieldTranslation:
     def test_member_reference_field_translates_to_member_kind_surface(
         self, tmp_path: Path
     ) -> None:
-        """subject_id renders pet's elected record_index digits;
+        """subject_id renders pet's elected record_index as an integer;
         subject_kind ships verbatim."""
         events = self._events(tmp_path)
         subject_join = next(
@@ -578,7 +584,7 @@ class TestMembershipOwnerRekeyAndMemberFieldTranslation:
         )
         assert subject_join.after is not None
         assert subject_join.after["subject_kind"] == "pet"
-        assert subject_join.after["subject_id"] == "0"
+        assert subject_join.after["subject_id"] == 0
 
     def test_owner_rekeys_identically_under_elem_and_member_field_formats(
         self, tmp_path: Path
@@ -651,7 +657,7 @@ class TestMembershipOwnerRenameAddressesElectedSurface:
         assert join.after is not None
         assert join.after["person_id"] == "P_001"
 
-        jsonl_key = render_jsonl_object(join)["key"]
+        jsonl_key = render_jsonl_object(join, "entity")["key"]
         assert jsonl_key == {"person_id": "P_001"}
 
         lines = (
@@ -808,7 +814,10 @@ class TestNeverSchemaWrapped:
         anchor = make_anchor()
         ts_ms = rebased_epoch_ms(update.event_sim_time, anchor)
         schema = build_debezium_value_schema(
-            "widget", ["presentation_id", "prop__status"], "fabulexa", "postgresql"
+            "widget",
+            [("presentation_id", "string"), ("prop__status", "string")],
+            "fabulexa",
+            "postgresql",
         )
         wrapped = render_debezium_message(
             update, ts_ms, _DEBEZIUM_SOURCE, "widget", schema
@@ -881,7 +890,7 @@ class TestMultiSurfaceIdentityPublication:
         assert create.after is not None
         assert list(create.after.keys()) == ["nhs_number", "id", "status"]
         assert create.after["nhs_number"] == "W_001"
-        assert create.after["id"] == "0"
+        assert create.after["id"] == 0
 
     def test_message_key_carries_only_the_elected_surface(self, tmp_path: Path) -> None:
         """Even though both surfaces publish, the key map carries the
@@ -891,7 +900,7 @@ class TestMultiSurfaceIdentityPublication:
         create = _events_by_op(events, "w1")["c"]
         assert create.key_column == "nhs_number"
         assert create.key_value == "W_001"
-        jsonl_key = render_jsonl_object(create)["key"]
+        jsonl_key = render_jsonl_object(create, "entity")["key"]
         assert jsonl_key == {"nhs_number": "W_001"}
 
 
@@ -994,7 +1003,7 @@ class TestMembershipOwnerMultiSurfaceProjection:
         ]
         assert join.after["record_id"] == "p1"
         assert join.after["presentation_id"] == "P_001"
-        assert join.after["record_index"] == "0"
+        assert join.after["record_index"] == 0
         assert join.key_column == "presentation_id"
         assert join.key_value == "P_001"
 
