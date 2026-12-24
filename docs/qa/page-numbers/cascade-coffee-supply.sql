@@ -505,6 +505,18 @@ WITH days AS (
 SELECT list(day ORDER BY day)[1], list(day ORDER BY day)[2], list(day ORDER BY day)[3]
 FROM days WHERE seconds <> 86400;
 
+-- @ README-records.md
+-- > where the app database has whole `_days` or `_hours`: a day is {} and an hour {}.
+--   {`order_lines.back_ordered` is the word yes or no here, where the app database has true or
+--   false}.
+SELECT (SELECT any_value(b.terms_ns / s.terms_days) FROM base.invoices b JOIN source.invoices s USING (id)
+    WHERE b.terms_ns = s.terms_days * 86400000000000),
+  (SELECT any_value(b.low_first_response_ns / s.low_first_response_hours)
+    FROM base.policies b JOIN source.policies s USING (id)
+    WHERE b.low_first_response_ns IS NOT NULL),
+  (SELECT count(*) > 0 AND bool_and(b.back_ordered = CASE WHEN s.back_ordered THEN 'yes' ELSE 'no' END)
+    FROM base.order_lines b JOIN source.order_lines s USING (id));
+
 -- @ base.yaml
 -- > in nanoseconds: a day is {}
 SELECT any_value(terms_ns / (epoch(due_at - issued_at) / 86400))

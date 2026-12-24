@@ -24,7 +24,8 @@
 # - No audit log and no junctions: those are source.yaml's.
 # - The three engine kinds with 0 rows (commitment, decision, pairing) are not
 #   declared.
-# - Every instant is a timestamp; lengths of time stay nanoseconds (`_ns`).
+# - Every instant is a timestamp. Lengths of time stay nanoseconds (`_ns`) and back_ordered
+#   stays yes / no, where source.yaml has whole days or hours and a BOOLEAN; the page says so.
 # - Times are the emit's own anchor, America/Los_Angeles: no `rebase:`.
 
 title: "Cascade Coffee Supply: flat records"
