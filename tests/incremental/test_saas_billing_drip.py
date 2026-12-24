@@ -186,7 +186,7 @@ def _next(emit_dir: Path, config: ExportConfig, warehouse: Path) -> str:
 
 
 def test_the_months_add_up_to_the_full_export(emit_dir: Path, tmp_path: Path) -> None:
-    """January leaves three versions open that February closes; after the last
+    """January leaves four versions open that February closes; after the last
     month both tables equal the full export's."""
     config = _committed(by_day=False)
     full = tmp_path / "full.duckdb"

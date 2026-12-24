@@ -48,19 +48,26 @@ over an earlier one. The config reads `custom_tier.csv` from its own directory.
 uv run fabulexa-forge export docs/examples/saas-billing/bundle docs/examples/saas-billing/dimensional.yaml out/billing.duckdb --fmt duckdb
 ```
 
-The warehouse also loads month by month. Copy the config in its own directory,
-add the lines below, and run the command on the copy with `--next`. Each
-run brings the same file one month further; after 60 runs it equals the full
-export, and the next run says it is drained.
+The warehouse also loads month by month. Save a copy of the config beside it as
+`monthly.yaml`, with these lines added at its end:
 
 ```yaml
 incremental:
   period: month
 ```
 
+Then run this command again and again. It makes a file of its own, not the full
+export's, and each run brings that file one month further; after 60 runs it
+equals the full export, and the next run says it is drained.
+
+```bash
+uv run fabulexa-forge export docs/examples/saas-billing/bundle docs/examples/saas-billing/monthly.yaml out/billing-monthly.duckdb --fmt duckdb --next
+```
+
 `--from` and `--to` write one range of dates to a file of its own, and need no
 such lines. The facts and the version tables hold the rows the range added or
-changed; every other table is whole, as of the range's end:
+changed; every other table is whole, as of the range's end (`dim_date` and
+`custom_tier` are always complete):
 
 ```bash
 uv run fabulexa-forge export docs/examples/saas-billing/bundle docs/examples/saas-billing/dimensional.yaml out/march-2028.duckdb --fmt duckdb --from 2028-03-01 --to 2028-04-01
