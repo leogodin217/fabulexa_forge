@@ -117,7 +117,7 @@ copying a recipe and, when you change a block, reading that model class via ccls
 
 | Material | What it gives you | How to read it |
 |---|---|---|
-| `docs/recipes/README.md` | **The recipe index: the primary copy-adapt source.** One narrow recipe per capability, every one run by a test against one of two fixture worlds: the bed world (patients wait in a bed queue and hold beds; the index's § The recipe world lists every row) or, for lifecycles and a reference that moves, the pathway world (patients move through an emergency department and onto wards; § The pathway world). Dimensional: SCD-2 / Type-1 dims, the discriminator split, the lifecycle-state split (`dim-type1-state-split`), facts from records / history / history interval / journey (`fact-from-journey`) / membership, FK via reference, membership or the row's own value (`fact-fk-via-value`) with the `path` hint, `lookup`, derived columns, `exclude`, `rebase`, renames, descriptions, supplements, the generated calendar. Source: state tables, the lifecycle-state split and its log (`source/source-state-split`), junctions, the event log, `columns` / `ignore` / `rename`, `kind_labels`, render elections. Base: the bare dump, `exclude`, `rename`, `slice_at`, render. Streaming: state-changes, membership-events, `where`, `state` (`streaming/stream-state-split`), `only` / `ignore`, `rename`, `kind_labels`, debezium, pacing. | `tools/mdnav docs/recipes/README.md`, pick the recipe whose capability matches, copy its `config.yaml`. |
+| `docs/recipes/README.md` | **The recipe index: the primary copy-adapt source.** One narrow recipe per capability, every one run by a test against one of three fixture worlds: the bed world (patients wait in a bed queue and hold beds; the index's § The recipe world lists every row), for lifecycles and a reference that moves, the pathway world (patients move through an emergency department and onto wards; § The pathway world), or, for an author's instant property, the billing world (two invoices and their due dates; § The billing world). Dimensional: SCD-2 / Type-1 dims, the discriminator split, the lifecycle-state split (`dim-type1-state-split`), facts from records / history / history interval / journey (`fact-from-journey`) / membership, FK via reference, membership or the row's own value (`fact-fk-via-value`) with the `path` hint, `lookup`, derived columns, `exclude`, `rebase`, renames, descriptions, supplements, the generated calendar. Source: state tables, the lifecycle-state split and its log (`source/source-state-split`), junctions, the event log, a log exported alone and its own render (`source/source-log-render`), `columns` / `ignore` / `rename`, `kind_labels`, render elections. Base: the bare dump, `exclude`, `rename`, `slice_at`, render. Streaming: state-changes, membership-events, `where`, `state` (`streaming/stream-state-split`), `only` / `ignore`, `rename`, `kind_labels`, debezium, pacing. | `tools/mdnav docs/recipes/README.md`, pick the recipe whose capability matches, copy its `config.yaml`. |
 | `src/fabulexa_forge/config/models.py` | **Every config type: fields, types, required / optional, cross-field rules.** Its field types and validators are authoritative; its docstring prose is checked against a running recipe (Code Is Truth). | Locate the class with cclsp `find_workspace_symbols` / `find_definition` (`TableDecl`, `SourceDecl`, `ColumnDecl`, `FkClause`, `DerivedSpec`, `LookupClause`, `ExcludeDecl`, `SourceConfig`, `SourceTableDecl`, `SourceEventSourceDecl`, `BaseConfig`, `RenameEntry`, `StreamConfig`, `KindStream`, `MembershipStream`, `MembershipRef`), then read that class's body from the returned line with an offset and a limit: field types, attribute docstrings (field meaning) and `@model_validator` docstrings (the rules). `get_hover` returns only the class docstring. A first-call timeout means the index is warming: retry. **Never read the whole file to find one field.** |
 | `uv run fabulexa-forge init <emit_dir> [<out>] [--mode dimensional\|source\|streaming]` | A commented **candidate config** read from the sidecar. A starting point to edit, never a finished config: its names are type and engine nouns, its keys are bare `id`, its engine-kind tables are commented out (`--mode source` proposes them active), and its foreign keys through a collection are commented-out candidates, on a collection of role bindings one per declared role of a dimension kind (`<role>_id`, already bound by `where: {elem__role_name: <role>}`). Dimensional `init` proposes a fact type's constant fixed references to other types active (an `fk` into the dim, a `correlation` to a fact), so the unedited facts join their dims; any-kind, tracked, engine-kind and membership edges stay commented candidates. It proposes a Type-2 dim only for a type with a proposed column of `temporal_class: tracked`: a column written once at creation (`constant`) makes no dim Type-2, and the engine's capacity and booking timelines are commented-out candidates with their versions per record. It still proposes what § Decision rules rejects: a Type-2 dim over a scenario's own counter at many versions per record. It also proposes one journey fact per type that runs a lifecycle, `fact_<type>_journey` (`grain: journey` over all the type's lifecycles in registry order, keyed `[<type>_id, lifecycle, run, entered_sim_time]`). Judge each against the census. | Run it against the real emit, then rename, re-key, split and wire FKs from your mapping table (§ Workflow step 2). `mode: base` has no `init`: a `title` and `mode: base` are already complete. |
 | `uv run fabulexa-forge export` / `uv run fabulexa-forge stream` | The **mechanical** gate: the YAML load plus the full reshape against an emit. It judges grammar, never meaning. | Run until exit 0, then profile (§ Workflow step 5). There is no config-only `validate` verb for export configs. |
@@ -490,7 +490,9 @@ keys (§ Per mode, Dimensional).
    Fix and re-run from step 4. The config is done when it exits 0 **and** this profile
    holds no surprise you cannot justify from the atlas.
 
-6. **Publish only through the gates** (§ Publishing an example).
+6. **Have the names read** (§ The names review): a scan for engine words, then
+   one fresh reviewer who sees the names without their descriptions.
+7. **Publish only through the gates** (§ Publishing an example).
 
 ## Decision rules
 
@@ -568,8 +570,11 @@ by the shape of a name.
   `state__<L>` keeps that NULL-state run-0 span, for an author who wants it). Its
   projectable columns are `record_id`, `lifecycle`, `state`, `run`, `sim_time` and
   `lead_sim_time`; its `where` keys are `lifecycle`, `state` and `run`. Key it
-  `[<T>_id, lifecycle, run, entered_sim_time]` (`entered_sim_time` is `from:
-  sim_time`): the raw instant is unique, a rendered `entered_at` can repeat. A
+  `[<T>_id, lifecycle, run, entered_at]` once you have shown it unique on the data (no
+  two rows of one record in one microsecond, and no clock that goes back); otherwise
+  number the rows (`derived: ordinal`) and key on `sequence_number`. Never ship the raw
+  `sim_time`, which `init` proposes as `entered_sim_time`: the name tells a learner the
+  data is simulated. A
   decision joins the journey rows of its episode on (record, lifecycle, run)
   (`prop__subject`, `prop__lifecycle`, `prop__run`). Judge it from the census:
   `history_series[<type>][state__<L>]` rows over records is the versions-per-record ratio. A status property mirrors the
@@ -602,14 +607,13 @@ by the shape of a name.
       - name: fact_pathway_state            # the timeline is the fact: one row per interval
         role: fact
         source: {grain: journey, kind: patient, lifecycles: [ed_attendance, inpatient_spell]}
-        key: [patient_id, pathway_type, episode_number, entered_sim_time]
+        key: [patient_id, pathway_type, pathway_number, entered_at]
         columns:
           - name: patient_id                # the FK carries its target key's name
             fk: {to: dim_patient, via: reference}
           - {name: pathway_type, from: lifecycle}
-          - {name: episode_number, from: run}
+          - {name: pathway_number, from: run}
           - {name: state, from: state}
-          - {name: entered_sim_time, from: sim_time}
           - {name: entered_at, derived: {timestamp: {source: sim_time}}}
           - {name: exited_at, derived: {timestamp: {source: lead_sim_time}}}
   ```
@@ -617,9 +621,8 @@ by the shape of a name.
   A status property's timeline is the same shape over `history_interval`
   (`examples/recipes/fact-from-history-interval/config.yaml`). Name an interval or
   point fact's time columns in the domain (`entered_at` / `exited_at` here,
-  `admitted_at` on a stay): no output column name carries `lead_sim_time` or
-  `joined_sim_time`, and `sim_time` only as the raw-instant key column
-  (`entered_sim_time`).
+  `admitted_at` on a stay): no output column name carries `sim_time`,
+  `lead_sim_time` or `joined_sim_time`.
 
   A history fact's rows are *changes* of value, never writes: the producer drops a
   write that repeats the current value. A `history_point` fact over an answer, an
@@ -663,11 +666,11 @@ by the shape of a name.
 
   ```yaml
   source: {grain: history_interval, kind: driver, property: zone}
-  key: [driver_id, entered_sim_time]        # not (driver_id, zone_id): drivers come back
+  key: [driver_id, entered_at]              # not (driver_id, zone_id): drivers come back
   columns:
     - {name: driver_id, fk: {to: dim_driver, via: reference}}   # whose history it is
     - {name: zone_id, fk: {to: dim_zone, via: value}}           # what the row's value names
-    - {name: entered_sim_time, from: sim_time}
+    - {name: entered_at, derived: {timestamp: {source: sim_time}}}
   ```
 
   - **NULL keys.** The fk is NULL where the value is NULL (the reference was unset),
@@ -698,7 +701,7 @@ by the shape of a name.
 - **A collection is a fact at membership grain.** One row per interval: who waited
   (`engine__queue.waiters`), who held what (`<type>.capacity__holders`), who was
   bound into which role (`<type>.roles__bound`, narrowed by `elem__role_name`). Key it
-  on the contract's row key, the owner plus `join_index`. Its member reaches a dim
+  on the contract's row key, the owner plus `join_index`, shipped as `sequence_number`. Its member reaches a dim
   through `fk: {via: membership}`; **its owner reaches a dim through
   `fk: {via: reference}`**, never a plain `from: record_id`, which ships the raw
   engine id and joins nothing keyed on an election (§ Per mode, `keys:`). An
@@ -706,7 +709,7 @@ by the shape of a name.
   own when the kind holds several records a query tells apart. When the census
   counts one (every unit shares one queue), that dim is a single row and its fk the
   same value on every wait: leave the owner out, key the fact on the member and its
-  join instant, and keep `join_index` as a column (it is the queue's join order, so
+  join instant, and keep `join_index` as `sequence_number` (it is the queue's join order, so
   a FIFO check compares it with the leave order); the header says why. The pattern is `examples/recipes/fact-from-membership/config.yaml`; a fact's
   FK through a role binding is `examples/recipes/fact-fk-via-membership/config.yaml`
   with `where: {elem__role_name: <role>}` on the `fk`. A `where` value may be a
@@ -757,11 +760,11 @@ by the shape of a name.
       - name: fact_bed_stay                 # one row per interval of a collection
         role: fact
         source: {grain: membership, kind: bed, property: capacity__holders}
-        key: [bed_id, join_index]
+        key: [bed_id, sequence_number]
         columns:
           - name: bed_id                    # the owner, rendered by its dim's election
             fk: {to: dim_bed, via: reference}
-          - {name: join_index, from: join_index}
+          - {name: sequence_number, from: join_index}
           - name: patient_id                # the member
             fk: {to: dim_patient, via: membership, member_field: subject}
           - {name: admitted_at, from: joined_sim_time}
@@ -769,11 +772,11 @@ by the shape of a name.
       - name: fact_bed_wait
         role: fact
         source: {grain: membership, kind: engine__queue, property: waiters}
-        key: [bed_queue_id, join_index]
+        key: [bed_queue_id, sequence_number]
         columns:
           - name: bed_queue_id
             fk: {to: dim_bed_queue, via: reference}
-          - {name: join_index, from: join_index}
+          - {name: sequence_number, from: join_index}
           - name: patient_id
             fk: {to: dim_patient, via: membership, member_field: subject}
           - {name: queued_at, from: joined_sim_time}
@@ -1010,7 +1013,7 @@ every count from step 1's reports run on the recipe fixture (which has no
 # - engine__queue (2 rows; the values report: one serves bed, one serves team):
 #   dim_bed_queue, narrowed to prop__serves = bed (1 row), so the queue that
 #   fact_bed_wait's owner fk lands on has a domain name.
-# - bed.capacity__holders (1 row): fact_bed_stay, keyed (bed_id, join_index).
+# - bed.capacity__holders (1 row): fact_bed_stay, keyed (bed_id, sequence_number).
 # - engine__queue.waiters (2 rows, 2 distinct patients of 2 records): fact_bed_wait.
 #   Here every admitted patient queued; on a world where some are served at once,
 #   this is the conditional wait only.
@@ -1195,16 +1198,23 @@ or `junction` tables (`membership: {kind, property}`); `source.events` is the on
   id after its one target (`patient_id`). A junction's member pair is the same:
   drop `member__<f>__kind` when its targets are one kind.
 - A junction over a `roles__bound` collection splits by role with
-  `where: {elem__role_name: <role>}`, one table per role. Or ship one junction
-  with the role as a column (`elem__role_name` renamed `role_name`) and, when the
-  roles bind different kinds, the member's kind as the column saying which table
-  its id joins.
+  `where: {elem__role_name: <role>}`, one table per role, each id under
+  its own name (`trip_pickup_zones.pickup_zone_id`, `trip_drivers.driver_id`). Do not
+  ship the role as a column: `role_name` is the engine's word.
 - A table `rename` and its `versions` source's `rename` take different keys: the
   table's are source column names (`prop__capacity__units`), the source's are bare
   property names (`capacity__units`). Rename a column in both, or the log's
   `changes` keys disagree with the table's columns; one YAML anchor cannot serve
   both. A table's `render` election reaches the log on its own (the `changes`
-  values of a render-elected property are in the elected form). A source's
+  values of a render-elected property are in the elected form). **A log exported
+  without its kind's table** takes a `render` of its own on the source, keyed by bare
+  property name as its `rename` is (`due_on: {instant: timestamp}`;
+  `examples/recipes/source/source-log-render/config.yaml`): without one an instant
+  inside `changes` is raw nanoseconds from the start of the data. A table that
+  publishes the property must elect the same, or the export is refused
+  (`ElectionKindConflict`). The sidecar marks no author property an instant (a length
+  of time is BIGINT `unit: ns` too), so read the atlas and the column's description,
+  and leave a length as it is. A source's
   `rename` reaches properties only: the update that ends a record carries
   `active` and `deactivated_at` under those names, whatever the table renames
   `deactivated_at` to (a source `rename` of it is refused). Say so in the header.
@@ -1353,8 +1363,8 @@ stream per state split one `state` per stream; a `MembershipStream` takes no
   table's column words as `rename` targets, so a consumer joins the feed
   against the source export without translating. An any-kind reference `<p>` publishes `<p>` and
   `<p>_kind`; renaming it to `<r>` yields `<r>` and `<r>_kind`, so pick an `<r>`
-  that reads well with the suffix (`subject: source_host` gives `source_host` /
-  `source_host_kind`). Two references to one kind on a payload take the FK rule's
+  that reads well with the suffix (`subject: patient_id` gives `patient_id` /
+  `patient_id_kind`). Two references to one kind on a payload take the FK rule's
   role-prefixed names (§ Naming): a rider's `zone` and `dest_zone` publish as
   `pickup_zone_id` and `dropoff_zone_id`, never one bare `zone_id`. An election
   renders as the sidecar has it: `record_index` counts from 0, a
@@ -1394,6 +1404,41 @@ stream per state split one `state` per stream; a `MembershipStream` takes no
   driver is a role binding, not a field of the trip), the preset is read-back:
   write no `joins:` key, pin `[]`, and say why in its header. Never add a join
   for the demo's sake.
+
+## The names review
+
+Table names, column names and types are what a consumer of an export or a stream
+meets first, and the author is the last to see that one is wrong: they know what it
+means. So once a dimensional, source or stream config runs clean and is profiled, and
+before it is published, its names are read twice. Again after any later change of names.
+A `base` config is left out: it is shaped by kind.
+
+1. **The scan.** Every name holding a word of the engine (`run`, `kind`,
+   `lifecycle`, `sim_time`, ...) and every description using one:
+
+   ```bash
+   uv run python tools/qa/naming_review.py scan --world <world> \
+       --export source=<out>.duckdb --export dimensional=<out>.duckdb --stream <dir>
+   ```
+
+   The manifest is read from beside each file. Rename each hit in the config, or, where the
+   word is the domain's own (a patient's `queue`, a US `state`), add it to
+   `docs/qa/naming/approved.txt` with the reason. An engine word in a description is
+   rewritten; it has no approval. Ship at exit 0.
+2. **One fresh reviewer.** The same command with `pages` for `scan` and `--out DIR` writes
+   `<world>-names.md` (names, types, joins, a few values; the settled names) and
+   `<world>-described.md`. Start one agent that has seen neither the config nor this
+   session, with [`names-reviewer.md`](names-reviewer.md) as its brief, the industry of
+   the world filled in. It reads the first page whole before it opens the second.
+   - Say with `--note` what is so on purpose (a labelled tier that names the attackers):
+     untold, the reviewer reports it as the worst fault.
+   - Stream values stand as the message carries them, in JSON, since a number
+     sent as text shows only by its quotes.
+3. **Settle each row.** Check the type or value it cites on the export first. Then rename,
+   or keep the name and add it to the approved list with the reason, so that the next
+   review does not raise it. A rename in a published world changes what consumers read:
+   it is the owner's to approve, and so is a new table shape. Carry one word through every mode
+   (§ Naming), the README's prose and SQL, and the stream.
 
 ## Publishing an example
 
@@ -1520,8 +1565,12 @@ or a percent sign never equals a number; text, dates, `true` / `false` and `NULL
 match exactly. What the query returns on the export of the corrupted emit stands
 in a second table under `Result on the corrupted extract:`, checked with
 `--corrupted CONFIG=DATASET`. Put a remark in the sentence beside the table, not
-in a `--` comment. A number in a sentence is not checked: give one a lesson rests
-on a query with its result.
+in a `--` comment. A number in a sentence is checked by its own query: `docs/qa/page-numbers/<world>.sql`
+holds one entry for each figure on the world's pages and in its configs'
+descriptions, and `tools/qa/page_numbers.py` (its docstring gives the form) fails on a
+figure that differs, a sentence that no longer holds and a figure with no entry. Write
+the entry with the sentence, from what the sentence says; `--words` lists the claims
+with no figure ("never", "the longest") that still have none.
 
 Open every block with the export it runs on, the line
 the reader needs anyway: `-- on the dimensional.yaml export` (a `: note` may

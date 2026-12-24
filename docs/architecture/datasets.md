@@ -142,7 +142,8 @@ substitutes to the path as given — never absolutized. Behavior cases:
 
 ### Pack
 
-- Layout: `bundle/run.duckdb`, `bundle/base.json`, `bundle/ATLAS.md`, the
+- Layout: `bundle/run.duckdb`, `bundle/base.json`, `bundle/ATLAS.md` (but for a
+  world published without one, § Pack builder), the
   manifest-named config YAMLs — export, stream and corrupt configs alike — at
   the archive root, and every config-relative file an export config names
   (file supplements, `readme_overlay`) at its config-relative path. A stream or
@@ -185,6 +186,11 @@ stderr, exit 1. It never talks to the network.
   `SUPPORTED_BASE_FORMAT_VERSION` included) is a build refusal rendering the
   gate's own diagnostic. An incomplete bundle triple or an absent `configs`
   file is likewise a refusal naming the missing file.
+- **A world without an atlas is built with `--no-atlas`.** Cascade's published
+  bundle has no `ATLAS.md` on purpose: an atlas would name the hidden properties
+  its lessons ask a learner to find. The flag states that; the builder never
+  infers it. Without the flag a missing `ATLAS.md` refuses the build, and with
+  it a present one does.
 - **Deterministic archive** means byte-identical: same input tree → the same
   bytes → the same `sha256`, so a rebuild never silently forces a manifest
   re-stamp. Normalization contract: members added in sorted-path order; member

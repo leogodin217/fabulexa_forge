@@ -24,49 +24,49 @@
 # hit and the conformance checks it breaks: hand it to students as the
 # answer key, or withhold it as the exercise.
 #
-# The dose (what the run hits on 65e40fad5)
+# The dose (what the run hits on fdd34de09)
 # -----------------------------------------
-#   - Missing rider data, missing not at random: 96 of the 2,421
+#   - Missing rider data, missing not at random: 98 of the 2,454
 #     riders (4%) lose their payment card, drawn with a rider still in the
 #     new loyalty band weighted four times a silver or gold one: 90 of the
-#     1,908 new riders (4.7%) against 6 of the 513 silver and gold (1.2%),
-#     the cohort not yet onboarded. 121 riders (5%) lose their app user
+#     1,974 new riders (4.6%) against 8 of the 480 silver and gold (1.7%),
+#     the cohort not yet onboarded. 122 riders (5%) lose their app user
 #     agent, uniformly. The warehouse's dim_rider and the source extract's
 #     riders show both gaps (each reads the records row); base carries each
 #     column's latest history value, which still holds the card and agent
 #     recorded at signup. The lesson: count the missing cards by loyalty
 #     band, and the gap is not random.
-#   - Double-recorded matches: 13 of the 6,520 matches (0.2%) are
+#   - Double-recorded matches: 12 of the 6,374 matches (0.2%) are
 #     written twice, verbatim: the dispatch retry. The base layer then holds
 #     two records under one match id. The warehouse's fact_match shows each
-#     doubled match as two rows: 6,533 rows, 6,520 distinct match_id. The
+#     doubled match as two rows: 6,386 rows, 6,374 distinct match_id. The
 #     source extract's matches shows each twice too. Count rows per id to
 #     find them; a match rate that counts rows over-counts.
 #   - A dispatch telemetry outage: every rider journey step written in
-#     two windows of about two hours is lost from history: 355 steps, 235 on
-#     2026-01-30 between 18:41 and 20:38 (the evening peak) and 120 on
-#     2026-02-01 between 13:19 and 15:19. The warehouse reads that history:
-#     fact_rider_journey has 36,768 rows instead of 37,123 (1,079 steps
-#     entered on 2026-01-30 instead of 1,314, 1,214 on 2026-02-01 instead of
-#     1,334), and a rider whose step was lost seems to hold the step before
+#     two windows of about two hours is lost from history: 167 steps, 103 on
+#     2026-01-31 between 07:26 and 09:25 (the morning peak) and 64 on
+#     2026-02-02 between 03:34 and 05:27. The warehouse reads that history:
+#     fact_rider_state_history has 36,170 rows instead of 36,337 (1,317 steps
+#     entered on 2026-01-31 instead of 1,420, 1,099 on 2026-02-02 instead of
+#     1,163), and a rider whose step was lost seems to hold the step before
 #     it for longer: a wait that ended in the window looks like a longer
 #     wait, or one that never happened.
 #
-# defects.json declares 585 defects: missing_value 217 (impact C6: the
+# defects.json declares 399 defects: missing_value 220 (impact C6: the
 # card and the agent are written into history at signup, so the record no
-# longer matches its history), duplicate_row 13 (impact C23: one records
-# row per id; nothing references a match) and dropped_event 355. Of the
-# lost steps, 316 declare none (a lost middle step leaves a legal series),
-# 38 declare C13 (the lost step was the rider's first, written at signup,
+# longer matches its history), duplicate_row 12 (impact C23: one records
+# row per id; nothing references a match) and dropped_event 167. Of the
+# lost steps, 154 declare none (a lost middle step leaves a legal series),
+# 12 declare C13 (the lost step was the rider's first, written at signup,
 # so the series no longer starts at the record's creation) and 1 declares C6
-# (the lost step was the rider's last, so the record's journey_state no
+# (the lost step was the rider's last, so the record's dispatch_state no
 # longer matches its history).
 # Exporting the corrupted output with dimensional.yaml exits 0.
 
 seed: 509
 
 operations:
-  # A rider not yet onboarded has no card on file four times as often.
+  # A rider not yet onboarded is drawn for a missing card with four times the weight.
   - kind: null_cells
     name: mnar_missing_payment_card_new_riders
     target:

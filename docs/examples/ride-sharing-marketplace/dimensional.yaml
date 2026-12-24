@@ -6,7 +6,7 @@
 # ride-sharing-marketplace emit, its ATLAS.md and the export-config skill.
 # Every count below was queried on that emit (row_census, or run.duckdb opened
 # read-only).
-# Counts checked on composite 65e40fad5 (base format 20): no row moved.
+# Counts checked on composite fdd34de09 (base format 20): rows moved (composite #221: rider status, the surge rule); the counts below are of that emit.
 #
 # What it teaches: wait and match success by zone and hour; surge, read from
 # the two pressures and acted out by the two pulls on each zone's signups
@@ -25,27 +25,27 @@
 #
 # Census
 # ------
-#   rider        2,421 (pickup zone Downtown 1,011, Midtown 835, Riverside
-#                575), all still active at the horizon. Each was made by its
-#                pickup zone's signup chain (rate_per, link zone). 7,045 trip
+#   rider        2,454 (pickup zone Downtown 1,009, Midtown 864, Riverside
+#                581), all still active at the horizon. Each was made by its
+#                pickup zone's signup chain (rate_per, link zone). 6,949 trip
 #                requests (run__rider_journey).
-#   driver       2,073 (base zone Downtown 784, Midtown 735, Riverside 554),
+#   driver       2,040 (base zone Downtown 759, Midtown 737, Riverside 544),
 #                each made by its base zone's log-on chain (rate_per, link
-#                base_zone); 2,060 logged off for good, 13 online at the
+#                base_zone); 2,029 logged off for good, 11 online at the
 #                horizon.
 #   zone_market  3, listed: Downtown, Midtown, Riverside. rider_share and
 #                driver_share 0.40, 0.35, 0.25 (constant); rider_pull and
-#                driver_pull tracked, 472 rows each, changing together at
-#                each surge recompute (rider_pull 0.4 to 1.0, driver_pull 1.0
-#                to 2.0).
-#   engine__pairing  6,520 matches, one per rider-to-driver match, the rider
+#                driver_pull tracked, 447 rows each, changing together at
+#                each surge recompute (rider_pull 0.4 or 1.0, driver_pull 1.0
+#                or 2.0: a zone surges or it does not).
+#   engine__pairing  6,374 matches, one per rider-to-driver match, the rider
 #                the requester and the driver the counterpart on every row.
-#                6,519 released; 1 still held at the horizon.
-#   history      187,181 rows. The timelines read here: rider
-#                state__rider_journey 37,123, driver state__driver_journey
-#                23,934, driver zone 5,777, rider loyalty_band 4,978, zone
-#                supply_pressure 1,355, demand_pressure 675, rider_pull 472
-#                and driver_pull 472.
+#                6,372 released; 2 still held at the horizon.
+#   history      188,653 rows. The timelines read here: rider
+#                state__rider_journey 36,337, driver state__driver_journey
+#                23,378, driver zone 5,642, rider loyalty_band 4,897, zone
+#                supply_pressure 1,409, demand_pressure 206, rider_pull 447
+#                and driver_pull 447.
 #   engine__decision 0: the world makes no decisions; its events are the
 #                matches. Every membership table is 0 rows (rider and driver
 #                roles__bound and roles__output, the decision bindings): no
@@ -62,7 +62,7 @@
 #   both as facts; here they are what the market is sliced by, and every
 #   column they carry is constant (1.0 history rows per record). init
 #   proposed dim_zone Type 2 because the pressures and pulls are tracked:
-#   those are the surge signal and its response at 157 to 452 versions per
+#   those are the surge signal and its response at 33 to 515 versions per
 #   zone, timelines, so each is its own fact below and dim_zone keeps the
 #   place and its two shares.
 # - The zone links are fks. The rider's zone is the parent link of its
@@ -75,27 +75,28 @@
 #   city's signups and log-ons, which the surge lesson compares with the
 #   riders and drivers each zone actually made.
 # - Not on the dims: the tracked operational state. Rider status, ride_count
-#   and loyalty_band and driver status and session_rides change through the
+#   and loyalty_band and driver status and ride_count change through the
 #   run; a Type-2 dim would version a rider on every trip step. loyalty_band
-#   is its own fact, and so is the driver's zone; ride_count and
-#   session_rides count completed trips, which fact_rider_journey's
-#   on_trip -> tally rows and fact_match already record. Also dropped:
+#   is its own fact, and so is the driver's zone; both
+#   ride_counts count completed trips, which fact_rider_state_history's
+#   on_trip -> completed rows and fact_match already record. Also dropped:
 #   propensity and strategy (the generator's behaviour classes, which no
 #   operator's database holds), dest_weight (a generator draw weight),
-#   home_place_subdivision (equal to home_state on all 2,421 riders),
-#   full_name (first_name and last_name on all 2,073 drivers) and
+#   home_place_subdivision (equal to home_state on all 2,454 riders),
+#   full_name (first_name and last_name on all 2,040 drivers) and
 #   match_type ('ride_match' on every match).
 # - fact_match: records grain over engine__pairing, one row per match
-#   (6,520). match_id is the record_index, the match's creation-order number
+#   (6,374). match_id is the record_index, the match's creation-order number
 #   from 0 (the live feed's match_id). rider_id and driver_id follow the
 #   any-kind requester and counterpart references, each pinned to its one
 #   kind; pickup_zone_id and dropoff_zone_id hop on through the rider to its
 #   two constant zones, so a match is sliced by zone without a second join.
-# - fact_rider_journey and fact_driver_journey: history_interval over each
+# - fact_rider_state_history and fact_driver_state_history: history_interval over each
 #   lifecycle's state, one row per state a rider or driver occupied. Not
-#   status: the rider's status never records waiting, so a status timeline
-#   drops every long wait; the driver's never records reviewing or
-#   repositioning.
+#   status: the rider's status reads matched from the match through the
+#   pickup (the history's enroute and arrived) and holds a request's outcome
+#   until the next request, so a status timeline loses the driver's arrival
+#   and every idle; the driver's never records reviewing or repositioning.
 # - fact_zone_demand_pressure and fact_zone_supply_pressure: history_interval
 #   over each pressure series, one row per interval a zone held a value. Two
 #   tables because each series changes at its own instants.
@@ -105,76 +106,86 @@
 #   as a history_interval reads one; the two change at the same instants.
 # - fact_rider_loyalty: history_interval over loyalty_band, one row per
 #   tenure in a band (new, silver, gold). The churn story: bands climb on
-#   completed trips and drop one tier on every bad outcome, and the band
+#   completed trips and drop one tier on a bad outcome (new has none to
+#   lose), and the band
 #   keys whether an idle rider rides again.
 # - fact_driver_zone: history_interval over the driver's zone, one row per
-#   stay of a driver in a zone (5,777). Its history value is the zone's engine
+#   stay of a driver in a zone (5,642). Its history value is the zone's engine
 #   record_id, which no dim key carries under the presentation election, so
 #   zone_id is an fk `via: value`: the key of the zone the row itself names.
 #   `via: reference` would give the zone the driver ends the run in on every
-#   row. Keyed on the driver and the raw instant (entered_sim_time): a driver
-#   comes back to the same zone, so (driver_id, zone_id) repeats.
+#   row. Keyed (driver_id, entered_at): a driver comes back to the
+#   same zone, so (driver_id, zone_id) repeats, and no driver enters two
+#   zones in one microsecond (0 of 5,642).
 # - date_dimension: the emit's span, runtime.start_datetime 2026-01-09T00:00
 #   UTC to the horizon (slice_at 2,592,000,000,000,000 ns = 30 days),
 #   2026-02-08: 31 dates. Every instant carries a date key named for its stem.
 #
 # What each table teaches
 # -----------------------
-#   fact_rider_journey: the rider's wait and match success. A request opens in
-#     requesting; it is matched (enroute, 6,240 at once, mean 0.38 minutes) or
-#     finds no free driver and waits (805). Of the waits, 280 are matched
-#     (mean 7.2 minutes) and 525 give up (mean 10.9 minutes). Outcomes are
+#   fact_rider_state_history: the rider's wait and match success. A request opens in
+#     requesting; it is matched (enroute, 6,077 at once, mean 0.38 minutes) or
+#     finds no free driver and waits (872). Of the waits, 297 are matched
+#     (mean 7.0 minutes) and 575 give up (mean 10.0 minutes). Outcomes are
 #     read from the state a trip leaves into penalty: waiting (abandoned,
-#     525), enroute (the driver declined, 1,954), arrived (no-show, 465);
-#     on_trip -> tally is a completed ride (4,100). Every request that
-#     resolves ends in idle (1 is still in flight at the horizon); 4,624
-#     idles were followed by a new request, and 2,420 riders are idle at
-#     the horizon (1 is en route).
+#     575), enroute (the driver declined, 2,024), arrived (no-show, 452);
+#     on_trip -> completed is a completed ride (3,896; the producer's word
+#     for that state is tally). Every request that
+#     resolves ends in idle (2 are still in flight at the horizon); 4,495
+#     idles were followed by a new request, and 2,452 riders are idle at
+#     the horizon (2 are on a trip).
 #   fact_match, dim_rider, dim_driver, dim_zone: matches by zone, hour and
-#     side. 6,520 matches of 7,045 requests.
-#   fact_driver_journey: supply. Time available before a match (6,520
-#     matches, mean 37.0 minutes) against time driving, reviewing a dispatch
-#     (mean 0.17 minutes), repositioning home (1,098) and logging off (2,060).
+#     side. 6,374 matches of 6,949 requests.
+#   fact_driver_state_history: supply. Time available before a match (6,374
+#     matches, mean 36.4 minutes) against time driving, reviewing a dispatch
+#     (mean 0.16 minutes), repositioning home (1,107) and logging off (2,029).
 #   fact_zone_demand_pressure, fact_zone_supply_pressure: surge and deserts.
-#     Each zone's pending riders and available drivers through a transfer
-#     curve (1.0 is neutral); read the two together at the same instant for
-#     local surge. Trips end in Downtown far more often (1,423 riders'
-#     drop-off zone) than they start there, which drains supply from the
-#     other zones.
-#   fact_driver_zone, dim_driver, dim_zone: where the drivers go. 5,777 stays:
-#     2,073 log-ons (each at the driver's base zone), 2,606 trips that ended
-#     in another zone and 1,098 returns to base. Hours drivers spent in each
-#     zone against the hours of the drivers based there: Downtown 3,440.7
-#     against 2,664.3, Midtown 2,314.6 against 2,690.8, Riverside 1,699.4
-#     against 2,099.6. 1,820 of the 6,520 matches found the driver away from
+#     Each zone's riders still waiting for a driver and its available
+#     drivers through a transfer curve (1.0 is neutral); read the two
+#     together at the same instant for where waiting riders outnumber free
+#     drivers. Trips end in Downtown far more often (1,442 riders' drop-off
+#     zone) than they start there, which drains supply from the other zones.
+#   fact_driver_zone, dim_driver, dim_zone: where the drivers go. 5,642 stays:
+#     2,040 log-ons (each at the driver's base zone), 2,496 trips that ended
+#     in another zone and 1,106 returns to base. Hours drivers spent in each
+#     zone against the hours of the drivers based there: Downtown 3,290.9
+#     against 2,580.5, Midtown 2,300.3 against 2,746.4, Riverside 1,711.5
+#     against 1,975.7. 1,720 of the 6,374 matches found the driver away from
 #     its base.
-#   fact_zone_rider_pull, fact_zone_driver_pull, dim_zone: surge's response.
-#     Riverside's pulls are off neutral 152 hours, Midtown's 112, Downtown's
-#     50; Riverside made 23.8% of the riders on a 0.25 share and 26.7% of the
-#     drivers on the same share.
-#   fact_rider_loyalty: churn. 2,944 bad outcomes each drop a rider's band a
-#     tier; the band an idle rider holds keys whether it rides again (gold
-#     90.8% of idles, silver 76.3%, new 54.7%).
+#   fact_zone_rider_pull, fact_zone_driver_pull, dim_zone: surge's response,
+#     and the whole surge. Riverside's pulls are off neutral 139 hours,
+#     Midtown's 115, Downtown's 53; Riverside made 23.7% of the riders on a
+#     0.25 share and 26.7% of the drivers on the same share.
+#   fact_rider_loyalty: churn. Of 3,051 bad outcomes, 934 drop a rider's band a
+#     tier (the rest are of riders still new); the band an idle rider holds keys whether it rides again (gold
+#     90.5% of idles, silver 76.3%, new 54.4%).
 #
 # Traps
 # -----
-# - The atlas documents a rider state `seeking`; the journey never records
+# - The atlas documents a rider state `seeking`; the history never records
 #   it. The rider passes through it at the instant its request resolves, so
 #   the wait is the requesting interval plus any waiting interval.
-# - The rider's status does record `seeking`, but from that same resolving
-#   instant (into enroute or waiting), never from the request: its seeking
-#   interval is not the wait.
+# - The rider's status (in the app database and the feed; not shipped here)
+#   says `seeking` for the wait itself: it reads seeking exactly while this
+#   history reads waiting (872 of 6,949 requests), and a request matched at
+#   once goes from requesting straight to matched. Its seeking is not the
+#   atlas's state, nor every request's search, and its seeking interval is
+#   not the whole wait, which starts at the request.
+# - The pressures do not show every surge. A zone with no available driver
+#   surges even when nobody waits, and then both pressures read 1.0:
+#   of Downtown's 53 pulled hours only 13 have demand pressure above supply
+#   (Midtown 41 of 115, Riverside 43 of 139). The pulls say when a zone
+#   surges.
 # - idle is not the end of a rider: the restart may recycle it into a new
 #   request, and an idle row still open at the horizon is a rider that has
 #   not come back yet, not one that left (no rider is deactivated).
-# - A driver's last stay in a zone stays open after it logs off: 2,073 stays
-#   have no exited_at, but only 13 drivers are online at the horizon. Time in
-#   a zone ends at the driver's offline row in fact_driver_journey.
-# - The pressure, pull and loyalty values are the history value verbatim, so
-#   they export as VARCHAR; cast the pressures and pulls to DOUBLE before
-#   comparing.
-# - One match (its rider en route) is still open at the horizon: its
-#   released_at is NULL, as is the en route rider's exited_at.
+# - A driver's last stay in a zone stays open after it logs off: 2,040 stays
+#   have no exited_at, but only 11 drivers are online at the horizon. Time in
+#   a zone ends at the driver's offline row in fact_driver_state_history.
+# - The pressure and pull values are DOUBLE and the loyalty band is text:
+#   each history value has its property's declared type.
+# - Two matches (their riders on the trip) are still open at the horizon:
+#   their released_at is NULL, as is each riding rider's on_trip exited_at.
 
 title: "Three-zone ride-hailing marketplace: data warehouse"
 mode: dimensional
@@ -212,10 +223,10 @@ dimensional:
         - {name: area_code, from: prop__place_area_code, description: "Phone area code of the zone."}
         - name: rider_share
           from: prop__rider_share
-          description: "The zone's share of the city's rider signups: its rider chain runs at this share of the city rate, before surge damps it."
+          description: "The zone's share of the city's rider signups, before surge damps it."
         - name: driver_share
           from: prop__driver_share
-          description: "The zone's share of the city's driver log-ons: its driver chain runs at this share of the city rate, before surge lifts it."
+          description: "The zone's share of the city's driver log-ons, before surge lifts it."
 
     - name: dim_rider
       role: dim
@@ -233,7 +244,7 @@ dimensional:
         - name: date_of_birth
           derived: {date_parse: {from: prop__date_of_birth, format: "%Y-%m-%d"}}
           description: "The rider's date of birth."
-        - {name: age, from: prop__age, description: "The rider's age at signup."}
+        - {name: age_at_signup, from: prop__age, description: "The rider's age in years at signup."}
         - {name: home_street, from: prop__home_street}
         - {name: home_city, from: prop__home_place_city, description: "City of the rider's home."}
         - {name: home_state, from: prop__home_state}
@@ -243,7 +254,7 @@ dimensional:
         - {name: app_user_agent, from: prop__app_user_agent}
         - name: pickup_zone_id
           fk: {to: dim_zone, via: reference, path: [prop__zone]}
-          description: "The zone the rider hails from, the zone whose signup chain made the rider; joins dim_zone.zone_id."
+          description: "The zone the rider signed up in and hails every ride from; joins dim_zone.zone_id."
         - name: dropoff_zone_id
           fk: {to: dim_zone, via: reference, path: [prop__dest_zone]}
           description: "The zone the rider's trips end in; joins dim_zone.zone_id."
@@ -263,7 +274,7 @@ dimensional:
         - name: date_of_birth
           derived: {date_parse: {from: prop__date_of_birth, format: "%Y-%m-%d"}}
           description: "The driver's date of birth."
-        - {name: age, from: prop__age, description: "The driver's age at first log-on."}
+        - {name: age_at_signup, from: prop__age, description: "The driver's age in years at first log-on, when the account was made."}
         - {name: vehicle_make, from: prop__vehicle_make}
         - {name: vehicle_model, from: prop__vehicle_model}
         - {name: vehicle_year, from: prop__vehicle_year}
@@ -271,7 +282,7 @@ dimensional:
         - {name: license_plate, from: prop__license_plate}
         - name: base_zone_id
           fk: {to: dim_zone, via: reference, path: [prop__base_zone]}
-          description: "The driver's home zone, the zone whose log-on chain made the driver, where it logs on and repositions back to; joins dim_zone.zone_id."
+          description: "The driver's home zone, where the driver logs on and repositions back to; joins dim_zone.zone_id."
 
     # ---- the matches ---------------------------------------------------------
     - name: fact_match
@@ -308,19 +319,30 @@ dimensional:
           date_ref: {source: deactivated_at}
           description: "dim_date.date_key of the day the match was released; NULL on a match still held at the end of the data."
 
-    # ---- the two journeys ----------------------------------------------------
-    - name: fact_rider_journey
+    # ---- the two state histories ----------------------------------------------------
+    - name: fact_rider_state_history
       role: fact
-      description: "The rider journey: one row per lifecycle state a rider occupied. requesting and waiting are the wait for a driver; the state a trip leaves into penalty names its bad outcome."
+      description: "Each rider's requests, step by step: one row per state a rider was in. requesting and waiting are the wait for a driver; the state a trip leaves into penalty names its bad outcome."
       source: {grain: history_interval, kind: rider, property: state__rider_journey}
       key: [rider_id, entered_at]
       columns:
         - name: rider_id
           fk: {to: dim_rider, via: reference}
           description: "The rider; joins dim_rider.rider_id."
-        - name: state
-          from: value
-          description: "requesting, waiting, enroute, arrived, on_trip, tally, penalty or idle. penalty after waiting is an abandoned request, after enroute a driver's decline, after arrived a no-show; on_trip then tally is a completed ride. Every request that resolves ends in idle (one is still in flight at the end of the data): the rider rides again (a new requesting row) or stays idle."
+        - name: dispatch_state
+          derived:
+            value_map:
+              from: value
+              map:
+                requesting: requesting
+                waiting: waiting
+                enroute: enroute
+                arrived: arrived
+                on_trip: on_trip
+                tally: completed
+                penalty: penalty
+                idle: idle
+          description: "requesting, waiting, enroute, arrived, on_trip, completed, penalty or idle. penalty after waiting is an abandoned request, after enroute a driver's decline, after arrived a no-show; on_trip then completed is a completed ride. Every request that resolves ends in idle (two are still in flight at the end of the data): the rider rides again (a new requesting row) or stays idle."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the rider entered the state."
@@ -331,16 +353,16 @@ dimensional:
           derived: {timestamp: {source: lead_sim_time}}
           description: "When the rider left the state; NULL on the state the rider holds at the end of the data."
 
-    - name: fact_driver_journey
+    - name: fact_driver_state_history
       role: fact
-      description: "The driver journey: one row per lifecycle state a driver occupied, from log-on (available) to log-off (offline)."
+      description: "Each driver's day, step by step: one row per state a driver was in, from log-on (available) to log-off (offline)."
       source: {grain: history_interval, kind: driver, property: state__driver_journey}
       key: [driver_id, entered_at]
       columns:
         - name: driver_id
           fk: {to: dim_driver, via: reference}
           description: "The driver; joins dim_driver.driver_id."
-        - name: state
+        - name: dispatch_state
           from: value
           description: "available (idle supply), reviewing (deciding on a dispatch), driving, repositioning (deadheading home) or offline (logged off for good)."
         - name: entered_at
@@ -358,7 +380,7 @@ dimensional:
       role: fact
       description: "Where each driver was over time: one row per stay of a driver in a zone. A stay begins when the driver logs on at its base zone, ends a trip in another zone or returns to base."
       source: {grain: history_interval, kind: driver, property: zone}
-      key: [driver_id, entered_sim_time]
+      key: [driver_id, entered_at]
       columns:
         - name: driver_id
           fk: {to: dim_driver, via: reference}
@@ -366,23 +388,20 @@ dimensional:
         - name: zone_id
           fk: {to: dim_zone, via: value}
           description: "The zone the driver was in during this stay; joins dim_zone.zone_id. The driver's home zone is dim_driver.base_zone_id."
-        - name: entered_sim_time
-          from: sim_time
-          description: "When the stay began, as nanoseconds from the start of the data; with driver_id it identifies the row."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
-          description: "When the driver entered the zone."
+          description: "When the driver entered the zone; with driver_id it identifies the row."
         - name: entered_date_key
           date_ref: {source: sim_time}
           description: "dim_date.date_key of the day the driver entered the zone."
         - name: exited_at
           derived: {timestamp: {source: lead_sim_time}}
-          description: "When the driver moved to another zone; NULL on the driver's last stay, which stays open even after the driver logs off. End that stay at the driver's offline row in fact_driver_journey."
+          description: "When the driver moved to another zone; NULL on the driver's last stay, which stays open even after the driver logs off. End that stay at the driver's offline row in fact_driver_state_history."
 
     # ---- surge -----------------------------------------------------------------
     - name: fact_zone_demand_pressure
       role: fact
-      description: "Each zone's demand pressure over time: one row per interval the zone held a value, from the riders seeking a match there."
+      description: "Each zone's demand pressure over time: one row per interval the zone held a value, from the riders still waiting for a driver there."
       source: {grain: history_interval, kind: zone_market, property: demand_pressure}
       key: [zone_id, entered_at]
       columns:
@@ -391,7 +410,7 @@ dimensional:
           description: "The zone; joins dim_zone.zone_id."
         - name: demand_pressure
           from: value
-          description: "The zone's pending-rider count through the transfer curve (1.0 neutral, higher is more demand). Exported as VARCHAR (the history value verbatim): cast to DOUBLE."
+          description: "How many riders in the zone are waiting for a driver, as a factor updated on the hour: 1.0 with none, 0.5 more for each, 3.0 at most. A rider with a driver on the way no longer counts."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the zone's demand pressure took this value."
@@ -413,7 +432,7 @@ dimensional:
           description: "The zone; joins dim_zone.zone_id."
         - name: supply_pressure
           from: value
-          description: "The zone's available-driver count through the transfer curve (1.0 neutral, higher is more supply). Exported as VARCHAR (the history value verbatim): cast to DOUBLE."
+          description: "How many drivers in the zone are online without a trip, as a factor updated on the hour: 1.0 with none, 0.5 more for each, 3.0 at most."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the zone's supply pressure took this value."
@@ -435,7 +454,7 @@ dimensional:
           description: "The zone; joins dim_zone.zone_id."
         - name: rider_pull
           from: value
-          description: "The factor on the zone's rider signups (1.0 none; below 1.0 surge is turning riders away). Exported as VARCHAR (the history value verbatim): cast to DOUBLE."
+          description: "The factor on the zone's rider signups (1.0 none; below 1.0 surge is turning riders away)."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the zone's rider pull took this value."
@@ -457,7 +476,7 @@ dimensional:
           description: "The zone; joins dim_zone.zone_id."
         - name: driver_pull
           from: value
-          description: "The factor on the zone's driver log-ons (1.0 none; above 1.0 surge is pulling drivers in). Exported as VARCHAR (the history value verbatim): cast to DOUBLE."
+          description: "The factor on the zone's driver log-ons (1.0 none; above 1.0 surge is pulling drivers in)."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the zone's driver pull took this value."
@@ -471,7 +490,7 @@ dimensional:
     # ---- churn -----------------------------------------------------------------
     - name: fact_rider_loyalty
       role: fact
-      description: "The rider's loyalty band over time: one row per tenure in a band. Bands climb on completed rides and drop one tier on each bad outcome."
+      description: "The rider's loyalty band over time: one row per tenure in a band. Bands climb on completed rides and drop one tier on each bad outcome (new is the lowest)."
       source: {grain: history_interval, kind: rider, property: loyalty_band}
       key: [rider_id, entered_at]
       columns:

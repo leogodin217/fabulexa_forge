@@ -4,18 +4,21 @@ Verifies each grain produces correct row counts, ordering, column values,
 and virtual column behavior (lead_sim_time). Most tests compile one table over
 the spanning dimensional fixture (`conftest.py`'s `spanning_dir`;
 `_support/spanning.py` names its records); the typed-predicate and no-runtime tests use
-this module's typed emit (`_write_typed_emit`).
+this module's typed emit (`_write_typed_emit`), and the typed history values the typed
+world (`_support.typed_world`).
 """
 
 from __future__ import annotations
 
+import csv
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import duckdb
 import pyarrow as pa
 import pytest
 from _support.emit_rows import member_columns, membership_row, structural_row
-from _support.notices import discard_notice_sink
+from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import (
     EngineKindDecl,
     OriginDecl,
@@ -23,6 +26,12 @@ from _support.sidecar_builder import (
     write_emit,
 )
 from _support.spanning import constant_property
+from _support.typed_world import (
+    CHANGED_AT,
+    GADGET_IDS,
+    TRACKED_PROPERTIES,
+    write_typed_emit,
+)
 
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import (
@@ -36,16 +45,20 @@ from fabulexa_forge.config.models import (
     TimestampSpec,
     ValueMapSpec,
 )
+from fabulexa_forge.errors import DateParseSourceColumn
 from fabulexa_forge.exporters.dimensional.engine import (
     build_query_specs,
     export_dimensional,
 )
+from fabulexa_forge.notices import HISTORY_VALUE_UNCASTABLE
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from fabulexa_forge.anchor import EffectiveAnchor
+
+    Config = dict[str, object]
 
 
 def _from_col(name: str, src: str) -> ColumnDecl:
@@ -819,3 +832,288 @@ def test_history_point_grain_where_value_list(spanning_dir: Path) -> None:
     # placed: o01, o02, o03; delivered: o01
     assert table.num_rows == 4
     assert set(table.column("state_val").to_pylist()) == {"placed", "delivered"}
+
+
+# ---------------------------------------------------------------------------
+# A history fact's value has its property's type (the typed world)
+# ---------------------------------------------------------------------------
+
+
+def _gadget_fact(
+    name: str, grain: str, prop: str, value_columns: list[Config], **source: object
+) -> Config:
+    """A fact over the typed world's gadget `prop` at a history grain, keyed
+    `[id, at]`, carrying `value_columns` after its id and instant."""
+    return {
+        "name": name,
+        "role": "fact",
+        "source": {"grain": grain, "kind": "gadget", "property": prop, **source},
+        "key": ["id", "at"],
+        "columns": [
+            {"name": "id", "from": "record_id"},
+            {"name": "at", "from": "sim_time"},
+            *value_columns,
+        ],
+    }
+
+
+def _carry(prop: str) -> list[Config]:
+    """The one column carrying `value`, named for the property."""
+    return [{"name": prop, "from": "value"}]
+
+
+def _export_typed(
+    emit_dir: Path, tables: list[Config], out: Path, fmt: str
+) -> RecordingNoticeSink:
+    """Export `tables` from the typed world in `fmt`; return the notices."""
+    config = ExportConfig.model_validate(
+        {
+            "title": "Typed facts",
+            "mode": "dimensional",
+            "dimensional": {"tables": tables},
+        }
+    )
+    sink = RecordingNoticeSink()
+    with open_emit(emit_dir) as emit:
+        export_dimensional(emit, config, out, fmt, None, sink, None, supplements=())
+    return sink
+
+
+def _duckdb_rows(out: Path, table: str) -> tuple[str, list[tuple[object, ...]]]:
+    """A delivered DuckDB table's last column's type, and its rows in order."""
+    with duckdb.connect(str(out), read_only=True) as conn:
+        columns = conn.execute(f'DESCRIBE "{table}"').fetchall()
+        rows = conn.execute(f'SELECT * FROM "{table}"').fetchall()
+    return str(columns[-1][1]), rows
+
+
+def _series(prop: str) -> list[tuple[str, int, str]]:
+    """Every gadget's (id, instant, text) of `prop`, creation then change."""
+    spec = TRACKED_PROPERTIES[prop]
+    return [
+        (gadget, at, text)
+        for gadget, created, changed in zip(
+            GADGET_IDS, spec.created, spec.changed, strict=True
+        )
+        for at, text in ((0, created), (CHANGED_AT, changed))
+    ]
+
+
+@pytest.fixture(scope="module")
+def typed_world(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The conformant typed world (`_support.typed_world`)."""
+    dest = tmp_path_factory.mktemp("typed_world")
+    return write_typed_emit(dest, presentation_id_type=None, history_texts={})
+
+
+def test_history_interval_value_over_a_double_is_a_double(
+    typed_world: Path, tmp_path: Path
+) -> None:
+    """`value` is DOUBLE, and `derived: decimal` over it passes the gate that
+    refused the text (`DecimalSourceIsDouble`)."""
+    fact = _gadget_fact(
+        "fact_price",
+        "history_interval",
+        "price",
+        [
+            *_carry("price"),
+            {
+                "name": "price_2dp",
+                "derived": {"decimal": {"from": "value", "as": [6, 2]}},
+            },
+        ],
+    )
+    out = tmp_path / "out.duckdb"
+    _export_typed(typed_world, [fact], out, "duckdb")
+
+    with duckdb.connect(str(out), read_only=True) as conn:
+        types = {
+            row[0]: row[1] for row in conn.execute('DESCRIBE "fact_price"').fetchall()
+        }
+        rows = conn.execute(
+            'SELECT id, "at", price, price_2dp FROM "fact_price"'
+        ).fetchall()
+    assert types["price"] == "DOUBLE"
+    assert types["price_2dp"] == "DECIMAL(6,2)"
+    assert rows == [
+        (gadget, at, float(text), Decimal(text).quantize(Decimal("0.01")))
+        for gadget, at, text in _series("price")
+    ]
+
+
+def test_history_point_value_over_a_bigint_is_a_bigint(
+    typed_world: Path, tmp_path: Path
+) -> None:
+    """`value` is BIGINT, each the integer its text reads."""
+    out = tmp_path / "out.duckdb"
+    _export_typed(
+        typed_world,
+        [_gadget_fact("fact_qty", "history_point", "qty", _carry("qty"))],
+        out,
+        "duckdb",
+    )
+
+    column_type, rows = _duckdb_rows(out, "fact_qty")
+    assert column_type == "BIGINT"
+    assert rows == [(gadget, at, int(text)) for gadget, at, text in _series("qty")]
+
+
+@pytest.mark.parametrize("grain", ["history_point", "history_interval"])
+def test_value_over_a_varchar_is_the_text(
+    typed_world: Path, tmp_path: Path, grain: str
+) -> None:
+    """A VARCHAR property's `value` is its `history` text, byte for byte."""
+    out = tmp_path / "out.duckdb"
+    _export_typed(
+        typed_world,
+        [_gadget_fact("fact_sale", grain, "state__sale", _carry("sale"))],
+        out,
+        "duckdb",
+    )
+
+    column_type, rows = _duckdb_rows(out, "fact_sale")
+    with duckdb.connect(str(typed_world / "run.duckdb"), read_only=True) as conn:
+        texts = conn.execute(
+            "SELECT record_id, sim_time, value FROM history"
+            " WHERE property = 'state__sale' ORDER BY record_id, sim_time"
+        ).fetchall()
+    assert column_type == "VARCHAR"
+    assert rows == texts
+
+
+@pytest.mark.nonconformant_emit(
+    checks=frozenset({"C6"}),
+    reason="g0's two qty texts are no BIGINT: the unreadable value is the subject",
+)
+def test_an_unreadable_text_is_null_and_counted(tmp_path: Path) -> None:
+    """Two texts no BIGINT can hold are NULL and counted once for the column;
+    they are still two intervals, since versions come from the text."""
+    (tmp_path / "emit").mkdir()
+    emit_dir = write_typed_emit(
+        tmp_path / "emit",
+        presentation_id_type=None,
+        history_texts={("g0", "qty", 0): "five", ("g0", "qty", CHANGED_AT): "fifteen"},
+    )
+    out = tmp_path / "out.duckdb"
+    notices = _export_typed(
+        emit_dir,
+        [_gadget_fact("fact_qty", "history_interval", "qty", _carry("qty"))],
+        out,
+        "duckdb",
+    )
+
+    _, rows = _duckdb_rows(out, "fact_qty")
+    assert rows[:2] == [("g0", 0, None), ("g0", CHANGED_AT, None)]
+    assert rows[2:] == [
+        (gadget, at, int(text)) for gadget, at, text in _series("qty") if gadget != "g0"
+    ]
+    uncastable = [n for n in notices.notices if n.code == HISTORY_VALUE_UNCASTABLE]
+    assert [n.message.split(":")[0] for n in uncastable] == [
+        "table 'fact_qty' column 'qty'"
+    ]
+    assert "2 reconstructed value(s) of gadget.qty are not a BIGINT" in (
+        uncastable[0].message
+    )
+
+
+@pytest.mark.parametrize("grain", ["history_point", "history_interval"])
+def test_where_value_selects_the_same_rows(
+    typed_world: Path, tmp_path: Path, grain: str
+) -> None:
+    """`where: {value: […]}` keeps the rows whose typed value it lists."""
+    out = tmp_path / "out.duckdb"
+    _export_typed(
+        typed_world,
+        [
+            _gadget_fact(
+                "fact_qty", grain, "qty", _carry("qty"), where={"value": ["5", "16"]}
+            )
+        ],
+        out,
+        "duckdb",
+    )
+
+    _, rows = _duckdb_rows(out, "fact_qty")
+    assert rows == [("g0", 0, 5), ("g1", CHANGED_AT, 16)]
+
+
+def test_csv_of_a_clean_history_fact_is_its_text(
+    typed_world: Path, tmp_path: Path
+) -> None:
+    """A BIGINT's and a DOUBLE's CSV cell is the producer's `history` text,
+    byte for byte; a BOOLEAN's is the form its records cell takes."""
+    out = tmp_path / "csv"
+    out.mkdir()
+    tables: list[Config] = [
+        _gadget_fact(f"fact_{prop}", "history_point", prop, _carry(prop))
+        for prop in ("qty", "price", "ok")
+    ]
+    tables.append(
+        {
+            "name": "dim_gadget",
+            "role": "dim",
+            "scd": "type1",
+            "source": {"grain": "records", "kind": "gadget"},
+            "key": ["id"],
+            "columns": [
+                {"name": "id", "from": "record_id"},
+                {"name": "ok", "from": "prop__ok"},
+            ],
+        }
+    )
+    _export_typed(typed_world, tables, out, "csv")
+
+    def cells(table: str, column: str) -> list[str]:
+        with (out / f"{table}.csv").open(newline="") as handle:
+            return [row[column] for row in csv.DictReader(handle)]
+
+    for prop in ("qty", "price"):
+        assert cells(f"fact_{prop}", prop) == [text for _, _, text in _series(prop)]
+    ok_cells = dict(
+        zip(cells("dim_gadget", "id"), cells("dim_gadget", "ok"), strict=True)
+    )
+    changed = cells("fact_ok", "ok")[1::2]
+    assert changed == [ok_cells[gadget] for gadget in GADGET_IDS]
+    assert cells("fact_ok", "ok") == [text.capitalize() for _, _, text in _series("ok")]
+
+
+def test_value_map_keys_over_a_typed_value_are_typed(
+    typed_world: Path, tmp_path: Path
+) -> None:
+    """A `value_map`'s keys over a BIGINT `value` are BIGINT literals, so the
+    key `"05"` maps the value 5."""
+    mapped = {
+        "name": "band",
+        "derived": {"value_map": {"from": "value", "map": {"05": 1, "15": 2}}},
+    }
+    out = tmp_path / "out.duckdb"
+    _export_typed(
+        typed_world,
+        [_gadget_fact("fact_qty", "history_point", "qty", [mapped])],
+        out,
+        "duckdb",
+    )
+
+    _, rows = _duckdb_rows(out, "fact_qty")
+    assert [row for row in rows if row[2] is not None] == [
+        ("g0", 0, 1),
+        ("g0", CHANGED_AT, 2),
+    ]
+
+
+def test_date_parse_over_a_typed_value_is_refused(
+    typed_world: Path, tmp_path: Path
+) -> None:
+    """`date_parse` reads a VARCHAR source; a BIGINT property's `value` is
+    none, so the config is refused at load."""
+    parsed = {
+        "name": "on",
+        "derived": {"date_parse": {"from": "value", "format": "%Y%m%d"}},
+    }
+    with pytest.raises(DateParseSourceColumn, match="got BIGINT"):
+        _export_typed(
+            typed_world,
+            [_gadget_fact("fact_qty", "history_point", "qty", [parsed])],
+            tmp_path / "out.duckdb",
+            "duckdb",
+        )

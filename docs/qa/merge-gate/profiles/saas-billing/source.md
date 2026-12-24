@@ -6,14 +6,14 @@
 |---|---:|---:|---:|
 | company | 533 | 28 | 533 |
 | credit | 370 | 9 | 370 |
-| decision | 425794 | 11 | 425794 |
+| decision | 432720 | 11 | 432720 |
 | pairing | 0 | 10 | 0 |
 | plan_terms | 3 | 11 | 3 |
 | promotion | 5 | 10 | 5 |
 | rate_tier | 10 | 11 | 10 |
 | sku | 7 | 11 | 7 |
-| user | 10132 | 18 | 10132 |
-| versions | 896208 | 6 | 896208 |
+| user | 10281 | 18 | 10281 |
+| versions | 905284 | 6 | 905284 |
 
 ## Signatures
 

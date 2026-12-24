@@ -1,11 +1,11 @@
 tables:
   fact_bed_stay:
-    columns: [bed_id, join_index, patient_id, admitted_sim_time, released_sim_time, claim]
+    columns: [bed_id, sequence_number, patient_id, admitted_sim_time, released_sim_time, claim]
     row_count: 1
     contains_rows:
       # p001 held b001 from 2*DAY to 3*DAY under an inpatient claim
       - bed_id: b001
-        join_index: 0
+        sequence_number: 0
         patient_id: p001
         admitted_sim_time: 172800000000000
         released_sim_time: 259200000000000

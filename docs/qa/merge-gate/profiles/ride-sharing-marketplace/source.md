@@ -4,10 +4,10 @@
 
 | table | rows | columns | distinct first column |
 |---|---:|---:|---:|
-| drivers | 2073 | 21 | 2073 |
-| matches | 6520 | 5 | 6520 |
-| riders | 2421 | 24 | 2421 |
-| versions | 64680 | 6 | 64680 |
+| drivers | 2040 | 21 | 2040 |
+| matches | 6374 | 5 | 6374 |
+| riders | 2454 | 24 | 2454 |
+| versions | 63198 | 6 | 63198 |
 | zones | 3 | 13 | 3 |
 
 ## Signatures

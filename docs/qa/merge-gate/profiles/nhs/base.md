@@ -4,19 +4,19 @@
 
 | table | rows | columns | distinct first column |
 |---|---:|---:|---:|
-| appointments | 9668 | 16 | 9668 |
+| appointments | 9580 | 16 | 9580 |
 | cancer_clinics | 5 | 12 | 5 |
-| clinical_events | 119968 | 11 | 119968 |
-| consultants | 30 | 13 | 30 |
+| clinical_events | 119757 | 11 | 119757 |
+| consultants | 33 | 13 | 33 |
 | diagnostic_tests | 12 | 11 | 12 |
 | engine__pairing | 0 | 11 | 0 |
 | engine__waiter | 0 | 23 | 0 |
 | medications | 10 | 10 | 10 |
 | operating_lists | 5 | 12 | 5 |
 | outpatient_clinics | 5 | 12 | 5 |
-| patients | 15481 | 50 | 15481 |
+| patients | 15359 | 50 | 15359 |
 | procedures | 30 | 12 | 30 |
-| specialty_queues | 11 | 8 | 11 |
+| specialty_queues | 12 | 8 | 12 |
 | theatres | 5 | 10 | 5 |
 | wards | 10 | 16 | 10 |
 
@@ -43,14 +43,14 @@
 - outpatient_clinics.min_lead_ns: 100 % NULL
 - outpatient_clinics.working_window: 100 % NULL
 - patients.deactivated_at: 99.5 % NULL
-- patients.state__ed_attendance: 57.3 % NULL
-- patients.state__inpatient_spell: 87.0 % NULL
-- patients.state__outpatient_pathway: 65.0 % NULL
-- patients.state__diagnostic_request: 69.6 % NULL
-- patients.state__cancer_pathway: 84.6 % NULL
-- patients.state__surgical_pathway: 87.8 % NULL
-- patients.state__post_discharge_followup: 87.4 % NULL
-- patients.state__fft_survey: 87.8 % NULL
+- patients.ed_attendance_status: 57.2 % NULL
+- patients.inpatient_spell_status: 87.0 % NULL
+- patients.outpatient_pathway_status: 65.1 % NULL
+- patients.diagnostic_request_status: 69.5 % NULL
+- patients.cancer_pathway_status: 84.7 % NULL
+- patients.surgical_pathway_status: 87.8 % NULL
+- patients.post_discharge_followup_status: 87.5 % NULL
+- patients.fft_survey_status: 87.9 % NULL
 - procedures.deactivated_at: 100 % NULL
 - specialty_queues.deactivated_at: 100 % NULL
 - theatres.deactivated_at: 100 % NULL
@@ -103,14 +103,14 @@
 ### patients
 
 - deactivated_at (TIMESTAMP): 99.5 %
-- state__ed_attendance (VARCHAR): 57.3 %
-- state__inpatient_spell (VARCHAR): 87.0 %
-- state__outpatient_pathway (VARCHAR): 65.0 %
-- state__diagnostic_request (VARCHAR): 69.6 %
-- state__cancer_pathway (VARCHAR): 84.6 %
-- state__surgical_pathway (VARCHAR): 87.8 %
-- state__post_discharge_followup (VARCHAR): 87.4 %
-- state__fft_survey (VARCHAR): 87.8 %
+- ed_attendance_status (VARCHAR): 57.2 %
+- inpatient_spell_status (VARCHAR): 87.0 %
+- outpatient_pathway_status (VARCHAR): 65.1 %
+- diagnostic_request_status (VARCHAR): 69.5 %
+- cancer_pathway_status (VARCHAR): 84.7 %
+- surgical_pathway_status (VARCHAR): 87.8 %
+- post_discharge_followup_status (VARCHAR): 87.5 %
+- fft_survey_status (VARCHAR): 87.9 %
 
 ### procedures
 

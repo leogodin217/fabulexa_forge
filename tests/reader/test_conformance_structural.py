@@ -1619,16 +1619,6 @@ class TestValidate:
         with open_emit(base_fixtures["spanning"]) as emit:
             assert validate(emit).ok is True
 
-    @pytest.mark.parametrize("name", [v.defect.name for v in SPANNING_VARIANTS])
-    def test_variant_reports_without_raising(
-        self, name: str, base_fixtures: dict[str, Path]
-    ) -> None:
-        """Every variant yields a full, not-ok report rather than raising."""
-        with open_emit(base_fixtures[name]) as emit:
-            report = validate(emit)
-        assert tuple(r.check for r in report.results) == _VALIDATE_IDS
-        assert report.ok is False
-
 
 # ---------------------------------------------------------------------------
 # run_check

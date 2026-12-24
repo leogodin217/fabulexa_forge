@@ -237,10 +237,11 @@ class SourceEventSourcePlan:
     after-image reach): bare audited name -> the `(kind, property)`
     membership's agreed election, resolved by the plan builder's
     `ElectionKindConflict` agreement gate over every declared table emitting
-    that property. Excludes any bare name carrying a `change_edges` entry —
+    that property and every source of the membership electing it in its own
+    `render`. Excludes any bare name carrying a `change_edges` entry —
     a reference-valued property's `changes` entry always renders through
     the shared edge render, never a value election. Empty when the membership
-    carries no agreed election (every declared table silent, or none
+    carries no agreed election (every declaring party silent, or none
     declared) — every entry renders raw codec text."""
 
 

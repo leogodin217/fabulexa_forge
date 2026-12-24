@@ -13,7 +13,7 @@
 # composite 4a284c048 (base format 19), its ATLAS.md and the export-config
 # skill. Every count below was queried on that emit (run.duckdb opened
 # read-only).
-# Counts checked on composite 65e40fad5 (base format 20): no row moved.
+# Counts checked on composite fdd34de09 (base format 20): rows moved (composite #221: the maternity stream, three obstetric consultants, one survey invitation per patient); the counts below are of that emit.
 #
 #   content: state-changes — the tape replayed as an ordered c/u/d CDC stream.
 #
@@ -23,20 +23,20 @@
 # use the source table's column names, so a consumer joins the feed against the
 # source export without meeting an engine noun.
 #
-# Topic set (five topics, events on the 4a284c048 emit)
+# Topic set (five topics, events on the fdd34de09 emit)
 # -----------------------------------------------------
-#   nhs.patient          191,422  the patient register's state changes:
-#                                 15,481 c, 175,857 u, 84 d (died in hospital)
-#   nhs.appointment       16,765  appointments: 9,668 c, 7,097 u (status)
-#   nhs.consultant        25,808  consultant allocation: 30 c, 25,778 u
+#   nhs.patient          186,896  the patient register's state changes:
+#                                 15,359 c, 171,461 u, 76 d (died in hospital)
+#   nhs.appointment       17,344  appointments: 9,580 c, 7,764 u (status)
+#   nhs.consultant        26,047  consultant allocation: 33 c, 26,014 u
 #                                 (every u an active_cases change)
-#   nhs.ward               5,390  the bed board: 10 c, 5,380 u (every u an
+#   nhs.ward               5,327  the bed board: 10 c, 5,317 u (every u an
 #                                 occupied_beds change: a bed taken or freed)
-#   nhs.clinical_event   119,968  the clinical event log: c only
+#   nhs.clinical_event   119,757  the clinical event log: c only
 #
 # - nhs.patient: the after-image is the patients table's row: demographics,
-#   clinical attributes, care status, and each lifecycle's state__<pathway>
-#   (current state, NULL until it starts) and run__<pathway> (episode number).
+#   clinical attributes, care status, and each lifecycle's <pathway>_status
+#   (current state, NULL until it starts) and <pathway>_count (times started).
 #   The change scope is the kind's full audited set: every pathway step, status
 #   or flag change is a `u`. Not projected, as in source: the pathway dice the
 #   simulation pre-rolls at arrival (admission_disposition, diagnostic_required,
@@ -59,12 +59,12 @@
 #   ignores it: it equals total_beds on every ward. Which patient took or
 #   freed the bed is a collection (ward.capacity__holders, the source
 #   export's ward_stays): a config carries one `content`, so it cannot ride
-#   beside these state-changes topics; nhs.patient's state__inpatient_spell
+#   beside these state-changes topics; nhs.patient's inpatient_spell_status
 #   moving to ward_assignment, and later to inpatient_discharged or deceased,
 #   is the same moment from the patient's side.
 # - nhs.clinical_event: one `c` per decision a pathway made (the kind has no
 #   tracked property): event_id (the source's clinical_events.id), patient_id,
-#   pathway, episode_number and event_type. Not projected, as in source:
+#   pathway, pathway_number and event_type. Not projected, as in source:
 #   context (on every row only {"stage": ...}, the pathway state nhs.patient
 #   already carries).
 #
@@ -73,17 +73,21 @@
 # patient), and book_id_kind is the diary's table word.
 #
 # Not streamed, and why (the init proposal streams fifteen kinds):
-#   - The three clinic books' next_opening drift (outpatient_clinic 5,419,
-#     cancer_clinic 2,380, operating_list 1,884 history rows). After the 15
-#     creates, every cursor move happens at the instant an appointment is
-#     booked in that diary (9,668 of 9,668 moves), so the three topics would replay nhs.appointment's
-#     `c` events with no fact of their own; a consumer reads the diaries from
-#     the source export's outpatient_clinics, cancer_clinics and
-#     operating_lists. A world whose diaries reuse freed slots or modulate
-#     supply (both collections are empty here) would move the cursor apart
-#     from its bookings, and would stream them.
+#   - The three clinic books' next_opening drift (outpatient_clinic 5,370,
+#     cancer_clinic 2,352, operating_list 1,876 history rows). After the 15
+#     creates, 9,580 of the 9,583 cursor moves happen at the instant an
+#     appointment is booked in that diary, so the three topics would mostly
+#     replay nhs.appointment's `c` events with no fact of their own; a
+#     consumer reads the diaries from the source export's outpatient_clinics,
+#     cancer_clinics and operating_lists. The other 3 are the one supply
+#     change on each diary (booking__supply_modulations, 1 row each:
+#     respiratory medicine's extra sessions, from 2023-04-01 on its cancer
+#     clinic and operating list and from 2023-08-01 on its outpatient
+#     clinic), three moves in three years that pull the next opening two
+#     hours to two days earlier. No diary reuses a freed slot
+#     (booking__free_list is empty).
 #   - The catalogues (theatre 5, diagnostic 12, procedure 30, medication 10)
-#     and the specialty queues (engine__queue 11): constants, creates at seed
+#     and the specialty queues (engine__queue 12): constants, creates at seed
 #     only; consumers take them from the source export.
 #   - engine__pairing and engine__waiter (0 rows each).
 #   - The collections: the consultant assignments, the bed stays, the queue
@@ -92,7 +96,7 @@
 #     A config carries one `content`, so they cannot ride beside these
 #     state-changes topics; they would be a `content: membership-events`
 #     config, and the source export's consultant_assignments, ward_stays,
-#     specialty_queue_waits and clinical_event_resources carry them. The 52
+#     specialty_queue_waits and clinical_event_resources carry them. The 42
 #     waits over three years would teach nothing live.
 #
 # Timestamps: no `rebase:`. The anchor is the sidecar runtime
@@ -136,6 +140,25 @@ streams:
                  full_name, birth_date]
     rename:
       presentation_id: patient_id
+      state__patient_intake: patient_intake_status
+      run__patient_intake: patient_intake_count
+      state__ed_attendance: ed_attendance_status
+      run__ed_attendance: ed_attendance_count
+      state__inpatient_spell: inpatient_spell_status
+      run__inpatient_spell: inpatient_spell_count
+      state__outpatient_pathway: outpatient_pathway_status
+      run__outpatient_pathway: outpatient_pathway_count
+      state__diagnostic_request: diagnostic_request_status
+      run__diagnostic_request: diagnostic_request_count
+      state__cancer_pathway: cancer_pathway_status
+      run__cancer_pathway: cancer_pathway_count
+      state__surgical_pathway: surgical_pathway_status
+      run__surgical_pathway: surgical_pathway_count
+      state__post_discharge_followup: post_discharge_followup_status
+      run__post_discharge_followup: post_discharge_followup_count
+      state__fft_survey: fft_survey_status
+      run__fft_survey: fft_survey_count
+      age: age_at_first_contact
 
   - name: nhs.appointment
     kind: engine__booking
@@ -159,7 +182,7 @@ streams:
       entity_code: consultant_code
       capacity__units: case_capacity
       capacity__allocated: active_cases
-      capacity__retiring: retiring
+      capacity__retiring: closing_to_new_patients
       capacity__queue: specialty_queue_id
 
   - name: nhs.ward
@@ -173,7 +196,7 @@ streams:
       presentation_id: ward_id
       entity_code: ward_code
       capacity__allocated: occupied_beds
-      capacity__retiring: retiring
+      capacity__retiring: closing_to_new_patients
       capacity__queue: specialty_queue_id
 
   - name: nhs.clinical_event
@@ -183,5 +206,5 @@ streams:
       record_index: event_id
       subject: patient_id
       lifecycle: pathway
-      run: episode_number
+      run: pathway_number
       decision_type: event_type

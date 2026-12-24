@@ -181,7 +181,8 @@ checks should union to the same impact codes the manifest declares (minus the
 
 Recipes run against this small deterministic emit
 ([`tests/recipes/_recipe_fixture.py`](../../tests/recipes/_recipe_fixture.py)), the bed
-world, unless their `expect.yaml` names the other one (§ The pathway world).
+world, unless their `expect.yaml` names another (§ The pathway world, § The billing
+world).
 Its world is a ward's beds: a bed is unit-capacity supply, and a patient waits for a
 bed in the queue that serves the beds, then holds one. A unit-capacity type carries
 two engine-written collections — its **holders** (`capacity__holders`, service
@@ -282,6 +283,24 @@ and day 1 is 2024-01-02. There are no pins, no unit capacity and no engine kind.
 
 ---
 
+## The billing world
+
+The recipes that need an author's instant property run against a third small emit
+([`tests/recipes/_billing_fixture.py`](../../tests/recipes/_billing_fixture.py)), chosen
+by `world: billing`: two invoices, whose dates are BIGINT nanoseconds from the start
+of the data. The sidecar declares each of them `unit: ns`, and a length of time the
+same way, so only the author can say which is an instant.
+
+| Table | Rows | Notes |
+|---|---|---|
+| `records__invoice` | 2 | `i001` raised at 1×DAY, `i002` at 2×DAY, never deactivated. Constant `prop__currency` (`USD`, a closed domain), `prop__issued_on` (an instant, its creation) and `prop__terms` (a length of time: 14 days); tracked `prop__due_on` (an instant) and `prop__amount` (cents) |
+| `history` | 6 | `i001`: due 15×DAY and 12000 cents at 1×DAY, due 22×DAY and 9000 cents at 2×DAY. `i002`: due 16×DAY and 5000 cents at 2×DAY |
+
+The calendar is the bed world's. There are no pins, no lifecycle, no collection and
+no engine kind.
+
+---
+
 ## The expect.yaml schema
 
 **Dimensional and source** (`tests/recipes/test_recipes.py` and
@@ -289,7 +308,7 @@ and day 1 is 2024-01-02. There are no pins, no unit capacity and no engine kind.
 `export_source` also writes a DuckDB file of named tables):
 
 ```yaml
-world: pathway                     # optional; bed (default) or pathway: the emit to run on
+world: pathway                     # optional; bed (default), pathway or billing: the emit to run on
 tables:
   <output_table_name>:
     columns: [col_a, col_b, ...]   # exact set (order-insensitive); always required
@@ -307,7 +326,7 @@ under test, since omission is the grammar's exclusion mechanism.
 **Streaming** (`tests/recipes/test_stream_recipes.py`):
 
 ```yaml
-world: pathway                       # optional; bed (default) or pathway: the emit to run on
+world: pathway                       # optional; bed (default), pathway or billing: the emit to run on
 format: jsonl                        # optional; jsonl (default) or debezium
 streams:
   <topic>:                         # one entry per emitted <topic>.jsonl stream
@@ -400,7 +419,7 @@ a check, no operation whose defect the reader's skip-guards silently swallow).
 | [`fact-fk-via-membership`](../../examples/recipes/fact-fk-via-membership/config.yaml) | FK resolved through a membership edge (`via: membership`) — denormalize the linked member onto the owner row (`dim_bed.stay_patient_fk`); one row per owner and *distinct* member over every binding the owner ever had, so a patient who returns to a bed does not repeat its row, while two patients who held it give two rows unless a `where` narrows the bindings — it answers who stayed, not who holds a bed now |
 | [`fact-fk-via-value`](../../examples/recipes/fact-fk-via-value/config.yaml) | FK taken from a history row's own value (`via: value`): on a `history_interval` of a tracked reference, each ward stay keeps the ward it was in, where `via: reference` would give every row the patient's ward at the tape's end; `where: {value: {not_in: [null]}}` drops the time on no ward |
 | [`fk-ambiguous-path-hint`](../../examples/recipes/fk-ambiguous-path-hint/config.yaml) | `path` hint that disambiguates a reference FK when multiple edges reach the same target kind |
-| [`fact-identity-via-thin-dim`](../../examples/recipes/fact-identity-via-thin-dim/config.yaml) | A `keys:` election renders only through fk edges and dim key columns — a plain `from:` on a member/reference column stays the raw record_id — so a fact population's elected identity reaches other facts through a thin records-grain dim every fact FKs into; the wait fact over `engine__queue.waiters` keys on the row key `[queue_id, join_index]`, valid when a patient re-queues |
+| [`fact-identity-via-thin-dim`](../../examples/recipes/fact-identity-via-thin-dim/config.yaml) | A `keys:` election renders only through fk edges and dim key columns — a plain `from:` on a member/reference column stays the raw record_id — so a fact population's elected identity reaches other facts through a thin records-grain dim every fact FKs into; the wait fact over `engine__queue.waiters` keys on the row key `[queue_id, sequence_number]` (the engine's `join_index`), valid when a patient re-queues |
 | [`lookup-reference-property`](../../examples/recipes/lookup-reference-property/config.yaml) | `lookup` column: denormalize a related record's type-1 attribute *value* inline (the FK recipe carries the id; this carries the value) |
 
 **Derived columns**
@@ -447,6 +466,7 @@ a check, no operation whose defect the reader's skip-guards silently swallow).
 | [`source/source-event-log`](../../examples/recipes/source/source-event-log/config.yaml) | The `events` block declares the single polymorphic audit log: `id`/`item_type`/`item_id`/`event`/`occurred_at`/`changes`, one `create`/`update`/`destroy` row per audited change with a JSON `[old, new]` changeset — a record's deactivation is an `update` writing the soft-delete pair (`active`/`deactivated_at`), `destroy` marking only a membership leave; `id` is the log's own order, dense and `ORDER BY`-able (a payload update and a deactivation at one instant order payload-update first, which `occurred_at` alone cannot express); `item_id` never NULL |
 | [`source/source-state-split`](../../examples/recipes/source/source-state-split/config.yaml) | One type in two operational tables by lifecycle state: `state: {ed_visit: [...]}` and the `not_in` of the same list, its exact complement, so every patient is in exactly one. In the log a patient who moves is a `destroy` under one `item_type` and a `create` under the other at the same instant; two sources over one kind must be provably disjoint, or the export stops before it writes any output |
 | [`source/source-log-only`](../../examples/recipes/source/source-log-only/config.yaml) | A `source:` section declaring only `events` (no `tables`) is a legal, complete config — the audit-stream-only extract; a membership events source audits a junction's fields (`item_type` = `<K>.<property>`, `item_id` = the owner), member references expanding to `<f>_kind`/`<f>_id` entry pairs |
+| [`source/source-log-render`](../../examples/recipes/source/source-log-render/config.yaml) | A log exported alone sets how its values read: an events source's own `render`, keyed by bare property name as its `rename` is, takes a table's elections, so the invoices' due dates read `2024-01-16 00:00:00` where they were raw nanoseconds (`1296000000000000`). The sidecar declares a length of time (`terms`) the same way, so it stays as nanoseconds. A declared table publishing the property must elect the same (`ElectionKindConflict`) |
 | [`source/source-columns-rename`](../../examples/recipes/source/source-columns-rename/config.yaml) | Per-table `columns` / `rename` narrow and relabel a table's projection — both keyed on source column names (`prop__<p>`, `created_sim_time`), never derived output names; the identity column always projects and is renamed by its elected surface's contract name |
 | [`source/source-domain-vocabulary`](../../examples/recipes/source/source-domain-vocabulary/config.yaml) | `source.kind_labels` gives a kind a domain name wherever the name renders as a *value*: a junction's `subject_kind` cells, the member-kind entries inside the log's `changes`, and a membership events source's default `item_type` (`bed_queue.waiters`). Identity values and table names never change, and a source's own `item_type` (`encounter`) replaces the default |
 | [`source/source-ignore`](../../examples/recipes/source/source-ignore/config.yaml) | Per-table `ignore` drops a few source columns from a state table's default projection, default order kept — here `prop__capacity__queue`, a reference into a kind the config ships no table for, exactly what `init --mode source` writes; absent selection projects the default set, `columns` enumerates a narrow table, `ignore` and `columns` exclude each other, and every `ignore` name is checked against the emit |

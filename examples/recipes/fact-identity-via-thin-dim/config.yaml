@@ -73,11 +73,11 @@ dimensional:
         grain: membership
         kind: engine__queue
         property: waiters
-      key: [queue_id, join_index]      # the contract's membership row key
+      key: [queue_id, sequence_number]      # the contract's membership row key
       columns:
         - name: queue_id
           from: record_id
-        - name: join_index
+        - name: sequence_number
           from: join_index
         # The fk edge renders the elected identity: 0 / 1.
         - name: patient_key

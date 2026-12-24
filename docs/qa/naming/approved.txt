@@ -1,0 +1,41 @@
+# Names the naming review has raised and that stay, with the reason. Read by
+# tools/qa/naming_review.py; one a line: <world> <mode> <name> # <reason>. Each part may be a pattern.
+# The owner's list of 2026-12-23 decided the names of the seven worlds; a name kept there stands here.
+
+* stream *.kind # the envelope's own field: which type of thing the message is about
+* stream *_kind # beside an id that may point into several tables: which one
+
+nhs * *specialty_queue* # patients do queue, for a consultant or a bed of a specialty
+nhs source *.booking_discipline # the order a diary fills its slots in
+nhs source clinical_event_resources.role # what the event used the resource as
+nhs dimensional fact_pathway_state # one row per state of a care pathway
+nhs dimensional fact_pathway_state.state # the pathway's state, finer than the patient's status
+
+ride-sharing * *dispatch_queue* # riders do queue for a driver
+ride-sharing dimensional fact_trip_state # not on the owner's list; its column says status
+
+ride-sharing-marketplace * *dispatch_state # where a rider or driver stands with dispatch (owner's word)
+ride-sharing-marketplace dimensional fact_*_state_history # its history (owner's word)
+ride-sharing-marketplace * *.home_state # a state of the USA
+ride-sharing-marketplace * *zone*.state # a state of the USA
+
+saas-billing dimensional fact_*_status_history.state # finer than dim_company.status and dim_user_status.status
+
+security-logs source event_entities.entity_* # a server, an account or a rule: the word a SIEM uses
+security-logs dimensional *.host_role # what the host is for; the labelled tier names it on purpose
+security-logs dimensional fact_host_*.state # the ten tables stay as they are (owner)
+
+cascade-coffee-supply * *contact*.role # the contact's role at the account
+cascade-coffee-supply source conversation_members # the people in a conversation
+cascade-coffee-supply source conversation_members.role # what the employee does in it: standing, handling or informed
+cascade-coffee-supply * *conversation*.kind # an e-mail, a phone call, a radio call, a ticket
+cascade-coffee-supply * *conversation*.subject # what the conversation is about, as an e-mail's subject line
+cascade-coffee-supply * *place*.kind # a yard, a warehouse, a van, a customer's site
+cascade-coffee-supply * *absence*.kind # leave or sickness
+cascade-coffee-supply * *cit*.state # a state of the USA
+cascade-coffee-supply source job_roles # a job's title and pay
+cascade-coffee-supply source *.job_role_id # joins job_roles
+cascade-coffee-supply * *.work_queue # the list of open work a team takes from
+cascade-coffee-supply dimensional fact_opportunity_stage # a sales funnel has stages
+cascade-coffee-supply dimensional fact_finance_run # a pay run, a dunning run or a month-end close: finance's own word
+cascade-coffee-supply dimensional fact_finance_run.run_type # which run

@@ -91,6 +91,7 @@ from fabulexa_forge.exporters.source.events import (
     build_event_log_window_sql,
 )
 from fabulexa_forge.exporters.source.plan import (
+    _ELEM_PREFIX,
     SourceJunctionTablePlan,
     SourcePlan,
     SourceStateTablePlan,
@@ -108,7 +109,7 @@ from fabulexa_forge.exporters.source.renders import (
     build_state_unrenderable_sites,
 )
 from fabulexa_forge.exporters.source.shapes import source_shape
-from fabulexa_forge.reader.records_columns import RECORDS_TABLE_PREFIX
+from fabulexa_forge.reader.records_columns import PROP_PREFIX, RECORDS_TABLE_PREFIX
 
 _ANCHOR_REQUIRED_MESSAGE = (
     "source export renders wallclock timestamps and requires a resolved anchor:"
@@ -346,9 +347,12 @@ def _source_uncastable_sites(
 def _source_json_keys_reads(
     sidecar: "Sidecar", plan: SourcePlan, tables: "Collection[str] | None"
 ) -> list[JsonKeysRead]:
-    """Every column of the selected tables published under `json_keys`.
+    """Every column of the selected units published under `json_keys`.
 
-    The event log has none of its own: it inherits its tables' elections.
+    The event log reads only the elections no declared table makes, which come
+    from a source's own `render`: a column a table elects is that table's read,
+    so the log adds no second notice for it. One read per emit column, the
+    first source's.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -356,13 +360,10 @@ def _source_json_keys_reads(
         tables: The selected output table names, or None for every unit.
 
     Returns:
-        The reads, tables in plan order.
+        The reads, tables in plan order, then the log's in source order.
     """
-    return [
-        read
-        for unit in plan.tables
-        if tables is None or unit.name in tables
-        for read in render_map_reads(
+    table_reads = {
+        unit.name: render_map_reads(
             sidecar,
             unit.name,
             f"{RECORDS_TABLE_PREFIX}{unit.kind}"
@@ -370,7 +371,38 @@ def _source_json_keys_reads(
             else unit.source_table,
             unit.render,
         )
+        for unit in plan.tables
+    }
+    reads = [
+        read
+        for name, unit_reads in table_reads.items()
+        if tables is None or name in tables
+        for read in unit_reads
     ]
+    log = plan.events
+    if log is None or (tables is not None and log.name not in tables):
+        return reads
+    read_columns = {
+        (read.source_table, read.source_column)
+        for unit_reads in table_reads.values()
+        for read in unit_reads
+    }
+    for source in log.sources:
+        if source.property is None:
+            source_table, prefix = f"{RECORDS_TABLE_PREFIX}{source.kind}", PROP_PREFIX
+        else:
+            source_table = sidecar.membership_table(source.kind, source.property).name
+            prefix = _ELEM_PREFIX
+        for read in render_map_reads(
+            sidecar,
+            log.name,
+            source_table,
+            ((f"{prefix}{bare}", election) for bare, election in source.render),
+        ):
+            if (read.source_table, read.source_column) not in read_columns:
+                read_columns.add((read.source_table, read.source_column))
+                reads.append(read)
+    return reads
 
 
 def source_window_delivery(

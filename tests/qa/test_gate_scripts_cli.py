@@ -6,7 +6,7 @@ only a separate process proves: each script starts as `python <script>` with
 its own directory first on `sys.path` (so `qa_sql` resolves as a sibling)
 and parses its arguments (`--help` exits 0). And it keeps the scripts honest
 about the one rule in-process runs cannot catch: a data-only script imports
-only the standard library, `duckdb`, `yaml` and its sibling `qa_sql`, never
+only the standard library, `duckdb`, `yaml` and its siblings, never
 `fabulexa_forge` (checking exporter output with the exporter's code would be
 circular).
 """
@@ -31,14 +31,16 @@ _DATA_ONLY = tuple(
 )
 
 #: The modules a data-only script may import besides the standard library.
-_ALLOWED = frozenset({"duckdb", "yaml", "qa_sql"})
+_ALLOWED = frozenset({"duckdb", "yaml", "qa_sql", "readme_sql"})
 
 
 def test_the_data_only_scripts_are_the_known_ones() -> None:
-    """The docstring scan finds the seven data-only scripts (an empty scan
+    """The docstring scan finds the nine data-only scripts (an empty scan
     would make the tests below vacuous)."""
     assert _DATA_ONLY == (
         "label_free.py",
+        "naming_review.py",
+        "page_numbers.py",
         "profile.py",
         "readme_sql.py",
         "refs_resolve.py",
@@ -51,7 +53,7 @@ def test_the_data_only_scripts_are_the_known_ones() -> None:
 @pytest.mark.parametrize("script", _DATA_ONLY)
 def test_imports_only_data_only_modules(script: str) -> None:
     """Every import's top-level module is the standard library's, duckdb's,
-    yaml's or qa_sql's."""
+    yaml's or a data-only sibling's."""
     tree = ast.parse((QA_TOOLS / script).read_text("utf-8"))
     imported = {
         alias.name.split(".")[0]

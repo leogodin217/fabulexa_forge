@@ -459,11 +459,16 @@ References read per version as follows:
 | `ref_index__<name>` or `ref_kind__<name>` whose sibling is tracked | refused (`Scd2TrackedSiblingRefused`): history carries no per-version value for it, and a per-record read would stamp the slice value on every version |
 | `ref_index__<name>` or `ref_kind__<name>` whose sibling is untracked | per record, as any untracked source |
 
-The history grains present `history.value` as text, a zoned value printed in the export's zone
-([`declared-types.md`](declared-types.md) § One zone for a zoned value) — for a tracked any-kind
-reference that is the contract's `<kind>:<id>` form, on both grains alike; the id
-split is a representation step over the versioned relation, so the derivation keeps
-one output for every consumer.
+The history grains present `history.value` as its property's declared type
+(`read_history_value`): a BIGINT property's `value` is a `BIGINT`, a DOUBLE one's a `DOUBLE`,
+and a text the type cannot hold is `NULL`, counted by a `history-value-uncastable` notice for
+each column that carries it ([`declared-types.md`](declared-types.md) § Reading a `history`
+value). On a clean bundle a BIGINT's and a DOUBLE's CSV cell is the producer's text byte for
+byte; every other type prints as its records cell does (a BOOLEAN `True`, a zoned value in the
+export's zone). The grain keeps the text beside the typed value, never as an output column, for
+the count and the same-instant tie order. A tracked any-kind reference is `VARCHAR`, so it is
+the contract's `<kind>:<id>` form, on both grains alike; the id split is a representation step
+over the versioned relation, so the derivation keeps one output for every consumer.
 
 `fk`, `correlation`, `derived: ordinal`, and `derived: elapsed` are refused
 (`Scd2ColumnModeSupported`, § Validation Rules), as is `lookup`
@@ -899,11 +904,11 @@ as `value_map.from` does, and the resolved column must carry a declared
 VARCHAR type — the sidecar type for `prop__` columns, the element-schema
 type for a membership grain's `elem__` fields; a column with no declared
 type behind it (a structural column, a virtual column, a grain constant) is
-refused as non-VARCHAR (`DateParseSourceColumn`, § Validation Rules). On the
-`history_interval` grain, `value` participates under the same rule with no
-special case: it is an ordinary projectable-surface column whose declared
-type is the sidecar `history` table's `value` column type, the same type
-authority `value_map`'s literal typing already reads. The full election
+refused as non-VARCHAR (`DateParseSourceColumn`, § Validation Rules). On a
+history grain `value`'s declared type is its property's, the type the grain
+reads it in, and the same type `value_map`'s literal typing reads: a
+`date_parse` or a `json_keys` over it needs a VARCHAR property, a `decimal` a
+DOUBLE one. The full election
 vocabulary, the anchor requirement, and the declared-parse contract — its
 closed directive vocabulary and the denoted type derived from it — are
 [`temporal-elections.md`](temporal-elections.md)'s.
@@ -1181,7 +1186,7 @@ network is consulted. Per grain:
 |---|---|
 | `records` (type-1 dim, fact) | `(record_id, row_ordinal)`, then each `via: membership` FK edge's `join_index` (the member's first join) in column order, so an owner's several members read in first-join order with any number of fan-out FKs |
 | `records`, `scd: type2` | `(record_id, version_start, tie_ordinal, row_ordinal)` (§ SCD-2 wide reconstruction) |
-| `history_point` | `(record_id, sim_time)`, then `CAST(value AS VARCHAR)` descending with `NULL`s first (the same-instant tie order); the relation's other three columns (`fork_path`, `kind`, `property`) are constant within the grain |
+| `history_point` | `(record_id, sim_time)`, then the value's `history` text descending with `NULL`s first (the same-instant tie order; two unreadable texts, both `NULL` as the type, keep their own order); the relation's other three columns (`fork_path`, `kind`, `property`) are constant within the grain |
 | `history_interval` | `(record_id, version_start, tie_ordinal)` |
 | `journey` | lifecycle-major: the lifecycle's position in `types[T].lifecycles`, then `record_id`, `run`, the raw entered `sim_time`; then `lead_sim_time` ascending with `NULL`s last and `state` ascending with `NULL`s first, which order only a corrupted bundle's tie |
 | `membership` | `(record_id, join_index)`, then every remaining membership column of the grain relation in sidecar order, ascending, `NULL`s first |
@@ -1884,8 +1889,10 @@ always receives a validated `Literal["csv","duckdb"]`.
   ran (on nhs, 123,848 of 311,149 intervals) and put `WHERE state IS NOT NULL` on every
   query. The span stays reachable: it runs from the record's creation to its first
   journey row, and `history_interval` over the state keeps it as a row.
-- **A journey key names the raw instant.** A rendered wall clock is not injective: it
-  truncates to the microsecond and repeats across a DST fall-back.
+- **A proposed journey key names the raw instant.** A rendered wall clock is not
+  injective: it truncates to the microsecond and repeats across a DST fall-back. A
+  published config ships no raw instant: it keys on the rendered start once that is shown
+  unique on its data, else on an `ordinal`.
 - **Journey rows are lifecycle-major** because the table is built one lifecycle at a
   time (§ Determinism and ordering). Record-major order would need every lifecycle's
   intervals in one query, or staged through a scratch database by every executor. A

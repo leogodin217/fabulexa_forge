@@ -60,7 +60,7 @@ dimensional:
         property: ward            # a reference to a ward, tracked over time
         where:
           value: {not_in: [null]} # drop the time on no ward
-      key: [patient_id, entered_sim_time]
+      key: [patient_id, entered_at]
       columns:
         - name: patient_id
           from: record_id
@@ -68,7 +68,7 @@ dimensional:
           fk:
             to: dim_ward
             via: value            # the ward held during this row's interval
-        - name: entered_sim_time
-          from: sim_time
-        - name: left_sim_time
-          from: lead_sim_time     # NULL = still on this ward
+        - name: entered_at
+          derived: {timestamp: {source: sim_time}}
+        - name: left_at
+          derived: {timestamp: {source: lead_sim_time}}     # NULL = still on this ward

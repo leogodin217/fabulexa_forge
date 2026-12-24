@@ -282,8 +282,10 @@ the table's heading.
   "one row per link, from … until …" with those names. With either bound not delivered, the
   line leaves the clause out.
 - **Selected rows.** A table whose `where` or `state` selects rows says that it leaves some
-  records out. The change log says so when any one of its sources is filtered, not only when
-  all are: otherwise it would hide that records are missing. Every other table leaves the line
+  records out. The change log says, when any one of its sources is filtered, that at least one
+  `item_type` covers only the records that meet a condition: it does not say that records are
+  missing, since two filtered sources may cover a kind between them (security-logs' managed
+  and fleet hosts are every host). Every other table leaves the line
   out where the author describes it: the line names no condition, and a condition put into
   words from the plan would name the emit's columns and ids (`prop__service` is not
   `c5dfd3…`), where the author's description says which records the table holds in the

@@ -62,6 +62,15 @@ _EVENTS_NAME: Final[str] = "versions"
 #: (contract § Records-category tables; `engine_owned` ⇔ an `engine__` name).
 _ENGINE_NAMESPACE: Final[str] = "engine__"
 
+#: The comment under the active `versions` stub's `sources:` naming a source's own
+#: `render`: the sidecar does not say which nanosecond property is an instant, so
+#: the proposal names the setting and elects nothing.
+_SOURCE_RENDER_NOTE: Final[tuple[str, ...]] = (
+    "# a source's render: {<property>: {instant: timestamp}} shows a property that is"
+    " an instant as a time in changes;",
+    "# a table of the kind that publishes the property must elect the same",
+)
+
 #: Indent of a `source.tables` entry line.
 _ENTRY_INDENT: Final[str] = "    "
 
@@ -468,8 +477,10 @@ def _events_block(
 ) -> list[str]:
     """The `source.events` stub, named `versions`.
 
-    One active source per active proposal with a tracked property (types,
-    then engine kinds), each carrying the per-property comment lines and the
+    Under `sources:`, the comment naming a source's own `render`
+    (`_SOURCE_RENDER_NOTE`). One active source per active proposal with a
+    tracked property (types, then engine kinds), each carrying the per-property
+    comment lines and the
     `ignore:` line of its unshipped references; untracked kinds, kinds whose
     table is commented for a collision and every collection's membership
     source as commented entries. The whole stub is commented when no active
@@ -520,6 +531,7 @@ def _events_block(
             "  events:",
             f"    name: {_EVENTS_NAME}",
             "    sources:",
+            *(f"      {line}" for line in _SOURCE_RENDER_NOTE),
             *(
                 line
                 for proposal in tracked
@@ -582,7 +594,8 @@ def generate_source_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
        (`TypeEntry.collections` / `EngineKindEntry.collections`), each located
        through `Sidecar.membership_table(owner, property)` (its
        `description` beside it), `name` left for the author;
-    then the `versions` events stub: one active source per active kind
+    then the `versions` events stub, a comment under its `sources:` naming a
+    source's own `render`: one active source per active kind
     proposal with a `tracked` `prop__` column (types, then engine kinds,
     each in name order), an engine kind's carrying `item_type: <its short
     name>`; untracked kinds, collision-commented engine kinds and every

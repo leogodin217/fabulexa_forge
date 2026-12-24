@@ -186,8 +186,8 @@ Each mode reads the same emit and writes a different target shape.
 - ✓ **dimensional** *(Stage 2)* — star schema over the contract's declared record
   types. `records__<kind>` → `dim_*` (SCD-2 wide via `LEAD`, or Type-1; one type
   splits into several dims by a `where` on any column, `origin` included, or by a `state`
-  on its lifecycle); `history` point/interval, membership-binding and **journey** grains →
-  `fact_*`; typed
+  on its lifecycle); `history` point/interval (a `value` of its property's declared type),
+  membership-binding and **journey** grains → `fact_*`; typed
   `prop__` columns read directly (no JSON expansion). FK labeled-edge pathfind over
   reference, membership and history-value edges, **any-kind references included** — an `engine__decision`
   fact reaches the dimension of the record it decided about, a `{column, kind}` path
@@ -239,7 +239,11 @@ Each mode reads the same emit and writes a different target shape.
   row-state-events and membership-events folds, keyed by a dense tape-anchored
   `id` that publishes the log's total order and is its primary key under
   `declare_keys`; no `[null, null]` entry in any changeset), with `only` / `ignore`
-  audited-property filters per source. A membership source's `create` / `destroy`
+  audited-property filters per source. A `changes` value takes the `render` election
+  of its kind's declared tables, or a source's own `render` (keyed by bare property
+  name) when the log ships without them; both must agree where both elect. An
+  audited property the sidecar declares an instant that no election renders draws a
+  notice naming the setting. A membership source's `create` / `destroy`
   carries `"join_index": [null, "<n>"]` / `["<n>", null]` first in `changes`
   (addressable by `only` / `ignore` / `rename`), and `id` numbers same-instant joins
   of one owner in the engine's join order. Row selection narrows a declared unit by
@@ -425,8 +429,8 @@ Each mode reads the same emit and writes a different target shape.
   `corrupt` keep the type in DuckDB output and in the manifest, `where` and `value_map` work
   over it, and a zoned value prints in the anchor's zone in every mode. A `history` value its
   property's type cannot read is NULL with a `history-value-uncastable` notice in a typed
-  column and the text itself in the event log, a stream or a history fact; it never stops an
-  export. See [`architecture/declared-types.md`](architecture/declared-types.md).
+  column, a history fact's `value` included, and the text itself in the event log or a
+  stream; it never stops an export. See [`architecture/declared-types.md`](architecture/declared-types.md).
 - ✓ **One selection grammar** *(dimensional, source, streaming, `corrupt`)* — every declared unit
   selects rows with `where`, keyed on its own columns, and a unit over records with
   `state`, keyed on a lifecycle. A predicate value is a value, a list (which may name

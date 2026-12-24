@@ -4,7 +4,7 @@
 #
 # Every count below was queried on the emit built at composite 4a284c048
 # (world security-logs, base format 19).
-# Counts checked on composite 65e40fad5 (base format 20): no row moved.
+# Counts checked on composite fdd34de09 (base format 20): no row moved.
 #
 # Base mode reconstructs one flat table per kind at the tape's end: every
 # tracked property carries its LATEST history value. No row filtering, no

@@ -4,7 +4,7 @@
 #
 # Every count below was queried on the emit built at composite 4a284c048
 # (world security-logs, base format 19).
-# Counts checked on composite 65e40fad5 (base format 20): no row moved.
+# Counts checked on composite fdd34de09 (base format 20): no row moved.
 #
 # The UNLABELED tier. This is the database students hunt in: no row names the
 # attack, a session or the generator's intent for one (labels.yaml lists
@@ -37,15 +37,15 @@
 #            type (destination_chosen 111,565, firewall_evaluated 111,565,
 #            account_presented 111,125, session_opened 98,290, auth_rejected
 #            5,954). Its source host is the any-kind `subject` reference,
-#            projected as the polymorphic pair subject_id / subject_type
-#            (every value names a host; subject_type renders 'host').
+#            projected as src_host_id (every value names a host, so its kind
+#            does not ship).
 #            details is the event's JSON payload, published by key: `keep`
 #            selects bytes_transferred, which every one of the 98,290
 #            session_opened events has; the other 340,209 rows read `{}`.
 #   LINKS    event_entities is the decision's `bindings` collection: which
 #            server, account or firewall rule an event involved, as the
 #            polymorphic pair entity_type / entity_id (entity_type through
-#            kind_labels). join_index orders an event's bindings; every
+#            kind_labels). sequence_number orders an event's bindings; every
 #            event here carries at most one, so it is 0 on all 325,939 rows.
 #   AUDIT    `versions` is the inventory's change audit: one create per
 #            host (hostname, address, zone, subnet: what provisioning
@@ -105,7 +105,7 @@
 # KEYS: every kind elects record_index, so each table's id is a compact
 # BIGINT and every reference column renders its target's index:
 # accounts.owner_host_id joins managed_hosts.id or fleet_hosts.id, and
-# security_events.subject_id the same. event_entities.entity_id is BIGINT
+# security_events.src_host_id the same. event_entities.entity_id is BIGINT
 # too: every declared member target (server, account, fw_rule) elects
 # record_index, so the polymorphic id carries one type; entity_type says
 # which table it joins.
@@ -145,7 +145,7 @@ source:
       descriptions:
         record_index: >-
           Surrogate key for the host; join target of accounts.owner_host_id
-          and security_events.subject_id.
+          and security_events.src_host_id.
 
     # --- inventory: the bulk-provisioned workstation fleet (origin generated) ---
     - name: fleet_hosts
@@ -160,7 +160,7 @@ source:
       descriptions:
         record_index: >-
           Surrogate key for the workstation; join target of
-          accounts.owner_host_id and security_events.subject_id.
+          accounts.owner_host_id and security_events.src_host_id.
 
     - name: accounts
       kind: account
@@ -207,12 +207,11 @@ source:
     # --- the log itself: one immutable row per collected event ---
     - name: security_events
       kind: engine__decision
-      columns: [created_sim_time, prop__subject, ref_kind__subject,
-                prop__decision_type, prop__context]
+      columns: [created_sim_time, prop__subject, prop__decision_type,
+                prop__context]
       rename:
         created_sim_time: occurred_at
-        prop__subject: subject_id
-        ref_kind__subject: subject_type
+        prop__subject: src_host_id
         prop__decision_type: event_type
         prop__context: details
       # Only the keys `keep` names are published; see DROPPED for `stage`.
@@ -232,13 +231,13 @@ source:
         prop__subject: >-
           Host that originated the event; join to managed_hosts.id or
           fleet_hosts.id.
-        ref_kind__subject: The kind of record subject_id names; always 'host'.
         prop__decision_type: >-
           Event category, in the collector's raw vocabulary:
           destination_chosen (a connection attempt), firewall_evaluated (an
-          allow/deny firewall decision), account_presented (an authentication
-          attempt), auth_rejected (a failed authentication), session_opened
-          (a session established).
+          allow/deny firewall decision), account_presented (the account the
+          host picked for the session, logged before the firewall decision,
+          so a denied connection can have one too), auth_rejected (a failed
+          authentication), session_opened (a session established).
         prop__context: >-
           JSON detail of the event. On session_opened, the bytes the session
           transferred.
@@ -249,6 +248,7 @@ source:
       columns: [join_index, member__bound__kind, member__bound__id]
       rename:
         record_id: event_id
+        join_index: sequence_number
         member__bound__kind: entity_type
         member__bound__id: entity_id
       description: >-
@@ -275,6 +275,7 @@ source:
         where: {origin: listed}
         item_type: managed_host
         only: &host_audit_only [name, ip_address, zone, subnet]
+        rename: &host_audit_rename {name: hostname}
         description: >-
           A hand-managed machine of the inventory (a named workstation, a DMZ
           service box, or a host in the external zone), as provisioning
@@ -283,6 +284,7 @@ source:
         where: {origin: generated}
         item_type: fleet_host
         only: *host_audit_only
+        rename: *host_audit_rename
         description: >-
           A workstation of the bulk-provisioned fleet, as provisioning
           recorded it: hostname, address, zone and subnet.

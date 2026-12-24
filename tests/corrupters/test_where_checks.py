@@ -1362,7 +1362,19 @@ def _nhs(dest: Path) -> Sidecar:
 def _retail(dest: Path) -> Sidecar:
     """Customers, the infrastructure, and the decisions."""
     customer = _subject("customer", _texts("phone", "segment", "street_address"), ())
-    infrastructure = _subject("infrastructure", (), ("storefront",))
+    tracked = tuple(
+        prop_column(
+            f"prop__{name}", "VARCHAR", history_tracked=True, temporal_class=kind
+        )
+        for name, kind in (
+            ("status", "tracked"),
+            ("error_rate", "tracked"),
+            ("deal_day", "tracked"),
+            ("primary_ip", "constant"),
+            ("domain", "constant"),
+        )
+    )
+    infrastructure = _subject("infrastructure", tracked, ("storefront_health",))
     decision = decision_columns(("customer", "infrastructure"))
     return _world(dest, (customer, infrastructure), "engine__decision", decision)
 

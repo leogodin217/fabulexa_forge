@@ -7,9 +7,9 @@
 | dispatch_queues | 1 | 8 | 1 |
 | drivers | 6 | 11 | 6 |
 | engine__pairing | 0 | 11 | 0 |
-| pickup_assignments | 1454 | 11 | 1454 |
-| riders | 12 | 7 | 12 |
-| trips | 1454 | 10 | 1454 |
+| pickup_assignments | 1531 | 11 | 1531 |
+| riders | 10000 | 7 | 10000 |
+| trips | 1531 | 10 | 1531 |
 | zones | 5 | 7 | 5 |
 
 ## Signatures

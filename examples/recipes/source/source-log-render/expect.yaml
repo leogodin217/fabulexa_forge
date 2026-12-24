@@ -1,0 +1,21 @@
+world: billing
+tables:
+  versions:
+    columns: [id, item_type, item_id, event, occurred_at, changes]
+    row_count: 3
+    contains_rows:
+      # i001 raised on day 1: the two instants read as times, the length of time
+      # (14 days) and the amount as the emit's numbers
+      - id: 1
+        item_id: i001
+        event: create
+        changes: '{"currency":[null,"USD"],"issued_on":[null,"2024-01-02 00:00:00"],"terms":[null,"1209600000000000"],"due_on":[null,"2024-01-16 00:00:00"],"amount":[null,"12000"]}'
+      - id: 2
+        item_id: i002
+        event: create
+        changes: '{"currency":[null,"USD"],"issued_on":[null,"2024-01-03 00:00:00"],"terms":[null,"1209600000000000"],"due_on":[null,"2024-01-17 00:00:00"],"amount":[null,"5000"]}'
+      # day 2: i001's due date moves a week, both sides of the pair rendered
+      - id: 3
+        item_id: i001
+        event: update
+        changes: '{"due_on":["2024-01-16 00:00:00","2024-01-23 00:00:00"],"amount":["12000","9000"]}'

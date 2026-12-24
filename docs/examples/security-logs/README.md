@@ -3,7 +3,7 @@
 A segmented corporate network, simulated for 90 days from 2026-01-05: 117
 internal hosts (developers, finance, kiosks, service accounts) run
 role-specific sessions against a 42-server service estate behind a 9-rule
-firewall. After a 30-day clean baseline, four external hosts begin
+firewall. After a 34-day clean baseline, four external hosts begin
 approaching the network: probing routes, presenting credentials for accounts
 they do not own, spreading their reach. The signal is behavioral: a shift in
 per-host reach, deny rates and failed authentication.
@@ -60,7 +60,7 @@ for unsupervised hunting.
 |---|---|---|
 | `source.yaml` | unlabeled | The SIEM's backing store: `managed_hosts` / `fleet_hosts` (hosts split by origin), `accounts`, `servers`, `firewall_rules`, `security_events` (438,499 immutable rows: when, which host, which event type, and `details`, the JSON context published by its `bytes_transferred` key alone), `event_entities` (which server, account or rule each event involved) and `versions` (the inventory's change audit: one create per host and server, the mail tier's port moves and the metrics decommissioning) |
 | `stream.yaml` | unlabeled | The live feed: `security_events` (one create per event: event id, source host, event type, and the same `details`) and `server_inventory` (51 CDC events: seed, two port moves of the mail tier, three decommissioned metrics servers) |
-| `dimensional.yaml` | labeled | Star schema: `fact_security_event` over `dim_host` / `dim_fleet_host` / `dim_account` / `dim_server` (SCD-2) / `dim_firewall_rule` / `dim_date`, plus one journey fact per lifecycle (`fact_host_<lifecycle>`) |
+| `dimensional.yaml` | labeled | Star schema: `fact_security_event` over `dim_host` / `dim_fleet_host` / `dim_account` / `dim_server` (SCD-2) / `dim_firewall_rule` / `dim_date`, plus one journey fact per session or approach lifecycle (`fact_host_<lifecycle>`, ten tables) |
 | `base.yaml` | labeled | The answer key: one flat table per kind, every tracked property at its latest value, under the source database's words: `hosts` (one table), `accounts`, `servers`, `firewall_rules`, `security_events`, and `engine__pairing` (empty, under its contract name: the world declares no match) |
 | `corrupt.yaml` | (either) | A corrupted copy of the emit for a data-quality hunt; its `defects.json` is that hunt's answer key |
 
@@ -112,8 +112,7 @@ In the source database, joining `security_events` to `event_entities` on
 - **Sessions are yours to find.** No column says which session an event
   belongs to. Order one host's events by `occurred_at` and cut where the gap
   between two events is long: that is sessionizing, and every question below
-  is sharper per session than per event. A session opens with a
-  `destination_chosen` event.
+  is sharper per session than per event.
 - **Reach.** Distinct destination servers per host per day, from the
   `destination_chosen` events' server links. Most hosts are habitual; breadth
   is a signal.
@@ -122,7 +121,9 @@ In the source database, joining `security_events` to `event_entities` on
   The baseline is steady: watch for the lift and where it comes from.
 - **Failed authentication.** `auth_rejected` events link to nothing; find the
   `account_presented` event just before them on the same host. Which hosts
-  present several accounts?
+  present several accounts? Not every `account_presented` is a sign-in: the
+  host logs one before the firewall decides, so a denied connection can
+  have one too, with no `auth_rejected` or `session_opened` after it.
 - **Volume.** `security_events.details` is JSON text. On a `session_opened`
   event its `bytes_transferred` key holds the bytes that session transferred
   (`details ->> 'bytes_transferred'`). How much does each host usually

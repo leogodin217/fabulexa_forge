@@ -35,12 +35,13 @@
 #   case_assignments, job_assignments, order_picks, order_packs.
 # - engine__timetable_version, engine__service, engine__occurrence and
 #   engine__enrollment are rosters, shift_patterns, shifts and roster_places. The finance calendar is
-#   rows of them, as it is in the engine: a pattern without a turn.
+#   rows of them, as it is in the engine: a pattern without a shift type.
 # - Not shipped: engine__queue and its waiters (the audit log has every wait as a
 #   status), truck.capacity__holders (the job's hold again), presence__claims
 #   (absences), roles__bound (each repeats a column or a hold), and the three
 #   engine kinds with 0 rows.
-# - versions audits the kinds whose rows change, over the columns their tables
+# - versions audits most kinds whose rows change (not absences, overtime, conversations
+#   and their members, places, rosters and their places, or shifts), over the columns their tables
 #   ship and under the same names. It carries the emptied values as they are: an update
 #   from a value to null.
 # - Times are the emit's own anchor, America/Los_Angeles: no `rebase:`.
@@ -142,7 +143,7 @@ source:
         prop__credit_limit: credit_limit_cents
         prop__last_statement_on: last_statement_at
         prop__last_paid_on: last_paid_at
-        prop__latest_quote: latest_quote_id
+        prop__latest_quote: last_accepted_quote_id
         prop__awaits_hire: awaits_vacancy_id
       render:
         prop__onboarded_on: {instant: timestamp}
@@ -222,6 +223,7 @@ source:
         [active, deactivated_at, prop__state__pursuit_owner, prop__run__pursuit_owner,
          prop__run__sales_pursuit]
       rename:
+        prop__about: interest_type
         created_sim_time: opened_at
         prop__state__sales_pursuit: status
         prop__prospect: prospect_id
@@ -242,6 +244,12 @@ source:
           When it came in.
         prop__state__sales_pursuit: >-
           The stage it is in; a finished one is won, lost or went_quiet.
+        prop__plan_for: >-
+          The machine without a plan that a service plan is wanted for; empty when it is
+          about something else, and until they have talked.
+        prop__expected_value: >-
+          What the sale would bring: the list price of what they want, or the amount of the
+          quote once there is one for it. Empty until they have talked.
 
     - name: quotes
       kind: quote
@@ -271,8 +279,8 @@ source:
         prop__sent_on: >-
           When it was sent; empty while it is being written.
         prop__valid_until: >-
-          When it runs out: the time the sales policy gives from its sending, and then to
-          the end of that evening. 0 while it is being written.
+          When it runs out: the time the sales policy gives from its sending. The quote
+          stays open to the end of that evening. 2025-10-01 00:00 while it is being written.
 
 
     # ---- orders --------------------------------------------------------------------------
@@ -314,11 +322,15 @@ source:
           The order line's number.
         created_sim_time: >-
           When it came into these books.
+        prop__unit_price_charged: >-
+          The price of one: the catalog's when it was ordered, or the quote's on the product a
+          quote offered.
 
     - name: shipments
       kind: shipment
       ignore: [active, deactivated_at, prop__run__delivery, prop__located_at]
       rename:
+        prop__sent_again: replacement_sent
         created_sim_time: packed_at
         prop__state__delivery: status
         prop__for_order: order_id
@@ -327,6 +339,9 @@ source:
         prop__promised_by: {instant: timestamp}
         prop__delivered_at: {instant: timestamp}
       descriptions:
+        prop__sent_again: >-
+          Whether this box was lost and another was sent in its place; true on the lost box,
+          not on the one that replaced it.
         record_index: >-
           The shipment's number.
         created_sim_time: >-
@@ -365,6 +380,7 @@ source:
         [created_sim_time, active, deactivated_at, prop__run__collection, prop__run__aging,
          prop__run__dunning]
       rename:
+        prop__days_past_due: aging_bucket_days
         prop__state__collection: status
         prop__state__aging: aging_status
         prop__state__dunning: reminder_status
@@ -381,6 +397,10 @@ source:
         prop__issued_on: {instant: timestamp}
         prop__due_on: {instant: timestamp}
       descriptions:
+        prop__days_past_due: >-
+          Which 15-day step of lateness it was in (0, 15, 30, ...), the last night the bill
+          was looked at. It stands still once nothing is owed, so a paid bill keeps its last
+          step; how late a bill really is runs from due_at.
         presentation_id: >-
           The invoice's number.
         prop__state__collection: >-
@@ -519,6 +539,9 @@ source:
         [active, deactivated_at, prop__run__case_handling, prop__from_order, prop__concerns,
          prop__desk, prop__queue_rank, prop__for_anyone]
       rename:
+        prop__machine_is: reported_condition
+        prop__came_in_by: channel
+        prop__seen_to_by: last_handled_by
         created_sim_time: opened_at
         prop__state__case_handling: status
         prop__from_shipment: shipment_id
@@ -656,7 +679,7 @@ source:
         prop__state__plan_term: >-
           Whether it is in force.
         prop__started_on: >-
-          When cover began. It is renewed on the same day of the year.
+          When cover began. It comes up for renewal on the same day of the year.
 
     - name: work_orders
       kind: work_order
@@ -738,6 +761,9 @@ source:
       descriptions:
         record_index: >-
           The truck's number.
+        prop__place: >-
+          The truck as a place people and parts can be in; that place's inside_place_id in
+          places says where the truck is.
 
 
     # ---- catalog, places, policies -------------------------------------------------------
@@ -751,6 +777,9 @@ source:
       descriptions:
         record_index: >-
           The product's number.
+        prop__fits: >-
+          The kind of machine a part is for, or a service plan covers; empty on a few
+          generic parts and on everything else.
 
     - name: product_categories
       kind: product_category
@@ -779,6 +808,7 @@ source:
       kind: city
       ignore: [created_sim_time, last_mutation_sim_time, active, deactivated_at]
       rename:
+        prop__drive: drive_time_band
         prop__delivery_time: delivery_time_ns
         prop__territory: territory_id
       descriptions:
@@ -998,6 +1028,8 @@ source:
       descriptions:
         record_index: >-
           The payslip's number.
+        prop__base_pay: >-
+          Ordinary pay for the period.
         prop__paid_on: >-
           When it was paid.
 
@@ -1061,14 +1093,14 @@ source:
     - name: shift_patterns
       kind: engine__service
       description: >-
-        One seat on a roster and the turn it works, or one kind of run of the finance
+        One seat on a roster and the kind of shift it works, or one kind of run of the finance
         calendar.
       ignore:
         [created_sim_time, last_mutation_sim_time, active, deactivated_at, prop__operator,
          ref_kind__operator]
       rename:
         prop__version: roster_id
-        prop__pattern: turn
+        prop__pattern: shift_type
       descriptions:
         record_index: >-
           The shift pattern's number.
@@ -1076,12 +1108,12 @@ source:
           The version of the roster it is on.
         prop__name: >-
           The seat, as in employees.shift_line, with _evenings, _weekend or _saturday
-          after it for those turns; or pay_run, dunning_run or month_end_close.
+          after it for those shifts; or pay_run, dunning_run or month_end_close.
         prop__team: >-
           The team whose seat it is, as in employees.work_queue; empty on the finance
           calendar.
         prop__pattern: >-
-          Which turn it is: weekday_shift, saturday_shift, on_call_evening or
+          Which kind of shift it is: weekday_shift, saturday_shift, on_call_evening or
           on_call_weekend; empty on the finance calendar.
 
     - name: shifts
@@ -1123,7 +1155,7 @@ source:
         prop__subject: employee_id
         prop__service: shift_pattern_id
         prop__established_at: assigned_at
-        prop__participation_lifecycle: is_for
+        prop__participation_lifecycle: assignment_type
         prop__carried_from: carried_from_id
       render:
         prop__established_at: {instant: timestamp}
@@ -1248,7 +1280,7 @@ source:
           credit_limit: credit_limit_cents
           last_statement_on: last_statement_at
           last_paid_on: last_paid_at
-          latest_quote: latest_quote_id
+          latest_quote: last_accepted_quote_id
           awaits_hire: awaits_vacancy_id
       - kind: contact
         rename:
@@ -1266,6 +1298,7 @@ source:
       - kind: opportunity
         ignore: [state__pursuit_owner, run__pursuit_owner, run__sales_pursuit]
         rename:
+          about: interest_type
           state__sales_pursuit: status
           prospect: prospect_id
           raised_for: raised_by_account_id
@@ -1314,6 +1347,7 @@ source:
       - kind: shipment
         ignore: [run__delivery, located_at]
         rename:
+          sent_again: replacement_sent
           state__delivery: status
           for_order: order_id
           deliver_to: deliver_to_site_id
@@ -1329,6 +1363,7 @@ source:
       - kind: invoice
         ignore: [run__collection, run__aging, run__dunning]
         rename:
+          days_past_due: aging_bucket_days
           state__collection: status
           state__aging: aging_status
           state__dunning: reminder_status
@@ -1359,6 +1394,9 @@ source:
       - kind: support_case
         ignore: [run__case_handling, from_order, concerns, desk, queue_rank, for_anyone]
         rename:
+          machine_is: reported_condition
+          came_in_by: channel
+          seen_to_by: last_handled_by
           state__case_handling: status
           from_shipment: shipment_id
           about_equipment: equipment_id

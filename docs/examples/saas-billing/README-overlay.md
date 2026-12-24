@@ -15,7 +15,8 @@ which also publishes this warehouse as a ready-made DuckDB file so the track
 can be run without forge.
 
 At a glance: 533 companies (83 enterprise, 189 professional, 261 starter;
-284 cancel during the run), 10,132 seats, 425,794 usage sessions, 370
+284 cancel during the run, 274 of them cancelled by its end), 10,281
+seats, 432,720 usage sessions, 370
 credits, 7 SKUs, 10 rate bands, 5 spring promotions. The company is the
 account: `dim_account`, `dim_account_terms` and `fact_account_engagement`
 key it by `account_id`, `dim_company` and `fact_credit` by `company_id`, and
@@ -29,9 +30,10 @@ consumes the previous stage's output.
 1. **Billable seats** — seats whose `dim_user_status` interval overlaps the
    month in the `active` state, prorated by seat-days over the month's days.
    `provisioned` and `offboarded` days are not billed. A seat inside a usage
-   session, or winding down after its company's cancellation, stays
-   `active` in this table (those are on `fact_seat_lifecycle_interval` as
-   `using` and `offboarding`).
+   session stays `active` in this table (that is `using` on
+   `fact_user_status_history`), and so does every active seat of a `cancelling`
+   company until 00:00 on the 1st, when the company is cancelled and every
+   seat is `offboarded` at that instant.
 2. **Seat charge** — billable seats × `dim_account_terms.seat_price` as of
    month end.
 3. **Usage per account / SKU / month** — the `volume` leaf of
@@ -43,7 +45,7 @@ consumes the previous stage's output.
    else, as is all volume inside the account's free trial (`dim_account.
    created_at` + `dim_plan_terms.trial_days`).
 5. **Allowance** — Core (`SKU-001`) volume is netted by billable seats ×
-   included units: `dim_account_terms.allowance_override` when present,
+   included units: `dim_account_terms.included_units_per_seat_override` when present,
    else `dim_plan_terms.included_units_per_seat` for the account's plan.
 6. **Tiered rating** — the remaining cumulative period volume is walked up
    the ladder band by band. The ladder is `custom_tier` for the account +
@@ -57,12 +59,12 @@ consumes the previous stage's output.
    band: it is applied to `dim_sku.standard_rate`, and the account's own
    `pct_of_list_rate` is not applied on top.
 8. **Flat add-ons** — `dim_sku.flat_fee` for each `flat` SKU the account
-   subscribes to (`dim_account.addon_sso` → SSO, `SKU-005`;
-   `addon_support` → Premium Support, `SKU-006`).
-9. **Commit drawdown** — for an enterprise account with `term_commit` > 0,
+   subscribes to (`dim_account.has_sso_addon` → SSO, `SKU-005`;
+   `has_premium_support_addon` → Premium Support, `SKU-006`).
+9. **Commit drawdown** — for an enterprise account with `committed_spend_usd` > 0,
    usage charges draw the commit down across the term's months (a term is
    the interval between consecutive `dim_account_terms` versions whose
-   `term_commit` changed); charges above the commit bill as overage; the
+   `committed_spend_usd` changed); charges above the commit bill as overage; the
    unused balance expires at term end.
 10. **Credits** — open `fact_credit` rows (issued before month end, not yet
     expired: `issued_at` + `dim_plan_terms.credit_validity_days`) apply
@@ -74,7 +76,17 @@ consumes the previous stage's output.
 last instant of the month. The month an instant belongs to is read through
 its `*_date_key` on `dim_date` (the local date in the export's zone, UTC),
 and a month's length is the calendar's row count for that month. Volume is
-in the SKU's own units; the ladder bounds are inclusive on both ends.
+in the SKU's own units. A `dim_rate_tier` band covers volume above its
+`from_units` up to and including its `to_units` (the first band starts at 0
+and includes it), so each band's `from_units` is the `to_units` of the band
+below and a volume of exactly 5,000 belongs to the lower band. `custom_tier`
+writes its bounds the other way, inclusive on both ends (`from_units` is one
+more than the band below's `to_units`): for whole-number volumes the two
+say the same thing, but a `BETWEEN from_units AND to_units` join or a
+`from_units - 1` unit count is right on one table and wrong on the other.
+No session's volume is a whole number here, so a total could fall between two
+`custom_tier` bands, where a `BETWEEN` join finds none; no company's summed
+volume for a month does.
 
 ### Deliberate ambiguities
 
@@ -90,9 +102,9 @@ of the inherited query should be able to say which one it implements.
   month.
 - **Allowance before or after promotion** — the spec removes promo volume
   first; netting the allowance first is the common mistake.
-- **Commit terms** — read off `term_commit` version boundaries (396 changes
+- **Commit terms** — read off `committed_spend_usd` version boundaries (398 changes
   after the 533 opening values) or off the review cadence itself
-  (`fact_lifecycle_interval` rows in state `reviewed`, 2,686 of them); the
+  (`fact_company_status_history` rows in state `reviewed`, 2,691 of them); the
   two disagree whenever a review leaves the commit unchanged.
 
 ### Known traps
@@ -101,23 +113,27 @@ of the inherited query should be able to say which one it implements.
   `fact_usage_event.context` as `volume`; summing anything else sums
   nothing.
 - Renewal reviews never touch `dim_company.status` (onboarding / active /
-  cancelled only). The review timeline — and each credit's issuing review —
-  is on `fact_lifecycle_interval`, states `reviewed` and `credit_issued`.
+  cancelling / cancelled only). The review timeline — and each credit's issuing review —
+  is on `fact_company_status_history`, states `reviewed` and `credit_issued`.
   That table is the account lifecycle only; the seat lifecycle is
-  `fact_seat_lifecycle_interval`.
+  `fact_user_status_history`.
 - Counting `dim_account_terms` versions does not count commit terms: of its
-  3,089 versions, 929 open a new `term_commit` (the 533 opening values
-  included); the other 2,160 change only the seat price. Seat price moves
+  3,094 versions, 931 open a new `committed_spend_usd` (the 533 opening values
+  included); the other 2,163 change only the seat price. Seat price moves
   on every plan, the other three only on enterprise companies.
 - There is no cancellation column on the account or its terms. A
-  cancellation is the `dim_company` version whose `status` is `cancelled`,
-  one hop away through `dim_account.company_id`; its `valid_from` is the
-  cancellation date.
-- Cancellation does not stop seat billing at once. A cancelled company's
-  seats enter `offboarding` on `fact_seat_lifecycle_interval` (3,830 of
-  them; 42 still there at the extract's end) and keep the `active` status
-  on `dim_user_status` until each is `offboarded`, so they stay billable
-  through the wind-down.
+  cancellation is two `dim_company` versions, one hop away through
+  `dim_account.company_id`: `status` = `cancelling` from the day the company
+  cancels, then `cancelled` from 00:00 on the 1st of the next month. The
+  `cancelled` version's `valid_from` is the day billing stops; a query that
+  looks only for `cancelled` misses the 10 companies still `cancelling` at
+  the end of the data.
+- Cancelling does not stop billing. Through the rest of that month the
+  company's seats stay `active` on `dim_user_status`, keep their usage, and
+  can still be added; at the instant the company is cancelled every seat
+  closes into `offboarded` (3,805 seats). Seats and usage both end with the
+  last paid month: no seat is billed after its company's `cancelled`
+  version starts, and none winds down after it.
 - `dim_account.account_id` and `dim_account.company_id` are the same
   `CMP-` id under two names, and `dim_user.account_id`,
   `dim_account_terms.account_id` and `fact_credit.company_id` all carry it.
@@ -129,7 +145,7 @@ of the inherited query should be able to say which one it implements.
   place among its company's seats.
 - `Workflow` (`SKU-007`) launched mid-run (2028-06-01) and has no
   `dim_rate_tier` rows. An inner join to the ladder silently drops every
-  Workflow session (18,640 of them).
+  Workflow session (18,964 of them).
 - The Analytics band-2 repricing is a **new row** in `dim_rate_tier` with
   its own `effective_from`, not a change to the old one — filter by
   effective window or you will double-count the band.
@@ -146,28 +162,27 @@ of the inherited query should be able to say which one it implements.
   list of months grouped over all of `dim_date` includes December 2025 and
   all of 2031, which have no billing activity; take the list from the months
   that have data when that matters.
-  `fact_lifecycle_interval.ended_date_key` is NULL on an interval still open
+  `fact_company_status_history.ended_date_key` is NULL on an interval still open
   at the extract's end, like `ended_at`.
 - `dim_account.size_band` is the customer's **headcount** band (employees),
   not its seat count. Seats are read off `dim_user_status`; a segmentation
   by `size_band` will not track billable seats and is not meant to.
 - `(company_id, valid_from)` is **not unique** on `dim_company` (218
-  repeated days), nor `(user_id, valid_from)` on `dim_user_status` (3,699):
-  their version windows are date-grained, and a same-day status change
-  (onboard-and-activate on one day, offboard on the activation day) puts two
-  versions on the same date — the earlier one zero-length
+  repeated days), nor `(user_id, valid_from)` on `dim_user_status` (3,763):
+  their version windows are date-grained, and a same-day status change (a
+  company onboarded and activated, or a seat provisioned and activated, on one
+  day) puts two versions on the same date — the earlier one zero-length
   (`valid_from = valid_to`), so a half-open `[valid_from, valid_to)` as-of
   join still matches exactly one row. `CMP-00287` onboards, activates and
-  is cancelled on 2028-10-31: three versions on one day, two of them
-  zero-length.
+  starts cancelling on 2028-10-31: three versions on one day, two of them
+  zero-length (it is cancelled on 2028-11-01).
   The version's identity is
   `(id, valid_from, status)`; deduping on id + date drops real history.
 - `fact_account_engagement` is a health signal, not a billing input: no
   stage reads it. Its rows are intervals of one score; the score on a day is
   the row whose `[score_from, score_to)` contains it. `engagement_score` is
-  text (the history value verbatim): cast it before comparing or averaging,
-  and expect NULL on each company's first interval, before its first daily
-  roll-up.
+  a `DOUBLE`; expect NULL on each company's first interval, before its first
+  daily roll-up.
 
 ## table: custom_tier
 
@@ -188,8 +203,8 @@ replacing the company's `pct_of_list_rate` — not stacked with it).
 
 **Selection.** The four companies are the enterprise companies with the
 largest total usage volume over the run (the summed `volume` of their
-seats' sessions): `CMP-00311` (4.54M units), `CMP-00079` (3.06M),
-`CMP-00016` (2.40M), `CMP-00077` (1.96M). Their ladders were authored by
+seats' sessions): `CMP-00311` (4.56M units), `CMP-00079` (3.06M),
+`CMP-00016` (2.41M), `CMP-00077` (2.04M). Their ladders were authored by
 hand — the bands and rates are the author's data — with each
 `effective_from` on one of that company's real renewal-review dates.
 
@@ -206,6 +221,8 @@ hand — the bands and rates are the author's data — with each
   gap; the reference query must choose (and document) a rule.
 - `CMP-00077`'s Core ladder is in `pct_of_list` form, and the company also
   carries its own negotiated `pct_of_list_rate` on `dim_account_terms`.
-- `CMP-00077` was cancelled; its window closes on the cancellation date
-  (2030-04-05). `CMP-00311`, `CMP-00079` and `CMP-00016` are open at the end
+- A negotiated rate card lasts to the end of the paid month. `CMP-00077`
+  cancels on 2030-04-05 and is `cancelling` until it is cancelled on
+  2030-05-01: its April seats and usage are still billed, and its window runs
+  to 2030-04-30, so they rate on its own ladder. `CMP-00311`, `CMP-00079` and `CMP-00016` are open at the end
   of the extract.

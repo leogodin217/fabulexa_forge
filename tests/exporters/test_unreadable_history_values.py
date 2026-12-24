@@ -137,7 +137,7 @@ POINT_FACT, INTERVAL_FACT = (
         partial(fact_config, grain),
         run_one_shot,
         partial(read_table, "fact", "{}", "at"),
-        typed=False,
+        typed=True,
         from_creation=True,
         closes=False,
     )
