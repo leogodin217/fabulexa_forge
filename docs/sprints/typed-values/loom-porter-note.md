@@ -36,10 +36,14 @@ history-fact `value` column itself (consult of 2026-12-23).
 - Instants read `2026-01-05T08:00:00` (`T`, not a space); a `timestamptz` reads as `ts` does.
 - Debezium's value schema types each after-image field (`int64`, `float64`, `boolean`, `string`; a
   decimal `float64`), where every field was an optional string.
-- On a corrupted bundle a `history` text its type cannot read streams `null`, with a
-  `history-value-uncastable` notice (the owner's ruling is pending; the note is corrected if the
-  ruling keeps the text); an unrecorded orphan id under an integer key streams `null`
-  with `reference-unrenderable`.
+- **On a corrupted bundle a value goes out as a number or boolean only when its text is exactly its
+  type's own.** Any other text is sent as the JSON string it is: `"abc"`, `"12,345"`, `" 7"`, `"TRUE"`,
+  and so is an id no key is known for under an integer key. The Debezium schema keeps the declared type,
+  so such a message contradicts its own schema: a strict consumer rejects it, which is the lesson.
+  Loom passes bytes and is not affected. A Kafka Connect sink needs a dead-letter queue
+  (`errors.tolerance: all`, `errors.deadletterqueue.topic.name`), or its task stops at the first one.
+  Forge finishes the run and prints one `stream-value-sent-as-text` notice per stream and field with
+  the count. A clean bundle never sends one. The closing `r` carries the restored cell.
 - A library consumer of `fabulexa_forge.playback`: `StreamEvent.after` and `key_value` hold `int`,
   `float`, `bool`, `str`, `ExactNumber` (a decimal's digits) or `None`.
 
@@ -74,9 +78,12 @@ pin (session typed-history) with its own note.
 
 - `{duration: days | hours | minutes}` publishes a nanosecond length as a whole number, in a source
   `render:` map, a stream `render:` map, or dimensional `derived: {duration: {from, unit}}`. A value
-  that is not whole refuses the export (`DurationNotWhole`); on a corrupted bundle it is `null` with a
-  `duration-not-whole` notice. Base mode does not take it. A world whose config elects it renames
+  that is not whole refuses the export (`DurationNotWhole`); on a corrupted bundle it is NULL with a
+  `duration-not-whole` notice in a table, and the nanoseconds' text in a stream. Base mode does not take it. A world whose config elects it renames
   the column too (`terms_ns` → `terms_days`); a board that reads the old name is refused at open, as
   any renamed column is.
+- `{bool_parse: {true: "yes", false: "no"}}` publishes a text of two values as BOOLEAN, in the same
+  places (dimensional: `derived: {bool_parse: {from, texts: {true: …, false: …}}}`). Quote the texts:
+  YAML reads a bare `yes` as a boolean. Any other text refuses the export (`BoolTextUnmatched`).
 - A stream may name a reference pair's two fields: `rename: {supply: {id: book_id, kind: book_type}}`,
   or drop the kind field with `kind: false` where the reference can name one kind only.

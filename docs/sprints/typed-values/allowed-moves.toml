@@ -1,5 +1,5 @@
 # Allowed golden moves for typed-values (plan finish E4, names review rows 1, 17, 7, 6), branch typed-values,
-# planned from forge main d2e8d682; amended 2026-12-23 (phase 7 taken out). Phases 2, 5 and 6 are opt-in or corrupted-bundle-only and move nothing;
+# planned from forge main d2e8d682; amended 2026-12-23 (phase 7 taken out). Phases 2, 5, 6 and 6b are opt-in or corrupted-bundle-only and move nothing;
 # phase 8 (cleanup) moves nothing. Each move below is re-baselined once, in its phase, under its cause.
 sprint = "typed-values"
 repo = "forge"
@@ -54,4 +54,4 @@ paths = [
 # (tests/playback/golden), tests/exporters/streaming/golden/mixer_ticks.json, any corrupter golden,
 # defects.json, any source, base or dimensional CSV cell of a clean bundle, any dimensional manifest,
 # README or DuckDB type of a history-grain fact (session typed-history's), any Debezium golden in
-# phase 4, any export of a config that uses none of the new grammar in phases 2, 5 and 6.
+# phase 4, any export of a config that uses none of the new grammar in phases 2, 5, 6 and 6b.

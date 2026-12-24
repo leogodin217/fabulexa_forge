@@ -55,6 +55,17 @@ rename:
 dimensional `acquired_delay` (`dimensional.yaml:745`, `derived: {duration: {from:
 elem__acquired_delay, unit: …}}`).
 
+## Row 3: a yes/no text as BOOLEAN (this sprint, phase 6b)
+
+Cascade's `back_ordered` (VARCHAR `yes` / `no`) in its source, dimensional and stream configs; quote the texts:
+
+```yaml
+render: {prop__back_ordered: {bool_parse: {true: "yes", false: "no"}}}          # source; bare name in stream.yaml
+derived: {bool_parse: {from: prop__back_ordered, texts: {true: "yes", false: "no"}}}   # dimensional
+```
+
+Base takes no `bool_parse` entry. A text that is neither refuses the export.
+
 ## Row 6: history facts (not this sprint)
 
 Control took row 6 out of this sprint on 2026-12-23: session typed-history builds it. What this plan

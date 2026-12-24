@@ -12,16 +12,24 @@ taken out: session typed-history builds it now, control 2026-12-23.)
 
 The owner approved all four on 2026-12-23 (names review, rows 1, 17, 7 and 6;
 `~/.claude/handoffs/naming-review/LIST.md`, "owner, 2026-12-23: yes, all"). **Tier: standard.**
-Plan only: this commit changes no source.
+
+**Amended at the build's start (2026-12-23), by the owner's and control's rulings:** Decision 7 is
+replaced (a corrupted value goes out as the text it is); Decisions 6 and 12 follow its principle;
+phase 6b is new (`bool_parse`, names list row 3); phase 8 takes typed-history's finding on a dropped
+column and a vendored text fix; the measurement uses the current Cascade emit.
 
 | Row | Ask | Phases |
 |---|---|---|
 | 1 | every stream value is quoted text | 1, 2, 3 |
 | 17 | envelope field `kind`; the generated `<ref>_kind` fields | 4, 5 |
 | 7 | lengths of time in raw nanoseconds | 6 |
+| 3 | a yes/no text a warehouse wants as BOOLEAN | 6b |
 | 6 | numbers as text in warehouse history facts | 7: taken out, session typed-history |
 
-### Step 0: start after forge-perf-b lands
+### Step 0: done
+main `fa23e4fe` is merged (b1cfe7e7 amended; forge-perf-2, typed-history, freeze-4-forge, names-1,
+lessons and fast-open are in). The build runs in this worktree on branch `typed-values`; no second
+worktree. What follows is the plan's record of where the two met.
 
 The build starts when control has landed forge-perf-2 (session forge-perf-b, branch
 `~/projects/worktrees/forge-perf-2`, phases 3 to 9). Merge main into the sprint's parent branch
@@ -90,16 +98,25 @@ Forge is internally greenfield (Principle 9); these are consumer-visible and lis
   carries in quotes); two runs are byte-identical.
 - [ ] A seek's `r`, a closing `r`, a bounded play and `stream_export` give the same typed values for
   the same state; the mixer's released `seq` sets do not move.
-- [ ] (Decision 7, with the owner: as the owner rules.) Proposed: a corrupted `history` text that
-  its type cannot read streams `null`, and the run delivers one `history-value-uncastable` notice
-  per (stream, property) with the count of events carrying it.
+- [ ] On a corrupted bundle a value whose text is not its type's own text streams as that text, a
+  JSON string (`"abc"`, `"12,345"`, `" 7"`, `"TRUE"`); the run finishes and delivers one
+  `stream-value-sent-as-text` notice per (stream, field) with the count of events; the closing `r`
+  carries the cell (Decision 7).
+- [ ] A clean bundle streams no string in a field typed as a number or a boolean: a scan of every
+  clean fixture stream against its Debezium schema.
 - [ ] Every instant on the stream wire reads in ISO-8601 with a `T`, in the form `ts` has.
 - [ ] The JSONL envelope field is `entity`; `envelope.entity` renames or drops it.
 - [ ] `rename: {<p>: {id: …, kind: …}}` names a reference pair's two fields; `kind: false` drops
   the kind field where the reference can name one kind only.
 - [ ] `{duration: days | hours | minutes}` renders a BIGINT-nanosecond column as a whole BIGINT in
   source tables, the source event log, dimensional columns and streams; an inexact value refuses
-  an unmarked bundle and renders `null` with a notice on a marked one.
+  an unmarked bundle; on a marked one it is NULL with a notice in a table and its own text in a
+  stream or the event log.
+- [ ] `{bool_parse: {true: "yes", false: "no"}}` renders a two-valued text as BOOLEAN in source,
+  dimensional and streams; any other text refuses an unmarked bundle and follows the same split on a
+  marked one.
+- [ ] On a marked bundle whose property column a corrupt run dropped, `decimal`, `date_parse` and
+  `json_keys` over a history fact's `value` render instead of refusing.
 - [ ] One Cascade stream export, before and after, wall and peak, once each under
   `gate --exclusive`: within 50 %, or fixed in the sprint (Decision 18).
 - [ ] Every moved golden is in `allowed-moves.toml` under its phase's cause.
@@ -107,8 +124,8 @@ Forge is internally greenfield (Principle 9); these are consumer-visible and lis
 ## Decisions
 
 Each records the options, why the others lost, and what would change the call. All but
-Decision 7 are the plan's (RULES.md § Deciding). **Decision 7 is with the owner** (control,
-2026-12-23).
+Decision 7 are the plan's or the build's (RULES.md § Deciding). **Decision 7 is the owner's**
+(2026-12-23).
 
 1. **Where a value gets its type: at the stream's render seam, not in the fold.** The shared folds
    (`derivations/row_state_events.py`, `state_at.py`, `membership_events.py`) cast every column to
@@ -161,28 +178,53 @@ Decision 7 are the plan's (RULES.md § Deciding). **Decision 7 is with the owner
    `record_id` is `VARCHAR` (a string); `record_index` and `join_index` are numbers; a
    `presentation_id` takes its declared type. A fixed reference takes its target's surface type. An
    any-kind reference or a membership member id takes the one type of its declared kinds' elected
-   surfaces, or string when they differ. A translated key that does not fit the column's wire type
-   (a corrupted bundle's unrecorded orphan id under an integer surface, a mistyped reference to a
-   kind outside the declared set) renders `null` and counts under `reference-unrenderable`, the
-   table modes' rule, where today's text stream drew no notice. The orphan keys a corrupt run
-   recorded (`-1` for a dangle) are integers and stream as numbers. *Lost:* raw id text in an
-   integer column (the Debezium schema would lie). The Kafka key bytes of an integer surface move
+   surfaces, or string when they differ. **An id no step of the translated order resolves goes out as
+   it is, a JSON string, in a field typed as a number too** (amended at the build, by Decision 7's
+   principle), and counts under Decision 7's notice. The cases: an orphan no corrupt run recorded, a
+   member pair whose kind half was nulled, an any-kind value whose kind was broken (`oredr:o03`).
+   `key-election.md` step 4 stays true of a stream: it can carry the id. So
+   `reference-unrenderable` keeps its one meaning, "this column is NULL because its type cannot hold
+   the id", in the table modes, and a stream still never draws it. The orphan keys a corrupt run
+   recorded (`-1` for a dangle, a slipped index for a mistyped id) are integers and stream as
+   numbers. A digit-only raw id stays a string: it is an id, not a key. *Lost:* `null` with
+   `reference-unrenderable` (the plan's first answer: it hides the mangled id from the consumer the
+   owner wants broken, and is a step back from what streams do today). The Kafka key bytes of an integer surface move
    (`{"record_index":3}`); a log-compacted topic keys on bytes, and every key moves together, so
    compaction stays coherent within one run. Source's event log stays text (Not included).
-7. **With the owner (control, 2026-12-23); the plan's proposal follows.** Until the owner rules,
-   phase 1 builds no rule for an unreadable text and phase 2 does not start; the rest of phase 1
-   does not depend on it. If the owner keeps the text, phase 1's render seam passes an unreadable
-   value through as its own string (today's `election_or_text` rule for every typed column), the
-   Debezium schema keeps that field's type and the message disagrees with it, and phase 2 becomes
-   a notice that counts those strings. **Proposed: a text its type cannot read streams `null`,
-   with a notice.** A stream becomes a typed place
-   (`declared-types.md` § Reading a `history` value): one rule for the reader, the Debezium schema
-   stays true, the closing `r` still restores the cell, and the event log still shows the bad
-   text. *Lost:* the stream showing `"abc"` in a numeric field (a schema-violating message, which
-   an exporter does not make: Principle 3); refusing the stream (a corrupted bundle exports as well
-   as it can). The defect-visibility table changes for streams; `defects.json` is unchanged.
-   *Would change:* the owner wanting the poisoned message as a teaching defect (a corrupter
-   operation, not an exporter rule).
+7. **A value its field's type cannot carry goes out as the text it is** (owner, 2026-12-23: "The
+   whole point of corruption is to send bad data ... we'd want downstream to break, right? But forge
+   should still be able to run."). This replaces the plan's proposal (`null` with a notice).
+   - **On a marked bundle** (`forge_corruption`) a value is a JSON number or boolean only when its
+     text is exactly the text DuckDB writes for that value. Any other text is a JSON string,
+     unchanged: `"abc"`, `"12,345"`, `" 7"`, `"TRUE"`. Nothing is mended, nothing becomes null for
+     this reason. The closing `r` restores the cell.
+   - **On an unmarked bundle** a value is typed when its type reads it; a text the type cannot read
+     goes out as text all the same. The exactness test needs the mark because the contract lets a
+     producer spell a value its own way as long as it round-trips (`7.50` for a DOUBLE): a conformant
+     emit must never send such a string. *Lost:* one rule for both, which would break that promise
+     for a producer other than ours. *Would change:* unmarked corrupted bundles in the fleet.
+   - **An elected render** (`decimal`, `instant`, `duration`) of a text its source type cannot read is
+     the text itself, as today; a readable but untidy one (`" 7"`) renders by the election.
+     A readable value the election cannot express (a length that is not whole, a text outside
+     `bool_parse`'s two) is also the text itself in a stream (Decisions 12, 19).
+   - **A declared temporal column** (Decision 8) follows the same rule: its `T` form when the text is
+     the type's own, else the text.
+   - **The notice** is `stream-value-sent-as-text`, one per (stream, field), with the count of events
+     that carry such a value over the whole tape. It covers the fields the render seam types or
+     formats: numbers, booleans, declared temporal columns, elected columns, and references and keys
+     typed as numbers. A UUID, an ENUM or a nested value is passed as text always, so it is no site.
+     The name says what the consumer meets; `history-value-uncastable` means "renders NULL" and stays
+     the tables' (whose NULLs and notice do not change: a number column cannot hold the text).
+   - **The Debezium schema keeps the declared type** while the payload carries the string: a strict
+     consumer rejects that message, which is the lesson. `streaming.md` and the porter note say so.
+   - **A column `schema_drift` retyped** is read as its new type (Decision 2), so a `history` text of
+     the old type (`7` under DOUBLE, whose own text is `7.0`) is text too: the feed still speaks the
+     old schema.
+   - **How:** the typed expression and, beside it, one companion column holding the text where the
+     field cannot carry the value (NULL otherwise); the assembly takes the companion when it is there.
+     The notice counts that same expression, so count and output agree by construction. *Lost:* one
+     `UNION(v T, s VARCHAR)` column (spike of 2026-12-23, 1M rows x 3 columns: 1.7-2.0 s against
+     0.56 s with companions and 0.53 s for today's text); comparing in Python (a second parser).
 8. **Instants take `ts`'s form.** Every instant on the stream wire (an `instant` election,
    `created_sim_time`, a declared `DATE` / `TIME` / `TIMESTAMP` / `TIMESTAMPTZ` column) prints as
    Python's `isoformat` prints it, the renderer `ts` uses: `2026-01-05T08:00:00`,
@@ -219,13 +261,15 @@ Decision 7 are the plan's (RULES.md § Deciding). **Decision 7 is with the owner
     the owner asked for a whole number in a named unit); fractional units (`DOUBLE`, the `elapsed`
     posture: 0.0416 days teaches nothing); `seconds` (not asked; one word to add). The name
     `duration` joins the temporal family's "duration election" (`elapsed`'s `as: interval`).
-12. **Exact or refused, and on a corrupted bundle exact or `null`.** A value that is not a whole
+12. **Exact or refused; on a corrupted bundle, the rule of its place.** A value that is not a whole
     number of the unit refuses an unmarked bundle (`DurationNotWhole`, naming the table or stream,
     the column, the value and the unit): in table modes from the SQL, as decimal overflow does; in
     a stream at the identity pre-pass, before the first event, so no partial stream is written. On a
-    marked bundle (`forge_corruption`) it renders `null` and delivers one `duration-not-whole`
-    notice per output column with its count, the `elected-key-duplicate` posture, because a
-    `mutate_cells` on a length gives arbitrary nanoseconds and a corrupted export must not stop.
+    marked bundle (`forge_corruption`) a typed column renders NULL and delivers one
+    `duration-not-whole` notice per output column with its count; a stream field and the event log's
+    `changes` carry the nanoseconds' own text (amended at the build: the plan had `null` in a stream
+    too, which Decision 7's ruling rules out), counted by `stream-value-sent-as-text`. A bare number
+    there would read as that many days; the string is what the consumer should trip on.
     *Lost:* rounding (fabricates), truncation (silent).
 13. **(Taken out with phase 7: session typed-history decides it now; kept as this plan's proposal.)
     A history fact's value takes its property's type, always.** Both history grains name exactly
@@ -257,9 +301,28 @@ Decision 7 are the plan's (RULES.md § Deciding). **Decision 7 is with the owner
     peak memory, once each, under `~/.claude/handoffs/control2/gate --exclusive /usr/bin/time -v`
     (forge-perf's way: wall and peak RSS from `time -v`, the THP setting and the start load
     recorded) on the Cascade emit forge-perf measured
-    (`~/.cache/forge-control/emits/65e40fad5/cascade-coffee-supply/bundle`, read only) with
+    (now `~/.cache/forge-control/emits/fdd34de09/cascade-coffee-supply/bundle`, read only, for both
+    runs: control, 2026-12-23, replacing 65e40fad5) with
     `docs/examples/cascade-coffee-supply/stream.yaml`, `--sink file`, `--fmt jsonl`. Over 50 % worse in either is fixed in the
     sprint; under it lands and becomes a vault finding with the numbers (RULES.md § Deciding).
+19. **`bool_parse`: a text of two values as BOOLEAN** (names list row 3, approved; faults.md § Row 3,
+    option 1). `{bool_parse: {true: "yes", false: "no"}}` in source `render:` maps and stream
+    `render:`; `derived: {bool_parse: {from: <column>, texts: {true: "yes", false: "no"}}}` in
+    dimensional. The source is a VARCHAR payload column, both texts are required and distinct, and
+    matching is exact. YAML reads a bare `yes` / `no` as a boolean, so a text that is not a string is
+    refused at load with "quote it". Any other non-NULL text refuses an unmarked bundle
+    (`BoolTextUnmatched`, naming table or stream, column and value; a stream at its pre-pass); on a
+    marked one a typed column is NULL with one `bool-text-unmatched` notice per column, and a stream
+    field or a `changes` entry is the text itself. Base refuses it at load, as it does `duration`.
+    *Lost:* `value_map` to `true`/`false` (delivers VARCHAR, and an unlisted value turns NULL
+    silently); case-insensitive or trimmed matching (mends); `texts` spelled as two flat keys beside
+    `from` in dimensional (YAML gives one string key and two boolean keys in one map). *Would
+    change:* a source with more than one spelling per value (then a list per side).
+20. **A dropped property's history value on a marked bundle** (control's ruling on typed-history's
+    finding). The column is gone from the sidecar, so `value` has no declared type. Marked: `decimal`
+    reads each text as DOUBLE and renders NULL with `history-value-uncastable` where it is not one;
+    `date_parse` and `json_keys` read the text itself, which is their source type, and a text they
+    cannot read follows the same NULL and notice. Unmarked: the refusal stays.
 
 ## Contracts
 
@@ -343,18 +406,20 @@ def wire_type_for_targets(
     """
 
 
-def encode_wire_value(value: object, wire: WireType) -> "WireValue":
+def encode_wire_value(value: object, sent_as_text: str | None, wire: WireType) -> "WireValue":
     """One fetched cell as its JSON value.
 
     Args:
         value: The cell as DuckDB returns it for the column's `read_as` type (int, float,
             Decimal, bool, str) or None.
+        sent_as_text: The cell's companion: the text the field's type cannot carry, or None.
         wire: The column's wire type.
 
     Returns:
-        None for None; an int; a float, or the strings 'NaN' / 'Infinity' / '-Infinity' for a
-        non-finite float; an ExactNumber whose text is the Decimal's fixed-point text
-        (`format(d, 'f')`, equal to DuckDB's `CAST(d AS VARCHAR)`); a bool; or the str.
+        `sent_as_text` when it is not None; else None for None; an int; a float, or the strings
+        'NaN' / 'Infinity' / '-Infinity' for a non-finite float; an ExactNumber whose text is the
+        Decimal's fixed-point text (`format(d, 'f')`, equal to DuckDB's `CAST(d AS VARCHAR)`); a
+        bool; or the str.
     """
 ```
 
@@ -415,16 +480,39 @@ def build_debezium_value_schema(
 ```
 
 ```python
+# derivations/properties.py  (phase 1)
+
+def text_not_carried_sql(text_expr: str, sql_type: str, marked: bool) -> str:
+    """The text a typed field cannot carry (Decision 7), or NULL.
+
+    Args:
+        text_expr: SQL of the codec text (VARCHAR).
+        sql_type: The type the field reads it as.
+        marked: The bundle carries `forge_corruption`.
+
+    Returns:
+        A VARCHAR expression: `text_expr` where the type cannot read it, and on a marked bundle also
+        where the typed value's DuckDB text is not `text_expr`; NULL otherwise and for NULL.
+
+    Raises:
+        SidecarStructureError: `sql_type` is not a type name.
+    """
+```
+
+```python
 # exporters/streaming/engine.py  (phase 2)
 
-def deliver_unreadable_stream_values(
+def deliver_text_carried_values(
     emit: "Emit", resolution: "StreamResolution", notice_sink: "NoticeSink",
 ) -> None:
-    """One `history-value-uncastable` notice per (stream, property) whose events carry a
-    value its declared type cannot read, with the count of such events over the whole
-    tape, in stream declaration then column order. Runs in the identity pre-pass (it reads
-    rows), so a playback head delivers it once, at the first pull. Reads nothing for a
-    property `unreadable_properties` does not name, so a conformant emit runs no query.
+    """One `stream-value-sent-as-text` notice per (stream, field) whose events carry a value as
+    text its field's type cannot hold (Decision 7), with the count of such events over the whole
+    tape, in stream declaration then column order. Runs in the identity pre-pass (it reads rows),
+    so a playback head delivers it once, at the first pull. Counts the render seam's own companion
+    expressions over the stream's own fold and selection. Runs no counting query for a stream none
+    of whose fields can hold such a value: one scan of `history` (the `unreadable_properties`
+    shape) and, for typed references, the ids no step resolves decide that first, so a conformant
+    emit counts nothing.
 
     Args:
         emit: The open emit.
@@ -538,13 +626,34 @@ def render_duration_expr(
         ns_expr: SQL of the BIGINT nanoseconds (an unreadable history text already NULL).
         unit: The elected unit (86_400e9, 3_600e9 or 60e9 ns).
         on_inexact: "error" raises from SQL naming table, column, value and unit (an unmarked
-            bundle); "null" yields NULL (a marked bundle, counted by the caller).
+            bundle); "null" yields NULL (a marked bundle: a table counts it, a text place falls back
+            to the text).
         table: The output table or stream, for the message.
         column: The output column, for the message.
 
     Returns:
         A BIGINT expression; NULL gives NULL; a negative whole length divides exactly.
     """
+```
+
+```python
+# config/models.py  (phase 6b)
+
+class BoolTexts: ...
+"""The two texts of a two-valued column: YAML keys `true` and `false`, both required, distinct
+strings; a non-string value is refused with "quote it"."""
+
+class BoolParseElection(StrictBaseModel):
+    """A text of two values, published as BOOLEAN."""
+    bool_parse: BoolTexts
+
+class BoolParseSpec(StrictBaseModel):
+    """Dimensional derived spelling."""
+    from_: str = Field(alias="from")
+    texts: BoolTexts
+
+# _sql.py  (phase 6b): render_bool_parse_expr(text_expr, texts, on_unmatched: "error" | "null",
+# table, column) -> a BOOLEAN expression, the one authority every mode compiles.
 ```
 
 ```python
@@ -565,8 +674,8 @@ the suite lock). Every phase gate: `flock -o ~/.claude/handoffs/control2/forge-s
 
 ### Phase 1: A stream value carries its column's declared type — 14 h
 **Cause:** row 1. Every after-image, identity entry, key and reference value is codec text.
-**Delivers:** Decisions 1-6, and Decision 7's rule once the owner rules (until then an unreadable
-text gets no rule of its own: build everything else and leave that test pending): `wire.py`; `OutputEntry.wire`; the render seam reads
+**Delivers:** Decisions 1-7 (the notice is phase 2's): `wire.py`; `text_not_carried_sql` and the
+companion columns; `OutputEntry.wire`; the render seam reads
 each typed column back to its `read_as` type (`_render_select_list`, and the seek's state-at wrapper
 that reuses it); the after-image assembly, the identity index and the message key encode through
 `encode_wire_value`; `encode_pinned` writes `ExactNumber`; the Debezium value schema types each
@@ -605,7 +714,14 @@ every world's stream export. Not the fold SQL goldens, not tier-1 playback golde
 - A membership stream: `join_index` a number, an integer element field a number, `event` a string;
   the Debezium `after` minus `event` equals the JSONL `after` byte for byte.
 - A corrupted bundle's dangle under `record_index` streams `-1`; an unrecorded raw id under an integer
-  surface streams `null` with a `reference-unrenderable` notice.
+  surface streams as the id, a string, and no `reference-unrenderable` is delivered.
+- On a marked bundle, `history` texts `abc`, `12,345`, ` 7` on a BIGINT and `TRUE` on a BOOLEAN stream as
+  those strings, the Debezium field stays `int64` / `boolean`, and the closing `r` carries the typed
+  cell. ` 7` on the same bundle unmarked streams `7`; `abc` unmarked streams `"abc"`.
+- On a marked bundle under elections: `abc` with `decimal` is `"abc"`; ` 7` with `decimal: [10, 2]` is
+  `7.00`.
+- **Clean scan:** every event of every clean fixture stream, field by field against its Debezium schema:
+  no string in a field typed as a number or boolean.
 - A seek `r` at T, a closing `r`, `events(T+1, end)` and `stream_export` agree value for value on one
   record (fixture: the golden scenario's sensors, `level` DOUBLE).
 - `encode_pinned` writes `ExactNumber("12.50")` as `12.50` and refuses a non-finite float.
@@ -614,29 +730,30 @@ every world's stream export. Not the fold SQL goldens, not tier-1 playback golde
 **Existing tests that must pass after migration:** the migrate list in `state.yaml`; the mixer's
 `mixer_ticks.json` unchanged.
 
-### Phase 2: A stream names the values it could not read — 3 h
-**Waits on the owner's ruling on Decision 7.** If the owner keeps the text, the notice counts the
-strings instead of the NULLs; same files, same hours.
-**Cause:** Decision 7's notice: phase 1 renders an unreadable `history` text `null`; a typed place
-must say how many (`declared-types.md` § The notice).
-**Delivers:** `deliver_unreadable_stream_values` in the identity pre-pass; a playback head memoizes it
-with the pre-pass (one delivery per head).
-**Moves:** nothing (no golden world holds an unreadable text).
+### Phase 2: A stream names the values it sent as text — 3 h
+**Cause:** Decision 7's notice.
+**Delivers:** the code `stream-value-sent-as-text`; `deliver_text_carried_values` in the identity
+pre-pass; a playback head memoizes it with the pre-pass (one delivery per head).
+**Moves:** nothing (no golden world holds such a text).
 **Steps:** none.
 
 | Action | File |
 |--------|------|
+| Modify | `src/fabulexa_forge/notices.py` |
 | Modify | `src/fabulexa_forge/exporters/streaming/engine.py` |
-| Modify | `src/fabulexa_forge/exporters/history_notice.py` |
+| Modify | `src/fabulexa_forge/derivations/unreadable_history.py` |
 | Modify | `tests/exporters/test_history_value_notice.py` |
 | Modify | `tests/exporters/test_unreadable_history_values.py` |
 
 **Tests:**
-- A mutated `history.value` `abc` on a BIGINT property: its `u` streams `null`; one notice names the
-  stream, the property and the count of events carrying it; the closing `r` carries the cell.
-- `' 7'` streams `7` and draws no notice (DuckDB reads it).
+- A mutated `history.value` `abc` on a BIGINT property of a marked bundle: one notice names the stream,
+  the field, the count of events carrying it (counted from the delivered events, not restated) and that
+  they were sent as text; the run finishes with exit 0.
+- ` 7` on a marked bundle counts; under a `decimal` election it does not.
+- An unresolved id under an integer surface counts; the recorded orphan key does not.
+- A `where` or change scope that leaves the event out leaves it out of the count.
 - A playback head pulled twice (seek, then events) delivers the notice once.
-- A conformant emit runs no counting query (spy, as `unreadable_properties`' existing test).
+- A conformant emit delivers none and runs no counting query (spy).
 
 ### Phase 3: Instants on the stream wire take `ts`'s form — 4 h
 **Cause:** row 1's "one form with `ts`" (Decision 8).
@@ -655,6 +772,8 @@ nhs.appointment (`requested_at`, `appointment_at`) and every stream with `create
 | Modify | `tests/test_sql.py` |
 
 **Tests:**
+- On a marked bundle a declared `DATE` whose `history` text is `2026-1-5` or `garbage` streams that text
+  and counts in the notice; its own text streams in the wire form.
 - `render_wire_instant_expr` equals Python `isoformat` for a µs and a whole-second TIMESTAMP, a DATE, a
   TIME, a TIMESTAMPTZ under a non-UTC anchor zone and across a fall-back fold; `infinity` prints
   DuckDB's text with `T`.
@@ -740,11 +859,37 @@ add a part if none has one):**
   stream (`10`, `int64`) and the event log's `changes` (`"10"`); the four agree.
 - `hours`, `minutes`; a negative whole length; NULL.
 - 90,000,000,000,000 ns under `days` on an unmarked bundle: `DurationNotWhole` naming the table,
-  column, value and unit, before any stream event; on a marked bundle `null` and one
-  `duration-not-whole` notice with its count.
+  column, value and unit, before any stream event; on a marked bundle NULL and one
+  `duration-not-whole` notice with its count in a table, and the text `"90000000000000"` in the stream
+  (counted by `stream-value-sent-as-text`) and in the event log.
 - A DOUBLE or VARCHAR source, and a structural instant: refused at plan time.
 - A base config with a `duration` entry: refused at load.
 - A drip window and a shaped `state` at a horizon equal the full export's rendered values.
+
+### Phase 6b: A text of two values renders as a boolean — 5 h
+**Cause:** names list row 3 (Cascade's `back_ordered`, `yes` / `no`), Decision 19.
+**Delivers:** `BoolParseElection`, `BoolParseSpec`, `render_bool_parse_expr`; attaches where phase 6's
+`duration` does: source declared tables and the event log's sources, dimensional derived columns, stream
+`render:` (`true` / `false`, `boolean` in the Debezium schema); `BoolParseSourceIsVarchar`,
+`BoolTextUnmatched`, the `bool-text-unmatched` notice; the stream pre-pass check.
+**Moves:** nothing (opt-in grammar; no world config changes here).
+**Steps:** none.
+
+| Action | File |
+|--------|------|
+| Modify | the source files of phase 6 |
+| Create | `tests/exporters/test_bool_parse.py` |
+| Modify | `tests/config/test_models.py`, `tests/config/test_base_config.py` |
+
+**Tests:**
+- `yes` / `no` / NULL give TRUE / FALSE / NULL in a source table, a dimensional column, a stream and the
+  event log's `changes` (`"true"`); the DuckDB column and the manifest say BOOLEAN.
+- `maybe` on an unmarked bundle: `BoolTextUnmatched` in each mode, before any stream event. On a marked
+  one: NULL and one notice with its count in tables; `"maybe"` in the stream (counted) and the log.
+- `YES` and ` yes` are not `yes`.
+- Unquoted `{true: yes, false: no}`: refused at load with "quote it"; a missing side, equal texts, a
+  BIGINT source, a base config: refused.
+- A drip window and a shaped `state` equal the full export's values.
 
 ### Phase 7: TAKEN OUT — a history fact's value has its property's type
 **Control, 2026-12-23: session typed-history builds row 6 now**, in its own branch; this sprint does
@@ -756,11 +901,19 @@ nhs `fact_consultant_caseload`, ride-sharing `fact_driver_busy`, ride-sharing-ma
 `fact_zone_driver_pull`, saas `fact_account_engagement`; CSV cells unchanged on a clean bundle).
 It meets phase 6 in `exporters/dimensional/validation.py`: whichever lands second merges the other.
 
-### Phase 8: Cleanup — 7 h (18 % of 38 h)
+### Phase 8: Cleanup — 7 h
+Two named items first:
+- **A dropped property's history value** (Decision 20; from typed-history, medium). Test: `corrupt`
+  drops the column of a property a history fact names; `decimal`, `date_parse` and `json_keys` over
+  `value` each render, with the notice's count equal to the NULLs; the clean bundle still refuses.
+- **The vendored contract's C5 pseudocode** (control, 2026-12-23): copy the corrected text of composite's
+  `docs/contract/base-format.md` at commit 2e5c73e3e (tag base-format-20-freeze-6) into
+  `contract/base-format.md`. A text-only commit of its own: no code, no version change.
+
 The small findings of the sprint's touched code and its phase reviews, area-suite gates, no rows
 move. Also the docs commit that ships after archival (not in a Files table): `streaming.md`,
 `stream-playback.md`, `key-election.md`, `value-rendering-elections.md`, `temporal-elections.md`,
-`declared-types.md` (a stream becomes a typed place), `defect-visibility.md`,
+`declared-types.md` (a stream is typed, and text where its type cannot carry the value), `defect-visibility.md`,
 `dimensional.md`, `recipes/README.md`, and the porter note promoted to
 `docs/migrations/stream-values-entity-and-lengths.md`.
 **Steps:** none.
@@ -775,7 +928,7 @@ once each, under `gate --exclusive` (Decision 18). Under 50 % worse: lands, and 
 vault finding if it is worse at all; over: fixed in the sprint before review closes. Also the
 example worlds whose goldens moved, one per process, to re-baseline (`allowed-moves.toml`).
 
-**Total: 46 h** (phases 1-6: 38 h; cleanup 7 h; sprint-end measurement 1 h).
+**Total: 51 h** (phases 1-6: 38 h; 6b: 5 h; cleanup 7 h; sprint-end measurement 1 h).
 
 ## What Doesn't Change
 
@@ -822,10 +975,6 @@ example worlds whose goldens moved, one per process, to re-baseline (`allowed-mo
   of strs. No new query shape over the large tables, but the cast is per value: measured once at
   the sprint end on Cascade's stream (Decision 18, control 2026-12-23). Phase 2's count runs only
   for properties holding an unreadable text.
-- **Decision 7 is with the owner.** Phase 1 builds around it and phase 2 waits; a ruling to keep the
-  text changes one rule at the render seam and the notice's count, not the plan's shape.
-- **Phase 6 and session typed-history both edit `exporters/dimensional/validation.py`.** Different
-  functions; the second to land merges.
 - **The duration check reads the elected columns' history** at the stream pre-pass: one aggregate per
   elected property; small.
 - **Recipe harness** (`tests/recipes/_harness.py`) compares expectation values to event fields; typed
@@ -842,16 +991,22 @@ example worlds whose goldens moved, one per process, to re-baseline (`allowed-mo
   or `string` (today all strings); a decimal is `float64`.
 - **Instants on streams** read `2026-01-05T08:00:00` (today `2026-01-05 08:00:00`); a `timestamptz`
   reads as `ts` does.
-- **Corrupted streams:** (with the owner, Decision 7) proposed: a `history` text its type cannot read
-  streams `null` (today the text), with a new `history-value-uncastable` notice per stream and
-  property. An unrecorded orphan id under an
-  integer surface streams `null` with a `reference-unrenderable` notice (today the raw id).
+- **Corrupted streams:** a value that is not its type's own text goes out as that text, a JSON string in
+  a field the Debezium schema types as a number or boolean (`"abc"`, `" 7"`, `"TRUE"`); today every
+  value is a string, so the text itself does not change. So does an id no key is known for under an
+  integer surface. A new `stream-value-sent-as-text` notice per stream and field counts them. A strict
+  consumer (a Kafka Connect sink) rejects such a message: it needs a dead-letter queue. No table changes.
 - **JSONL envelope:** `entity` replaces `kind`; new optional `envelope: {entity: <name> | false}`.
 - **Stream `rename`:** new object form `{id: …, kind: … | false}` for a reference pair; new refusal
   `StreamKindFieldRequired`.
 - **New election `{duration: days | hours | minutes}`** in source `render:`, stream `render:`, and
   `derived: {duration: {from, unit}}` in dimensional; new refusals `DurationSourceIsInteger`,
   `DurationNotWhole`; new notice `duration-not-whole`; a base config naming it is refused at load.
+- **New election `{bool_parse: {true: "yes", false: "no"}}`** in the same places (dimensional
+  `derived: {bool_parse: {from, texts}}`); new refusals `BoolParseSourceIsVarchar`,
+  `BoolTextUnmatched`; new notice `bool-text-unmatched`; refused in base at load.
+- **A dimensional config over a corrupted bundle** whose property column was dropped: `decimal`,
+  `date_parse` and `json_keys` over a history fact's `value` render, where they refused.
 - **Dimensional history facts:** not in this sprint (session typed-history).
 - **Library (`fabulexa_forge.playback`):** `StreamEvent.after` / `key_value` are typed;
   `render_bytes`, `render_key_bytes` and `value_schema_for` change as above.
