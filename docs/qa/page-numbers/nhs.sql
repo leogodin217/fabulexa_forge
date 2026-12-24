@@ -680,6 +680,58 @@ FROM (
   GROUP BY ALL
 );
 
+-- No pass opens in the state the one before it ended in, so every row's end is a change of state.
+-- @ README-overlay.md
+-- > {A row ends when the state changes or when the pathway starts again}: {the next pass's first row
+--   opens with `fact_pathway_state.pathway_number` one higher}.
+SELECT bool_and(state <> state_before), bool_and(pathway_number - number_before IN (0, 1))
+FROM (
+  SELECT state, pathway_number, lag(state) OVER w AS state_before,
+    lag(pathway_number) OVER w AS number_before
+  FROM dimensional.fact_pathway_state
+  WINDOW w AS (PARTITION BY patient_id, pathway_type ORDER BY pathway_number, entered_at)
+) WHERE state_before IS NOT NULL;
+
+-- @ README-overlay.md
+-- > midnight head-count vs bed-days-over-days ratio: over the extract, {}% of the beds against {}%.
+WITH extract AS (
+  SELECT min(date)::TIMESTAMP AS starts, max(date)::TIMESTAMP AS ends FROM dimensional.dim_date
+), beds AS (SELECT sum(total_beds) AS n FROM dimensional.dim_ward)
+SELECT
+  (SELECT 100 * count(s.ward_id) / (count(DISTINCT d.date) * any_value(beds.n))
+    FROM dimensional.dim_date d CROSS JOIN beds LEFT JOIN dimensional.fact_ward_stay s
+      ON s.assigned_at <= d.date AND (s.left_at IS NULL OR s.left_at > d.date)),
+  (SELECT 100 * sum(epoch(coalesce(left_at, ends) - assigned_at)) / 86400
+      / (any_value(beds.n) * date_diff('day', any_value(starts), any_value(ends)))
+    FROM dimensional.fact_ward_stay, extract, beds);
+
+-- Patients in a bed at each full hour: fewest at 08:00, more at midnight than on average.
+-- @ README-overlay.md
+-- > {About three quarters} of the stays that end do so between {08:00} and {09:00}, and {the beds
+--   fill again through the day and the night}, so {midnight finds more of them taken than the
+--   average hour does}. A stay that starts and ends on one day would also set them apart, since
+--   no midnight counts it; {there is none in this extract}.
+WITH hours AS (
+  SELECT hour(t) AS hour, count(s.ward_id) AS taken
+  FROM (SELECT unnest(generate_series(min(date)::TIMESTAMP, max(date) - INTERVAL 1 HOUR,
+    INTERVAL 1 HOUR)) AS t FROM dimensional.dim_date)
+  LEFT JOIN dimensional.fact_ward_stay s ON s.assigned_at <= t AND (s.left_at IS NULL OR s.left_at > t)
+  GROUP BY 1
+), leaving AS (
+  SELECT mode(hour(left_at)) AS hour FROM dimensional.fact_ward_stay
+)
+SELECT
+  (SELECT avg((hour(left_at) = 8)::INT) BETWEEN 0.72 AND 0.78
+    FROM dimensional.fact_ward_stay WHERE left_at IS NOT NULL),
+  (SELECT make_time(hour, 0, 0) FROM leaving) = TIME '08:00',
+  (SELECT make_time(hour + 1, 0, 0) FROM leaving) = TIME '09:00',
+  arg_min(hour, taken) = 8 AND arg_max(hour, taken) = 7
+    AND max(taken) FILTER (WHERE hour = 8) < max(taken) FILTER (WHERE hour = 16)
+    AND max(taken) FILTER (WHERE hour = 16) < max(taken) FILTER (WHERE hour = 0),
+  max(taken) FILTER (WHERE hour = 0) > avg(taken),
+  (SELECT count(*) = 0 FROM dimensional.fact_ward_stay WHERE left_at::DATE = assigned_at::DATE)
+FROM hours;
+
 -- @ README-overlay.md
 -- > `dim_patient.imd_decile` ({} most deprived … {} least)
 SELECT min(imd_decile), max(imd_decile) FROM dimensional.dim_patient;

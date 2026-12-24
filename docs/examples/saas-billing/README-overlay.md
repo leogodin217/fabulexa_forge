@@ -98,14 +98,24 @@ of the inherited query should be able to say which one it implements.
 - **Band bounds and the repriced Analytics band** — `dim_rate_tier` has two
   rows for Analytics band 2: `RT-005` (0.20) retired at 2028-07-01 00:00 and
   `RT-010` (0.22) starting at that same instant. "Effective at month end"
-  and "effective at event time" give different rates for the changeover
-  month.
+  and "effective at event time" can give different bills when a price
+  changes inside a month. Here they give the same one: this price changed at
+  00:00 on the 1st, so a session's own instant and the end of its month find
+  the same row. A query still has to say which reading it takes.
 - **Allowance before or after promotion** — the spec removes promo volume
-  first; netting the allowance first is the common mistake.
+  first; netting the allowance first is the common mistake, because it
+  spends allowance on volume that is free anyway. The order matters when both
+  apply to one SKU, and here they never do: all 5 promotions are on Analytics
+  and the allowance nets only Core. The free trial, whose volume the same
+  stage removes, does reach Core: 131 companies use it during their trial, and
+  netting the allowance first overbills some of them.
 - **Commit terms** — read off `committed_spend_usd` version boundaries (398 changes
   after the 533 opening values) or off the review cadence itself
   (`fact_company_status_history` rows in state `reviewed`, 2,691 of them); the
-  two disagree whenever a review leaves the commit unchanged.
+  two disagree whenever a review leaves the commit unchanged. Here that
+  happens only to companies without a commit (every starter and professional
+  company); each review of an enterprise company changes its commit, so for
+  the companies that have one both readings give the same terms.
 
 ### Known traps
 
@@ -165,8 +175,10 @@ of the inherited query should be able to say which one it implements.
   `fact_company_status_history.ended_date_key` is NULL on an interval still open
   at the extract's end, like `ended_at`.
 - `dim_account.size_band` is the customer's **headcount** band (employees),
-  not its seat count. Seats are read off `dim_user_status`; a segmentation
-  by `size_band` will not track billable seats and is not meant to.
+  not its seat count. Seats are read off `dim_user_status`. Across all
+  companies seats do follow the band (9.5 per company on average in `1-50`,
+  43.9 in `5000+`), because larger customers are more often on the larger
+  plans; within one plan the band says next to nothing about seats.
 - `(company_id, valid_from)` is **not unique** on `dim_company` (218
   repeated days), nor `(user_id, valid_from)` on `dim_user_status` (3,763):
   their version windows are date-grained, and a same-day status change (a

@@ -485,6 +485,32 @@ SELECT max(day) IN (FROM black_fridays), max(n) FILTER (WHERE day = DATE '2024-1
 FROM days;
 
 -- @ README.md
+-- > Of the ordinary visits that reach the checkout, the share that buys is lowest in {} {incident
+--   months}, but {the fourth lowest}, {June 2023} ({} of {} checkouts, {}%), {has no incident}, and
+--   {October 2022, which has one}, does not stand out: {}%, against {}% {the month before}. A month
+--   holds few checkouts, and only {} of October's {} came while the host was degraded.
+WITH months AS (
+  SELECT date_trunc('month', started_at)::DATE AS month, count(*) AS reached,
+    count(*) FILTER (WHERE bought) AS buying, 100 * avg(bought::INT) AS share,
+    rank() OVER (ORDER BY avg(bought::INT)) AS place,
+    month IN (SELECT date_trunc('month', began) FROM incidents) AS hit
+  FROM visits WHERE checked_out AND visit_type = 'shopping_session' GROUP BY 1
+), june AS (FROM months WHERE month = DATE '2023-06-01'),
+october AS (FROM months WHERE month = DATE '2022-10-01'),
+september AS (FROM months WHERE month = DATE '2022-09-01')
+SELECT (SELECT min(place) - 1 FROM months WHERE NOT hit),
+  (SELECT bool_and(hit) FROM months WHERE place <= 3),
+  june.place = 4, june.place = (SELECT min(place) FROM months WHERE NOT hit),
+  june.buying, june.reached, june.share, NOT june.hit, october.hit,
+  october.share, september.share, NOT september.hit,
+  (SELECT count(*) FROM dimensional.fact_customer_action JOIN dimensional.dim_storefront
+      ON occurred_at >= valid_from AND occurred_at < valid_to
+    WHERE action_type = 'begin_checkout' AND status = 'degraded'
+      AND date_trunc('month', occurred_at) = october.month),
+  october.reached
+FROM june, october, september;
+
+-- @ README.md
 -- > counts a customer's visits of one `visit_type`: a first deal visit is {} again. {Count a
 --   customer's visits as distinct `session_key`, not the largest `session_number`}.
 SELECT
