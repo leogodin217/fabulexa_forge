@@ -10,13 +10,18 @@ FROM dimensional.fact_usage_event e JOIN dimensional.dim_user u USING (user_id);
 -- Each company's cancelling and cancelled versions, side by side.
 CREATE VIEW cancellations AS
 SELECT company_id,
-  min(valid_from) FILTER (WHERE status = 'cancelling') AS cancelling_on,
-  min(valid_from) FILTER (WHERE status = 'cancelled') AS cancelled_on
-FROM dimensional.dim_company GROUP BY 1 HAVING cancelling_on IS NOT NULL;
+  min(valid_from) FILTER (WHERE status = 'cancelling') AS cancelling_at,
+  min(valid_from) FILTER (WHERE status = 'cancelled') AS cancelled_at
+FROM dimensional.dim_company GROUP BY 1 HAVING cancelling_at IS NOT NULL;
 
 CREATE VIEW seats AS
 SELECT s.*, u.account_id, u.created_at
 FROM dimensional.dim_user_status s JOIN dimensional.dim_user u USING (user_id);
+
+-- Both status histories, one shape.
+CREATE VIEW versions AS
+SELECT company_id AS id, status, valid_from, valid_to FROM dimensional.dim_company
+UNION ALL SELECT user_id, status, valid_from, valid_to FROM dimensional.dim_user_status;
 
 -- Each version of the terms with the one before it.
 CREATE VIEW terms AS
@@ -61,8 +66,8 @@ FROM dimensional.dim_account;
 SELECT
   (SELECT count(*) FROM dimensional.fact_credit) / (SELECT count(*) FROM reviews) BETWEEN 0.05 AND 0.4,
   count(*),
-  bool_and(cancelled_on = date_trunc('month', cancelling_on) + INTERVAL 1 MONTH),
-  count(*) FILTER (WHERE cancelled_on IS NULL),
+  bool_and(cancelled_at = date_trunc('month', cancelling_at) + INTERVAL 1 MONTH),
+  count(*) FILTER (WHERE cancelled_at IS NULL),
   (SELECT max(occurred_at) BETWEEN TIMESTAMP '2030-12-31 23:00' AND TIMESTAMP '2030-12-31 23:59:59.999999'
     FROM sessions)
 FROM cancellations;
@@ -71,7 +76,7 @@ FROM cancellations;
 -- > {Each company draws its own seats while its subscription runs}, {} users over {} companies
 SELECT
   (SELECT bool_and(u.created_at >= a.created_at
-      AND (c.cancelled_on IS NULL OR u.created_at < c.cancelled_on))
+      AND (c.cancelled_at IS NULL OR u.created_at < c.cancelled_at))
     FROM dimensional.dim_user u JOIN dimensional.dim_account a USING (account_id)
     LEFT JOIN cancellations c ON c.company_id = a.company_id),
   count(*), count(DISTINCT account_id)
@@ -85,9 +90,9 @@ SELECT
   (SELECT median(epoch(ended_at - started_at)) / 86400 BETWEEN 5 AND 14
     FROM dimensional.fact_user_status_history WHERE state = 'active'),
   (SELECT count(*) FROM dimensional.fact_usage_event),
-  (SELECT count(*) = count(c.cancelled_on) AND bool_and(s.started_at = c.cancelled_on)
+  (SELECT count(*) = count(c.cancelled_at) AND bool_and(s.started_at = c.cancelled_at)
       AND count(*) = (SELECT count(*) FROM dimensional.dim_user u JOIN cancellations d
-        ON d.company_id = u.account_id AND d.cancelled_on IS NOT NULL)
+        ON d.company_id = u.account_id AND d.cancelled_at IS NOT NULL)
     FROM dimensional.fact_user_status_history s JOIN dimensional.dim_user USING (user_id)
     LEFT JOIN cancellations c ON c.company_id = account_id WHERE s.state = 'offboarded');
 
@@ -110,7 +115,7 @@ SELECT
   (SELECT count(*) FROM dimensional.dim_account WHERE plan = 'enterprise'),
   (SELECT count(*) FROM dimensional.dim_account WHERE plan = 'professional'),
   (SELECT count(*) FROM dimensional.dim_account WHERE plan = 'starter'),
-  (SELECT count(*) FROM cancellations), (SELECT count(cancelled_on) FROM cancellations),
+  (SELECT count(*) FROM cancellations), (SELECT count(cancelled_at) FROM cancellations),
   (SELECT count(*) FROM dimensional.dim_user), (SELECT count(*) FROM dimensional.fact_usage_event),
   (SELECT count(*) FROM dimensional.fact_credit), (SELECT count(*) FROM dimensional.dim_sku),
   (SELECT count(*) FROM dimensional.dim_rate_tier), (SELECT count(*) FROM dimensional.dim_promotion),
@@ -147,6 +152,12 @@ FROM dimensional.custom_tier LEFT JOIN dimensional.dim_account USING (account_id
 -- > the emit's own anchor ({2026-01-01T00:00} UTC)
 SELECT min(launched_at) = TIMESTAMP '2026-01-01' FROM dimensional.dim_sku;
 
+-- The months from the emit's anchor to the last session.
+-- @ README.md
+-- > after {} runs it equals the full export
+SELECT date_diff('month', (SELECT min(launched_at) FROM dimensional.dim_sku), max(occurred_at)) + 1
+FROM sessions;
+
 -- @ README.md
 -- > `dim_date` spans {} to {}: {the month before the first company signs up and the year after the
 --   run}, so {a month-recursive credit ledger has an anchor month and a credit's expiry still keys
@@ -171,14 +182,21 @@ SELECT
       ON s.user_id = h.user_id AND s.status = 'active' AND h.started_at >= s.valid_from
       AND (s.valid_to IS NULL OR h.started_at < s.valid_to)
     WHERE h.state = 'using'),
-  (SELECT bool_and(valid_to IS NOT DISTINCT FROM cancelled_on) FROM seats
+  (SELECT bool_and(valid_to IS NOT DISTINCT FROM cancelled_at) FROM seats
     JOIN cancellations ON company_id = account_id WHERE status = 'active')
-  AND (SELECT bool_and(h.started_at = c.cancelled_on AND day(h.started_at) = 1)
+  AND (SELECT bool_and(h.started_at = c.cancelled_at AND day(h.started_at) = 1)
     FROM dimensional.fact_user_status_history h JOIN dimensional.dim_user USING (user_id)
     LEFT JOIN cancellations c ON c.company_id = account_id WHERE h.state = 'offboarded')
   AND (SELECT count(*) = 0 FROM dimensional.dim_user u JOIN cancellations c
-      ON c.company_id = u.account_id AND c.cancelled_on IS NOT NULL
+      ON c.company_id = u.account_id AND c.cancelled_at IS NOT NULL
     WHERE NOT EXISTS (FROM seats s WHERE s.user_id = u.user_id AND s.status = 'offboarded'));
+
+-- @ README-overlay.md
+-- > A seat active from {15:18 on one day to 00:00 two days later} has {} seat-days, and {the
+--   subtraction holds} {} {whole day}.
+WITH seat AS (SELECT TIMESTAMP '2026-01-04 15:18' AS valid_from, TIMESTAMP '2026-01-06' AS valid_to)
+SELECT true, date_diff('day', valid_from, valid_to), true, date_part('day', valid_to - valid_from), true
+FROM seat;
 
 -- @ README-overlay.md
 -- > {summed by the SKU each session bound; only `billing_model = metered` SKUs rate}.
@@ -426,18 +444,20 @@ SELECT
     WHERE status IN ('cancelling', 'cancelled') GROUP BY company_id));
 
 -- @ README-overlay.md
--- > {`status` = `cancelling` from the day the company cancels, then `cancelled` from 00:00 on the 1st
---   of the next month}. {The `cancelled` version's `valid_from` is the day billing stops}; a query
---   that looks only for `cancelled` misses the {} companies still `cancelling` at the end of the data.
+-- > {`status` = `cancelling` from the moment the company cancels, then `cancelled` from 00:00 on the 1st
+--   of the next month}. {The `cancelled` version's `valid_from` is the moment billing stops}; a
+--   query that looks only for `cancelled` misses the {} companies still `cancelling` at the end of the data.
 SELECT
-  (SELECT bool_and(cancelled_on = date_trunc('month', cancelling_on) + INTERVAL 1 MONTH) FROM cancellations)
+  (SELECT bool_and(cancelled_at = date_trunc('month', cancelling_at) + INTERVAL 1 MONTH) FROM cancellations)
     AND (SELECT bool_and(started_at = date_trunc('month', started_at))
-      FROM dimensional.fact_company_status_history WHERE state = 'cancelled'),
-  (SELECT bool_and(s.valid_to = c.cancelled_on) FROM seats s JOIN cancellations c
-      ON c.company_id = s.account_id WHERE s.status = 'active' AND c.cancelled_on IS NOT NULL)
+      FROM dimensional.fact_company_status_history WHERE state = 'cancelled')
+    AND (SELECT bool_and(started_at = cancelling_at) FROM dimensional.fact_company_status_history
+      JOIN cancellations USING (company_id) WHERE state = 'cancelling'),
+  (SELECT bool_and(s.valid_to = c.cancelled_at) FROM seats s JOIN cancellations c
+      ON c.company_id = s.account_id WHERE s.status = 'active' AND c.cancelled_at IS NOT NULL)
     AND (SELECT count(*) = 0 FROM sessions s JOIN cancellations c ON c.company_id = s.account_id
-      WHERE s.occurred_at >= c.cancelled_on),
-  count(*) FILTER (WHERE cancelled_on IS NULL)
+      WHERE s.occurred_at >= c.cancelled_at),
+  count(*) FILTER (WHERE cancelled_at IS NULL)
 FROM cancellations;
 
 -- @ README-overlay.md
@@ -445,30 +465,30 @@ FROM cancellations;
 --   their usage}, and {can still be added}; at the instant the company is cancelled {every seat closes
 --   into `offboarded`} ({} seats).
 SELECT
-  (SELECT bool_and(valid_to IS NOT DISTINCT FROM cancelled_on) FROM seats
+  (SELECT bool_and(valid_to IS NOT DISTINCT FROM cancelled_at) FROM seats
     JOIN cancellations ON company_id = account_id WHERE status = 'active'),
   (SELECT count(*) > 1000 FROM sessions s JOIN cancellations c ON c.company_id = s.account_id
-    WHERE s.occurred_at >= c.cancelling_on + 1),
+    WHERE s.occurred_at > c.cancelling_at),
   (SELECT count(*) > 50 FROM dimensional.dim_user u JOIN dimensional.fact_company_status_history h
       ON h.company_id = u.account_id AND h.state = 'cancelling' AND u.created_at > h.started_at),
   (SELECT count(*) = (SELECT count(*) FROM seats WHERE status = 'offboarded')
     FROM dimensional.dim_user u JOIN cancellations c ON c.company_id = u.account_id
-    WHERE c.cancelled_on IS NOT NULL),
+    WHERE c.cancelled_at IS NOT NULL),
   (SELECT count(*) FROM seats JOIN cancellations ON company_id = account_id
-    WHERE status = 'offboarded' AND valid_from = cancelled_on);
+    WHERE status = 'offboarded' AND valid_from = cancelled_at);
 
 -- @ README-overlay.md
 -- > {Seats and usage both end with the last paid month: no seat is billed after its company's
 --   `cancelled` version starts, and none winds down after it}.
 SELECT
   (SELECT count(*) = 0 FROM seats s JOIN cancellations c ON c.company_id = s.account_id
-    WHERE c.cancelled_on IS NOT NULL AND s.status <> 'offboarded'
-      AND (s.valid_to IS NULL OR s.valid_to > c.cancelled_on))
+    WHERE c.cancelled_at IS NOT NULL AND s.status <> 'offboarded'
+      AND (s.valid_to IS NULL OR s.valid_to > c.cancelled_at))
   AND (SELECT count(*) = 0 FROM sessions s JOIN cancellations c ON c.company_id = s.account_id
-    WHERE s.occurred_at >= c.cancelled_on)
+    WHERE s.occurred_at >= c.cancelled_at)
   AND (SELECT count(*) = 0 FROM dimensional.fact_user_status_history h
     JOIN dimensional.dim_user USING (user_id) JOIN cancellations c ON c.company_id = account_id
-    WHERE h.started_at > c.cancelled_on);
+    WHERE h.started_at > c.cancelled_at);
 
 -- @ README-overlay.md
 -- > {are the same `CMP-` id under two names, and `dim_user.account_id`, `dim_account_terms.account_id`
@@ -605,68 +625,90 @@ SELECT corr(band_rank, seat_rank) > 0.25,
     SELECT corr(band_in_plan, seats_in_plan) AS c FROM ranked GROUP BY plan))
 FROM ranked;
 
+-- Days of one company or seat on which more than one status starts.
 -- @ README-overlay.md
--- > `(company_id, valid_from)` is **not unique** on `dim_company` ({} repeated days), nor `(user_id,
---   valid_from)` on `dim_user_status` ({}):
+-- > A status can change {twice in one day}: {} times for a company, {} times for a seat.
 SELECT
+  (SELECT count(*) > count(DISTINCT (id, valid_from::DATE)) FROM versions),
   (SELECT count(*) FROM (SELECT 1 FROM dimensional.dim_company
-    GROUP BY company_id, valid_from HAVING count(*) > 1)),
+    GROUP BY company_id, valid_from::DATE HAVING count(*) > 1)),
   (SELECT count(*) FROM (SELECT 1 FROM dimensional.dim_user_status
-    GROUP BY user_id, valid_from HAVING count(*) > 1));
+    GROUP BY user_id, valid_from::DATE HAVING count(*) > 1));
 
 -- @ README.md
--- > The id and `valid_from` are not unique on `dim_company` ({} repeated days) or `dim_user_status`
---   ({}):
+-- > A status can change {twice in one day}, on `dim_company` ({} times) and on `dim_user_status`
+--   ({}). {Their `valid_from` and `valid_to` are times}
 SELECT
+  (SELECT count(*) > count(DISTINCT (id, valid_from::DATE)) FROM versions),
   (SELECT count(*) FROM (SELECT 1 FROM dimensional.dim_company
-    GROUP BY company_id, valid_from HAVING count(*) > 1)),
+    GROUP BY company_id, valid_from::DATE HAVING count(*) > 1)),
   (SELECT count(*) FROM (SELECT 1 FROM dimensional.dim_user_status
-    GROUP BY user_id, valid_from HAVING count(*) > 1));
+    GROUP BY user_id, valid_from::DATE HAVING count(*) > 1)),
+  (SELECT count(*) = 4 AND bool_and(data_type = 'TIMESTAMP') FROM duckdb_columns()
+    WHERE database_name = 'dimensional' AND table_name IN ('dim_company', 'dim_user_status')
+      AND column_name IN ('valid_from', 'valid_to'));
 
--- Every repeated day of a seat is the one kind, every one of a company but CMP-00287's too.
+-- Every such day of a seat is the one kind, every one of a company but CMP-00287's too.
 -- @ README-overlay.md
--- > a same-day status change ({a company onboarded and activated, or a seat provisioned and activated,
---   on one day}) puts {} versions on the same date — {the earlier one zero-length} (`valid_from =
---   valid_to`)
+-- > {A company onboards and activates, or a seat is provisioned and activated, on one day}.
 WITH days AS (
-  SELECT 'company' AS who, company_id AS id, list(status ORDER BY status) AS statuses, count(*) AS n,
-    count(*) FILTER (WHERE valid_from = valid_to) AS zero_length
-  FROM dimensional.dim_company GROUP BY company_id, valid_from HAVING count(*) > 1
+  SELECT 'company' AS who, company_id AS id, list(status ORDER BY valid_from) AS statuses
+  FROM dimensional.dim_company GROUP BY company_id, valid_from::DATE HAVING count(*) > 1
   UNION ALL
-  SELECT 'seat', user_id, list(status ORDER BY status), count(*),
-    count(*) FILTER (WHERE valid_from = valid_to)
-  FROM dimensional.dim_user_status GROUP BY user_id, valid_from HAVING count(*) > 1
+  SELECT 'seat', user_id, list(status ORDER BY valid_from)
+  FROM dimensional.dim_user_status GROUP BY user_id, valid_from::DATE HAVING count(*) > 1
 )
-SELECT bool_and(statuses = CASE who WHEN 'company' THEN ['active', 'onboarding']
-    ELSE ['active', 'provisioned'] END),
-  max(n), bool_and(zero_length = n - 1)
+SELECT bool_and(statuses = CASE who WHEN 'company' THEN ['onboarding', 'active']
+  ELSE ['provisioned', 'active'] END)
 FROM days WHERE id <> 'CMP-00287';
 
--- On every day from the first on, one version of each company and seat holds.
 -- @ README-overlay.md
--- > {a half-open `[valid_from, valid_to)` as-of join still matches exactly one row}.
-SELECT bool_and(valid_to IS NOT DISTINCT FROM next_from) FROM (
-  SELECT valid_to, lead(valid_from) OVER (PARTITION BY id ORDER BY valid_from, valid_to NULLS LAST)
-    AS next_from
-  FROM (SELECT company_id AS id, valid_from, valid_to FROM dimensional.dim_company
-    UNION ALL SELECT user_id, valid_from, valid_to FROM dimensional.dim_user_status)
-);
-
--- @ README-overlay.md
--- > {`CMP-00287` onboards, activates and starts cancelling} on {}: {} versions on one day, {} of them
---   zero-length (it is cancelled on {}).
-SELECT list(status ORDER BY status) FILTER (WHERE valid_from = first_day)
-    = ['active', 'cancelling', 'onboarding'],
-  min(first_day), count(*) FILTER (WHERE valid_from = first_day),
-  count(*) FILTER (WHERE valid_from = first_day AND valid_to = valid_from),
-  min(valid_from) FILTER (WHERE status = 'cancelled')
-FROM (SELECT *, min(valid_from) OVER () AS first_day FROM dimensional.dim_company
+-- > {`CMP-00287` onboards, activates and starts cancelling} on {}, and is cancelled on {}.
+SELECT list(status ORDER BY valid_from) FILTER (WHERE valid_from::DATE = first_day)
+    = ['onboarding', 'active', 'cancelling'],
+  min(first_day), min(valid_from::DATE) FILTER (WHERE status = 'cancelled')
+FROM (SELECT *, min(valid_from::DATE) OVER () AS first_day FROM dimensional.dim_company
   WHERE company_id = 'CMP-00287');
 
 -- @ README-overlay.md
--- > The version's identity is {`(id, valid_from, status)`}
-SELECT (SELECT count(*) = count(DISTINCT (company_id, valid_from, status)) FROM dimensional.dim_company)
-  AND (SELECT count(*) = count(DISTINCT (user_id, valid_from, status)) FROM dimensional.dim_user_status);
+-- > a version's identity is {`(id, valid_from)`}. {Cut to days, they put two versions on one date;
+--   `valid_from_date_key` does the same}.
+SELECT (SELECT count(*) = count(DISTINCT (company_id, valid_from)) FROM dimensional.dim_company)
+    AND (SELECT count(*) = count(DISTINCT (user_id, valid_from)) FROM dimensional.dim_user_status),
+  (SELECT count(*) > count(DISTINCT (company_id, valid_from::DATE))
+      AND count(DISTINCT (company_id, valid_from::DATE)) = count(DISTINCT (company_id, valid_from_date_key))
+    FROM dimensional.dim_company)
+  AND (SELECT count(*) > count(DISTINCT (user_id, valid_from::DATE))
+      AND count(DISTINCT (user_id, valid_from::DATE)) = count(DISTINCT (user_id, valid_from_date_key))
+    FROM dimensional.dim_user_status);
+
+-- From its first instant on, one version of each company and seat holds.
+-- @ README-overlay.md
+-- > As of an instant, {a half-open `[valid_from, valid_to)` join matches exactly one row}.
+SELECT bool_and(valid_to IS NOT DISTINCT FROM next_from AND (valid_to IS NULL OR valid_from < valid_to))
+FROM (SELECT *, lead(valid_from) OVER (PARTITION BY id ORDER BY valid_from) AS next_from FROM versions);
+
+-- On each day a status starts: the day comparison finds that day's last status, and one row; the
+-- instant join at 00:00 finds it for no company or seat but those that change at 00:00.
+-- @ README-overlay.md
+-- > {A bare date in that join means its first moment, 00:00, before that day's changes}. {For the
+--   status a day ends with, compare days}:
+WITH days AS (
+  SELECT id, valid_from::DATE AS day, arg_max(status, valid_from) AS last_status,
+    min(valid_from) > valid_from::DATE AS after_midnight
+  FROM versions GROUP BY id, valid_from::DATE
+), found AS (
+  SELECT d.id, d.day, d.last_status, d.after_midnight,
+    count(*) FILTER (WHERE v.valid_from::DATE <= d.day AND (v.valid_to IS NULL OR v.valid_to::DATE > d.day)) AS rows_by_day,
+    any_value(v.status) FILTER (WHERE v.valid_from::DATE <= d.day
+      AND (v.valid_to IS NULL OR v.valid_to::DATE > d.day)) AS by_day,
+    any_value(v.status) FILTER (WHERE v.valid_from <= d.day AND (v.valid_to IS NULL OR v.valid_to > d.day))
+      AS at_midnight
+  FROM days d JOIN versions v USING (id) GROUP BY ALL
+)
+SELECT bool_and(at_midnight IS DISTINCT FROM last_status) FILTER (WHERE after_midnight),
+  bool_and(rows_by_day = 1 AND by_day = last_status)
+FROM found;
 
 -- @ README-overlay.md
 -- > `engagement_score` is {a `DOUBLE`}; {expect NULL on each company's first interval, before its first
@@ -798,7 +840,7 @@ FROM dimensional.custom_tier WHERE account_id = 'CMP-00077';
 -- @ README-overlay.md
 -- > `CMP-00077` cancels on {} and is `cancelling` until it is cancelled on {}: {its April seats and
 --   usage are still billed}, and its window runs to {}, so they rate on its own ladder.
-SELECT cancelling_on, cancelled_on,
+SELECT cancelling_at::DATE, cancelled_at::DATE,
   (SELECT count(*) > 0 FROM sessions WHERE account_id = 'CMP-00077'
     AND occurred_at >= DATE '2030-04-05' AND occurred_at < DATE '2030-05-01')
   AND (SELECT count(*) > 0 FROM seats WHERE account_id = 'CMP-00077' AND status = 'active'
@@ -822,22 +864,18 @@ FROM cancellations WHERE company_id IN ('CMP-00311', 'CMP-00079', 'CMP-00016');
 SELECT
   (SELECT list(DISTINCT status ORDER BY status) = ['active', 'cancelled', 'cancelling', 'onboarding']
     FROM dimensional.dim_company),
-  (SELECT bool_and(cancelled_on = date_trunc('month', cancelling_on) + INTERVAL 1 MONTH) FROM cancellations)
-    AND (SELECT bool_and(valid_to IS NOT DISTINCT FROM cancelled_on) FROM seats
+  (SELECT bool_and(cancelled_at = date_trunc('month', cancelling_at) + INTERVAL 1 MONTH) FROM cancellations)
+    AND (SELECT bool_and(valid_to IS NOT DISTINCT FROM cancelled_at) FROM seats
       JOIN cancellations ON company_id = account_id WHERE status = 'active'),
   (SELECT count(*) = count(DISTINCT (company_id, status)) FROM dimensional.dim_company);
 
 -- @ dimensional.yaml
--- > {Not unique per company: a same-day change leaves a zero-length version (valid_from = valid_to)}.
-SELECT count(*) > count(DISTINCT (company_id, valid_from))
-  AND count(*) FILTER (WHERE valid_from = valid_to) = count(*) - count(DISTINCT (company_id, valid_from))
-FROM dimensional.dim_company;
+-- > {A company can change status twice in one day}.
+SELECT count(*) > count(DISTINCT (company_id, valid_from::DATE)) FROM dimensional.dim_company;
 
 -- @ dimensional.yaml
--- > {Not unique per user: a same-day change leaves a zero-length version (valid_from = valid_to)}.
-SELECT count(*) > count(DISTINCT (user_id, valid_from))
-  AND count(*) FILTER (WHERE valid_from = valid_to) = count(*) - count(DISTINCT (user_id, valid_from))
-FROM dimensional.dim_user_status;
+-- > {A seat can change status twice in one day}.
+SELECT count(*) > count(DISTINCT (user_id, valid_from::DATE)) FROM dimensional.dim_user_status;
 
 -- @ dimensional.yaml
 -- > {The company itself: the same CMP-##### id as account_id};
@@ -912,9 +950,9 @@ SELECT
       ON s.user_id = h.user_id AND s.status = 'active' AND h.started_at >= s.valid_from
       AND (s.valid_to IS NULL OR h.started_at < s.valid_to)
     WHERE h.state = 'using'),
-  (SELECT bool_and(valid_to IS NOT DISTINCT FROM cancelled_on) FROM seats
+  (SELECT bool_and(valid_to IS NOT DISTINCT FROM cancelled_at) FROM seats
     JOIN cancellations ON company_id = account_id WHERE status = 'active')
-  AND (SELECT bool_and(h.started_at = c.cancelled_on)
+  AND (SELECT bool_and(h.started_at = c.cancelled_at)
     FROM dimensional.fact_user_status_history h JOIN dimensional.dim_user USING (user_id)
     LEFT JOIN cancellations c ON c.company_id = account_id WHERE h.state = 'offboarded');
 
@@ -947,7 +985,7 @@ FROM dimensional.fact_company_status_history;
 --   instant its company is cancelled)}.
 SELECT list(DISTINCT state ORDER BY state) = ['active', 'offboarded', 'provisioned', 'using']
   AND count(*) FILTER (WHERE state = 'using') = (SELECT count(*) FROM dimensional.fact_usage_event)
-  AND bool_and(started_at = cancelled_on) FILTER (WHERE state = 'offboarded')
+  AND bool_and(started_at = cancelled_at) FILTER (WHERE state = 'offboarded')
 FROM dimensional.fact_user_status_history JOIN dimensional.dim_user USING (user_id)
 LEFT JOIN cancellations ON company_id = account_id;
 
@@ -1059,7 +1097,8 @@ SELECT count(*) = 0 FROM dimensional.custom_tier t WHERE NOT EXISTS (
 -- > claims no reference for them
 -- > never on the id alone.
 -- > starting again for each company, and the first seat of every company is number 1.
--- > For the same reason a windowed (incremental) export refuses these two tables
+-- > and the next run says it is drained.
+-- > a plain subtraction counts hours.
 -- > joins to zero rows, and nothing reports it.
 
 -- @ dimensional.yaml
