@@ -6,8 +6,8 @@
 #
 # Topic set (stream.yaml's declared streams, named for the source extract's
 # tables):
-#   rides.trip    the trips table's changes (busiest strip): rider, status and
-#                 state
+#   rides.trip    the trips table's changes (busiest strip): rider and
+#                 status
 #   rides.driver  the fleet's allocation: busy flips on each match and drop-off
 #
 # A read-back preset: no joins. A join is a fact topic whose payload names

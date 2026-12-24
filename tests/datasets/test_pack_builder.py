@@ -297,6 +297,31 @@ def test_missing_atlas_md_names_it(tmp_path: Path) -> None:
         pack_builder.build_pack(_entry(), example_dir, tmp_path / "out.tar.gz")
 
 
+def test_no_atlas_packs_a_bundle_without_one(tmp_path: Path) -> None:
+    """A world published without an atlas packs the rest of its bundle."""
+    example_dir = tmp_path / "example"
+    _write_full_example(example_dir)
+    (example_dir / "bundle" / "ATLAS.md").unlink()
+    out_path = tmp_path / "out.tar.gz"
+
+    pack_builder.build_pack(_entry(), example_dir, out_path, atlas=False)
+
+    with tarfile.open(out_path, mode="r:gz") as archive:
+        names = sorted(m.name for m in archive.getmembers())
+    assert names == ["bundle/base.json", "bundle/run.duckdb", "dimensional.yaml"]
+
+
+def test_no_atlas_refuses_a_bundle_that_has_one(tmp_path: Path) -> None:
+    """The flag says there is none: one that is there would be left out unsaid."""
+    example_dir = tmp_path / "example"
+    _write_full_example(example_dir)
+
+    with pytest.raises(pack_builder.PackBuildError, match="--no-atlas"):
+        pack_builder.build_pack(
+            _entry(), example_dir, tmp_path / "out.tar.gz", atlas=False
+        )
+
+
 def test_missing_configs_file_names_it(tmp_path: Path) -> None:
     example_dir = tmp_path / "example"
     _write_full_example(example_dir)

@@ -63,7 +63,9 @@ def records_render_order_by_sql(
     Args:
         created_sim_time: The qualified raw created_sim_time expression.
         record_id: The qualified record_id expression.
-        width: The number of output columns the SELECT projects.
+        width: The number of output columns the tail orders by: the SELECT's
+            width, or 0 for a caller that knows no record_id repeats (the key
+            alone is total).
 
     Returns:
         The clause, with its leading ' ORDER BY '.
@@ -1539,6 +1541,28 @@ def _kept_json_texts(
     return _map_payloads(payloads, partial(kept_json_text, keep=keep))
 
 
+#: Name, function and parameter count of each function `register_render_functions`
+#: registers. Lambdas, because DuckDB evaluates a function's annotations and tries
+#: each as a type name: slow when quoted, a NameError when not (`pa` is imported for
+#: type checking only). It also counts the parameters, so no `*args`. Made once, here:
+#: a database's catalog outlives the connection that registered a function but does
+#: not keep the function alive, and a call to a freed one crashes the process.
+_RENDER_FUNCTIONS: "tuple[tuple[str, Callable[..., pa.Array], int], ...]" = (
+    (
+        _JSON_KEYS_FUNCTION,
+        lambda payloads, selections, column_labels, table_labels: _published_json_texts(
+            payloads, selections, column_labels, table_labels
+        ),
+        4,
+    ),
+    (
+        _JSON_KEPT_FUNCTION,
+        lambda payloads, keeps: _kept_json_texts(payloads, keeps),
+        2,
+    ),
+)
+
+
 def register_render_functions(conn: "duckdb.DuckDBPyConnection") -> None:
     """Register the rendering and the comparison functions, batched.
 
@@ -1555,20 +1579,23 @@ def register_render_functions(conn: "duckdb.DuckDBPyConnection") -> None:
         None.
 
     Raises:
-        duckdb.Error: Registration fails.
+        duckdb.Error: Registration fails for any reason but the function being
+            held already.
     """
+    import duckdb
     from duckdb.functional import PythonUDFType
     from duckdb.typing import VARCHAR
 
-    functions: tuple[tuple[str, Callable[..., pa.Array], int], ...] = (
-        (_JSON_KEYS_FUNCTION, _published_json_texts, 4),
-        (_JSON_KEPT_FUNCTION, _kept_json_texts, 2),
-    )
-    for name, function, arity in functions:
-        held = conn.execute(
-            "SELECT 1 FROM duckdb_functions() WHERE function_name = ?", [name]
-        ).fetchone()
-        if held is None:
+    for name, function, arity in _RENDER_FUNCTIONS:
+        try:
             conn.create_function(
                 name, function, [VARCHAR] * arity, VARCHAR, type=PythonUDFType.ARROW
             )
+        except duckdb.NotImplementedException as refusal:
+            # What a connection says of a function it registered itself.
+            if f"'{name}' is already created" not in str(refusal):
+                raise
+        except duckdb.CatalogException as refusal:
+            # What it says of one another connection to the database registered.
+            if f'"{name}" already exists' not in str(refusal):
+                raise

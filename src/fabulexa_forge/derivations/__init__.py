@@ -91,6 +91,7 @@ from fabulexa_forge.derivations.row_state_events import (
     build_record_id_repeat_sql,
     build_records_row_ordinal_sql,
     build_row_state_events_sql,
+    record_id_repeats,
 )
 from fabulexa_forge.derivations.state_selection import build_state_selected_at_sql
 from fabulexa_forge.derivations.tape_end import build_tape_end_disagreement_sql
@@ -132,6 +133,7 @@ __all__ = [
     "build_copy_ranked_row_state_events_sql",
     "build_record_id_repeat_sql",
     "build_records_row_ordinal_sql",
+    "record_id_repeats",
     "MEMBERSHIP_EVENT_COLUMNS",
     "EVENT_CLASS_JOIN",
     "EVENT_CLASS_LEAVE",

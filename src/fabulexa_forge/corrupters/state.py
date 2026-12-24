@@ -10,12 +10,12 @@ shared working set.
 from __future__ import annotations
 
 import itertools
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, TypeAlias
 
 from fabulexa_forge.errors import CorruptError
-from fabulexa_forge.reader import connect_configured
+from fabulexa_forge.reader import configured_connection
 from fabulexa_forge.reader.carriage import typed_relation
 
 if TYPE_CHECKING:
@@ -31,6 +31,42 @@ if TYPE_CHECKING:
 OrphanRoute: TypeAlias = Literal["dangled", "mistyped", "history"]
 """Which rule made an orphan: a minted sentinel, a misspelt reference id, a
 changed `history` value."""
+
+
+_ALLOCATOR_FLUSH_THRESHOLD = "16MiB"
+"""What corrupt's connections let their allocator keep of freed memory before
+handing it back, for both of DuckDB's thresholds (defaults 128 MiB and 512 MiB):
+a run's sorts and fetches otherwise leave freed buffers held between
+operations. Changes no statement's result."""
+
+
+@contextmanager
+def corrupt_connection(database: str) -> "Iterator[duckdb.DuckDBPyConnection]":
+    """Open one of corrupt's own DuckDB connections for the length of the `with`
+    block: `configured_connection`'s, with its allocator flush thresholds
+    lowered to `_ALLOCATOR_FLUSH_THRESHOLD`.
+
+    The thresholds are set on this connection's database instance alone; a
+    connection opened elsewhere in the process keeps DuckDB's defaults.
+
+    Args:
+        database: ":memory:" for the working set, or the output database file.
+
+    Yields:
+        The open connection.
+
+    Raises:
+        RuntimeEnvironmentError: A FABULEXA_FORGE_DUCKDB_* variable carries a
+            value the reader refuses.
+        ExportRuntimeError: The database file cannot be created or opened.
+    """
+    with configured_connection(database) as conn:
+        for setting in (
+            "allocator_flush_threshold",
+            "allocator_bulk_deallocation_flush_threshold",
+        ):
+            conn.execute(f"SET {setting} = '{_ALLOCATOR_FLUSH_THRESHOLD}'")
+        yield conn
 
 
 @dataclass
@@ -104,10 +140,11 @@ class CorruptState:
         init=False, repr=False, compare=False
     )
     """The run's one working connection, opened in __post_init__ by
-    connect_configured(":memory:"). Every DuckDB statement of the run (selection,
-    where and placement, canonical order, mutation and drift casts, the writer's
-    canonical sort) executes here. Arrow tables are registered under run-unique
-    relation names (`register_relation`) and unregistered after use."""
+    corrupt_connection(":memory:") and held open until `close`. Every DuckDB
+    statement of the operations (selection, where and placement, canonical
+    order, mutation and drift casts) executes here. Arrow tables are
+    registered under run-unique relation names (`register_relation`) and
+    unregistered after use."""
     _relation_numbers: "Iterator[int]" = field(
         default_factory=itertools.count,
         init=False,
@@ -115,6 +152,10 @@ class CorruptState:
         compare=False,
     )
     """Numbers each registered relation's run-unique `w<n>` name."""
+    _resources: ExitStack = field(
+        default_factory=ExitStack, init=False, repr=False, compare=False
+    )
+    """Holds the working connection open; `close` closes it."""
 
     def __post_init__(self) -> None:
         for name, working_table in self.tables.items():
@@ -123,7 +164,7 @@ class CorruptState:
             mark = _table_record_index_mark(working_table)
             if mark is not None:
                 self._record_index_marks[name] = mark
-        self.connection = connect_configured(":memory:")
+        self.connection = self._resources.enter_context(corrupt_connection(":memory:"))
 
     @contextmanager
     def register_relation(self, table: "pyarrow.Table") -> "Iterator[str]":
@@ -142,8 +183,9 @@ class CorruptState:
             yield name
 
     def close(self) -> None:
-        """Close the working connection. Idempotent."""
-        self.connection.close()
+        """Close the working connection and remove its spill subdirectory.
+        Idempotent."""
+        self._resources.close()
 
     def run_orphan_keys(self) -> tuple["OrphanKey", ...]:
         """This run's orphan keys, sorted by (kind, record_id): every minted

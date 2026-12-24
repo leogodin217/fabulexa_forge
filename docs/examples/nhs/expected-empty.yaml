@@ -2,36 +2,37 @@
 # mode -> {table: reason}. A table named here may export empty; every other
 # empty table fails the zero-row gate.
 #
-# Census of the nhs emit built at composite 65e40fad5 (base.json row_census):
-# nine tables are empty. Two are records tables, records__engine__pairing (the
+# Census of the nhs emit built at composite fdd34de09 (base.json row_census):
+# six tables are empty. Two are records tables, records__engine__pairing (the
 # world declares no match) and records__engine__waiter (no booking demand ever
-# went unmet). Seven are membership tables:
+# went unmet). Four are membership tables:
 # membership__engine__waiter__priority_map (the same: no booking waiter), and
-# each clinic book's booking__free_list and booking__supply_modulations
-# (outpatient_clinic, cancer_clinic, operating_list). The queue waits are not
-# empty: membership__engine__queue__waiters holds 52 rows (patients who waited
+# each clinic book's booking__free_list (outpatient_clinic, cancer_clinic,
+# operating_list). Each book's booking__supply_modulations holds 1 row
+# (respiratory medicine's extra sessions), and the queue waits are not empty
+# either: membership__engine__queue__waiters holds 42 rows (patients who waited
 # for a consultant or a bed). Every other table carries rows; the smallest the
 # exports read are records__theatre, records__outpatient_clinic,
 # records__cancer_clinic and records__operating_list (5 each), and
 # records__ward (10).
 #
 # dimensional: none. dimensional.yaml declares no table over any of the
-# nine, and every table it declares reads a populated one (the smallest fact,
-# fact_specialty_queue_wait, has 52 rows); the generated dim_date has 1,096
+# six, and every table it declares reads a populated one (the smallest fact,
+# fact_specialty_queue_wait, has 42 rows); the generated dim_date has 1,096
 # rows. The block stays, empty, so every world's gate run reads the same
 # convention.
 dimensional: {}
 #
-# source: none. source.yaml declares no table over any of the nine (the
+# source: none. source.yaml declares no table over any of the six (the
 # header says why each is left out), and every table it declares reads a
 # populated one: the smallest are theatres and the three diaries (5 rows
-# each), wards (10), specialty_queues (11) and specialty_queue_waits (52). The
+# each), wards (10), specialty_queues (12) and specialty_queue_waits (42). The
 # block stays, empty, for the same reason as dimensional's.
 source: {}
 #
 # base: the two empty records kinds. base.yaml excludes nothing, so every kind
 # ships, and these two ship empty (a world fact, not a broken export). Base
-# writes no membership-category table, so none of the seven empty collections
+# writes no membership-category table, so none of the four empty collections
 # reaches its output.
 base:
   engine__pairing: "the census counts 0 rows in records__engine__pairing: the world declares no match; base ships every kind"

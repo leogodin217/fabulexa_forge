@@ -7,7 +7,8 @@ importlib.resources resolves to the src/ tree where no contract/ subdirectory
 exists, so we fall back to a __file__-relative path that reaches the canonical
 file directly.
 
-The parsed schema is cached and treated as immutable.
+The parsed schema, and the validator C1 builds over it, are cached once per
+process and treated as immutable.
 """
 
 from __future__ import annotations
@@ -15,9 +16,15 @@ from __future__ import annotations
 import importlib.resources
 import json
 from pathlib import Path
-from typing import Mapping
+from typing import TYPE_CHECKING, Mapping
+
+import jsonschema
+
+if TYPE_CHECKING:
+    from jsonschema.protocols import Validator
 
 _cached_schema: Mapping[str, object] | None = None
+_cached_validator: Validator | None = None
 
 
 def _load_vendored_schema() -> Mapping[str, object]:
@@ -48,6 +55,32 @@ def _load_vendored_schema() -> Mapping[str, object]:
     result: Mapping[str, object] = json.loads(schema_text)
     _cached_schema = result
     return result
+
+
+def _vendored_validator() -> Validator:
+    """The validator of the vendored schema, built and its schema checked
+    against the metaschema once per process.
+
+    `jsonschema.validate` builds this same validator and re-checks the schema
+    on every call; caching it keeps that call's verdict and error. The cache
+    holds one validator, whatever the number of emits validated: the vendored
+    schema is the process's only schema.
+
+    Returns:
+        The validator `jsonschema.validate` builds for the vendored schema.
+
+    Raises:
+        jsonschema.SchemaError: the vendored schema is not a valid schema;
+            raised on every call, since only a checked schema's validator is
+            cached.
+    """
+    global _cached_validator
+    if _cached_validator is None:
+        schema = dict(_load_vendored_schema())
+        cls = jsonschema.validators.validator_for(schema)
+        cls.check_schema(schema)
+        _cached_validator = cls(schema)
+    return _cached_validator
 
 
 def _read_schema_text() -> str:

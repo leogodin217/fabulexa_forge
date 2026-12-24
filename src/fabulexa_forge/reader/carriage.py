@@ -16,7 +16,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Final, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Iterable, Iterator, Sequence
 
     import duckdb
     import pyarrow
@@ -203,32 +203,127 @@ def carry_query(
             (`survives_arrow`).
     """
     types = _describe(conn, sql, parameters)
-    lost = [not survives_arrow(sql_type) for _, sql_type in types]
+    lost = _lost_columns(types)
+    data = conn.execute(_carrying_sql(sql, types, lost), list(parameters))
+    rendered = data.fetch_arrow_table()
     if not any(lost):
-        data = conn.execute(sql, list(parameters)).fetch_arrow_table()
-        return CarriedTable(data=data, types=types)
+        return CarriedTable(data=rendered, types=types)
 
     import pyarrow as pa
 
+    schema = _carried_schema(rendered.schema, types, lost)
+    return CarriedTable(
+        data=pa.Table.from_arrays(rendered.columns, schema=schema), types=types
+    )
+
+
+@dataclass(frozen=True)
+class CarriedBatches:
+    """A query's result streamed as Arrow record batches, no column type lost."""
+
+    schema: "pyarrow.Schema"
+    """The batches' schema: a column Arrow cannot type is a string field whose
+    metadata entry `DUCKDB_TYPE_KEY` names the type, as in `CarriedTable.data`."""
+    types: tuple[tuple[str, str], ...]
+    """Each column's (name, DuckDB type), in column order."""
+    batches: "Iterator[pyarrow.RecordBatch]"
+    """The rows in result order, each batch under `schema`; a batch may hold no rows."""
+
+
+@contextmanager
+def carry_query_batches(
+    conn: "duckdb.DuckDBPyConnection",
+    sql: str,
+    parameters: tuple[object, ...],
+    batch_rows: int,
+) -> "Iterator[CarriedBatches]":
+    """`carry_query`, its rows streamed from DuckDB as record batches.
+
+    The statement runs as `carry_query` runs it, on `conn` itself (so it reads
+    whatever `conn` can read, its temporary tables included), and its result is
+    fetched a batch at a time as the body pulls `batches`: one batch is held at
+    a time, never the whole result. `conn` is busy until the body exits: no
+    other statement may run on it before then. The result is closed on exit.
+
+    Args:
+        conn: The connection the statement runs on.
+        sql: A read-only SELECT.
+        parameters: Positional bind parameters.
+        batch_rows: The most rows per batch; a positive integer.
+
+    Yields:
+        The carried batches.
+
+    Raises:
+        duckdb.Error: The statement fails, or DuckDB refuses to describe it
+            (at entry), or a fetch fails (from the pull).
+        SidecarStructureError: A column's type cannot be carried
+            (`survives_arrow`).
+    """
+    types = _describe(conn, sql, parameters)
+    lost = _lost_columns(types)
+    data = conn.execute(_carrying_sql(sql, types, lost), list(parameters))
+    reader = data.fetch_record_batch(batch_rows)
+    try:
+        if not any(lost):
+            yield CarriedBatches(
+                schema=reader.schema, types=types, batches=iter(reader)
+            )
+            return
+        schema = _carried_schema(reader.schema, types, lost)
+        yield CarriedBatches(
+            schema=schema, types=types, batches=_relabelled(reader, schema)
+        )
+    finally:
+        reader.close()
+
+
+def _relabelled(
+    batches: "Iterable[pyarrow.RecordBatch]", schema: "pyarrow.Schema"
+) -> "Iterator[pyarrow.RecordBatch]":
+    """Each batch's columns under `schema` (the carried field metadata)."""
+    import pyarrow as pa
+
+    for batch in batches:
+        yield pa.RecordBatch.from_arrays(batch.columns, schema=schema)
+
+
+def _lost_columns(types: tuple[tuple[str, str], ...]) -> list[bool]:
+    """Per column, whether its type does not survive Arrow (`survives_arrow`)."""
+    return [not survives_arrow(sql_type) for _, sql_type in types]
+
+
+def _carrying_sql(
+    sql: str, types: tuple[tuple[str, str], ...], lost: "Sequence[bool]"
+) -> str:
+    """`sql` unchanged when no column is lost, else under an outer SELECT that
+    renders each lost column as VARCHAR, row order kept."""
+    if not any(lost):
+        return sql
     # The newline ends a comment the statement may close with.
-    carrying = _casting_select(
+    return _casting_select(
         f"({sql}\n)",
         [
             (name, "VARCHAR" if is_lost else None)
             for (name, _), is_lost in zip(types, lost, strict=True)
         ],
     )
-    rendered = conn.execute(carrying, list(parameters)).fetch_arrow_table()
-    schema = pa.schema(
+
+
+def _carried_schema(
+    rendered: "pyarrow.Schema",
+    types: tuple[tuple[str, str], ...],
+    lost: "Sequence[bool]",
+) -> "pyarrow.Schema":
+    """`rendered` with each lost column's field naming its DuckDB type under
+    `DUCKDB_TYPE_KEY`."""
+    import pyarrow as pa
+
+    return pa.schema(
         [
             field.with_metadata({DUCKDB_TYPE_KEY: sql_type}) if is_lost else field
-            for field, (_, sql_type), is_lost in zip(
-                rendered.schema, types, lost, strict=True
-            )
+            for field, (_, sql_type), is_lost in zip(rendered, types, lost, strict=True)
         ]
-    )
-    return CarriedTable(
-        data=pa.Table.from_arrays(rendered.columns, schema=schema), types=types
     )
 
 

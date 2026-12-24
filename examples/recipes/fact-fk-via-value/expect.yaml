@@ -11,20 +11,20 @@ tables:
         ward_name: Surgery
 
   fact_ward_stay:
-    columns: [patient_id, ward_id, entered_sim_time, left_sim_time]
+    columns: [patient_id, ward_id, entered_at, left_at]
     row_count: 3
     contains_rows:
       # Alice's first stay keeps w001, though her record now says w002
       - patient_id: p001
         ward_id: w001
-        entered_sim_time: 129600000000000
-        left_sim_time: 216000000000000
+        entered_at: "2024-01-02 12:00:00"
+        left_at: "2024-01-03 12:00:00"
       - patient_id: p001
         ward_id: w002
-        entered_sim_time: 216000000000000
-        left_sim_time: null
+        entered_at: "2024-01-03 12:00:00"
+        left_at: null
       # Cara's stay keeps w001, though her record now names no ward
       - patient_id: p003
         ward_id: w001
-        entered_sim_time: 151200000000000
-        left_sim_time: 237600000000000
+        entered_at: "2024-01-02 18:00:00"
+        left_at: "2024-01-03 18:00:00"

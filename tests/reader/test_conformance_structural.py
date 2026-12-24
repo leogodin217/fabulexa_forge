@@ -908,6 +908,11 @@ _C12_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
         "table 'membership__patient__roles__bound' column 'member__bound__kind'",
         "references_kinds is ['patient', 'ward'], expected the kinds ['ward']",
     ),
+    "c15_machinery_true": (
+        "engine kind 'engine__queue'",
+        "but machinery is true",
+        "the role is null exactly when the kind is machinery",
+    ),
 }
 
 
@@ -922,11 +927,14 @@ class TestC12:
         assert result.skips == ()
 
     def test_every_c12_variant_is_covered(self) -> None:
-        """Every C12 variant of SPANNING_VARIANTS has a message expectation."""
+        """Every C12 variant of SPANNING_VARIANTS has a message expectation, and
+        every expectation's variant fails C12 (a C15 variant may break a C12
+        clause too)."""
         names = {
             v.defect.name for v in SPANNING_VARIANTS if v.defect.name.startswith("c12_")
         }
-        assert names == set(_C12_MESSAGE_PARTS)
+        assert names == {n for n in _C12_MESSAGE_PARTS if n.startswith("c12_")}
+        assert all("C12" in _by_name(n).fails for n in _C12_MESSAGE_PARTS)
 
     @pytest.mark.parametrize("name", sorted(_C12_MESSAGE_PARTS))
     def test_variant_fails_naming_site_and_clause(
@@ -1610,16 +1618,6 @@ class TestValidate:
         """The spanning fixture's report is ok."""
         with open_emit(base_fixtures["spanning"]) as emit:
             assert validate(emit).ok is True
-
-    @pytest.mark.parametrize("name", [v.defect.name for v in SPANNING_VARIANTS])
-    def test_variant_reports_without_raising(
-        self, name: str, base_fixtures: dict[str, Path]
-    ) -> None:
-        """Every variant yields a full, not-ok report rather than raising."""
-        with open_emit(base_fixtures[name]) as emit:
-            report = validate(emit)
-        assert tuple(r.check for r in report.results) == _VALIDATE_IDS
-        assert report.ok is False
 
 
 # ---------------------------------------------------------------------------

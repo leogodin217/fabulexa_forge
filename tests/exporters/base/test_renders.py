@@ -122,7 +122,9 @@ def test_horizon_none_composes_build_state_at_end_sql(tmp_path: Path) -> None:
     row's own cells)."""
     with _patient_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, anchor, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, anchor, None, copied=True
+        )
         expected = build_state_at_end_sql(
             emit.sidecar,
             fork_path,
@@ -141,7 +143,9 @@ def test_horizon_ns_composes_build_state_at_sql_at_exactly_t(tmp_path: Path) -> 
     horizon = 2 * DAY_NS + 1
     with _patient_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, anchor, horizon)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, anchor, horizon, copied=True
+        )
         expected = build_state_at_sql(
             emit.sidecar,
             fork_path,
@@ -163,7 +167,9 @@ def test_tape_end_reflects_latest_history_value(tmp_path: Path) -> None:
     """At the tape's end, p001.prop__status is 'discharged' (its latest value)."""
     with _patient_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, anchor, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, anchor, None, copied=True
+        )
         rows = {r["id"]: r for r in _rows(emit, sql)}
     assert rows["p001"]["prop__status"] == "discharged"
 
@@ -173,7 +179,9 @@ def test_horizon_reflects_as_of_value_not_the_later_one(tmp_path: Path) -> None:
     horizon = 2 * DAY_NS + 1
     with _patient_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, anchor, horizon)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, anchor, horizon, copied=True
+        )
         rows = {r["id"]: r for r in _rows(emit, sql)}
     assert rows["p001"]["prop__status"] == "active"
 
@@ -183,7 +191,9 @@ def test_record_created_at_or_after_horizon_is_absent(tmp_path: Path) -> None:
     horizon = DAY_NS
     with _patient_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, anchor, horizon)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, anchor, horizon, copied=True
+        )
         rows = {r["id"]: r for r in _rows(emit, sql)}
     assert "p003" not in rows
 
@@ -196,7 +206,9 @@ def test_still_open_before_horizon_active_true_deactivated_at_null(
     horizon = DAY_NS
     with _patient_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, anchor, horizon)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, anchor, horizon, copied=True
+        )
         rows = {r["id"]: r for r in _rows(emit, sql)}
     assert rows["a002"]["active"] is True
     assert rows["a002"]["deactivated_at"] is None
@@ -206,7 +218,9 @@ def test_deactivated_after_horizon_at_tape_end(tmp_path: Path) -> None:
     """The same record at the tape's end: active=False, deactivated_at set."""
     with _patient_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, anchor, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, anchor, None, copied=True
+        )
         rows = {r["id"]: r for r in _rows(emit, sql)}
     assert rows["a002"]["active"] is False
     assert rows["a002"]["deactivated_at"] is not None
@@ -222,7 +236,9 @@ def test_with_anchor_lifecycle_columns_render_wallclock(tmp_path: Path) -> None:
     with _patient_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         assert anchor is not None
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, anchor, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, anchor, None, copied=True
+        )
         rows = {r["id"]: r for r in _rows(emit, sql)}
     assert "2024-01-01" in str(rows["p001"]["created_sim_time"])
     assert "2024-01-03" in str(rows["a002"]["deactivated_at"])  # 2 days after start
@@ -231,7 +247,9 @@ def test_with_anchor_lifecycle_columns_render_wallclock(tmp_path: Path) -> None:
 def test_without_anchor_lifecycle_columns_render_raw_bigint(tmp_path: Path) -> None:
     """With anchor=None, created_sim_time / deactivated_at stay raw sim-time ns."""
     with _patient_emit(tmp_path) as (emit, spec, fork_path):
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, None, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, None, None, copied=True
+        )
         rows = {r["id"]: r for r in _rows(emit, sql)}
     assert rows["p001"]["created_sim_time"] == 0
     assert rows["a002"]["deactivated_at"] == 2 * DAY_NS
@@ -246,7 +264,9 @@ def test_prop_columns_cast_back_to_sidecar_type(tmp_path: Path) -> None:
     """prop__<p> columns come back as their declared sidecar type, not VARCHAR."""
     with _patient_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, anchor, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, anchor, None, copied=True
+        )
         rows = {r["id"]: r for r in _rows(emit, sql)}
     assert isinstance(rows["p001"]["prop__age"], int)
     assert rows["p001"]["prop__age"] == 30
@@ -257,7 +277,9 @@ def test_presentation_id_cast_back_to_sidecar_type(tmp_path: Path) -> None:
     """presentation_id is cast back to its sidecar type (BIGINT), not VARCHAR."""
     with _patient_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, anchor, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, anchor, None, copied=True
+        )
         rows = {r["id"]: r for r in _rows(emit, sql)}
     assert isinstance(rows["p001"]["presentation_id"], int)
     assert rows["p001"]["presentation_id"] == 1001
@@ -267,7 +289,9 @@ def test_column_renames_applied_record_id_emitted_as_id(tmp_path: Path) -> None:
     """column_renames are applied: record_id is emitted as id."""
     with _patient_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, anchor, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, anchor, None, copied=True
+        )
         rows = _rows(emit, sql)
     assert {r["id"] for r in rows} == {"p001", "a002", "p003"}
     assert 'AS "record_id"' not in sql
@@ -277,7 +301,9 @@ def test_no_last_mutation_sim_time_or_updated_at_column(tmp_path: Path) -> None:
     """No last_mutation_sim_time or updated_at column ever appears in the output."""
     with _patient_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, anchor, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, anchor, None, copied=True
+        )
     assert "last_mutation_sim_time" not in sql
     assert "updated_at" not in sql
 
@@ -287,7 +313,9 @@ def test_ordered_by_created_sim_time_record_id_over_raw_ns(tmp_path: Path) -> No
     then by every output column in output order."""
     with _patient_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, anchor, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, anchor, None, copied=True
+        )
         width = len(emit.query(sql, ())[0])
     order_clause = sql.rsplit("ORDER BY", 1)[1]
     # Sprint decision 8: the raw key, then every output column ASC NULLS FIRST.
@@ -295,6 +323,24 @@ def test_ordered_by_created_sim_time_record_id_over_raw_ns(tmp_path: Path) -> No
     assert order_clause.strip() == ", ".join(
         ['"_base"."created_sim_time"', '"_base"."record_id"', *tail]
     )
+
+
+def test_clean_table_takes_the_plain_order(tmp_path: Path) -> None:
+    """A table whose kind repeats no record_id orders by the raw key alone, and
+    its rows come out exactly as the total order gives them."""
+    with _patient_emit(tmp_path) as (emit, spec, fork_path):
+        anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
+        plain = build_base_render_sql(
+            emit.sidecar, fork_path, spec, anchor, None, copied=False
+        )
+        total = build_base_render_sql(
+            emit.sidecar, fork_path, spec, anchor, None, copied=True
+        )
+        plain_rows = emit.query(plain, ())
+        total_rows = emit.query(total, ())
+    order_clause = plain.rsplit("ORDER BY", 1)[1]
+    assert order_clause.strip() == '"_base"."created_sim_time", "_base"."record_id"'
+    assert plain_rows == total_rows
 
 
 def test_empty_property_set_renders_identity_and_lifecycle_only(
@@ -305,7 +351,7 @@ def test_empty_property_set_renders_identity_and_lifecycle_only(
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         narrowed_spec = replace(spec, properties=frozenset())
         sql = build_base_render_sql(
-            emit.sidecar, fork_path, narrowed_spec, anchor, None
+            emit.sidecar, fork_path, narrowed_spec, anchor, None, copied=True
         )
         rows = emit.query(sql, ())
     # patient_key, id, created_sim_time, active, deactivated_at,
@@ -328,6 +374,7 @@ def test_origin_relation_joined_only_under_include_origin(
             replace(spec, include_origin=include_origin),
             anchor,
             None,
+            copied=True,
         )
         columns = [column[0] for column in emit.query(f"DESCRIBE {sql}", ())]
     assert ('AS "_origin"' in sql) is include_origin
@@ -346,7 +393,9 @@ def test_render_election_created_sim_time_renders_date(tmp_path: Path) -> None:
     with _election_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         elected_spec = replace(spec, render=(("created_sim_time", "date"),))
-        sql = build_base_render_sql(emit.sidecar, fork_path, elected_spec, anchor, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, elected_spec, anchor, None, copied=True
+        )
         rows = {r["id"]: r for r in _election_rows(emit, sql)}
     assert rows["p001"]["created_sim_time"] == date(2024, 1, 1)
 
@@ -362,7 +411,9 @@ def test_date_parse_on_prop_renders_date_and_nulls_flow_through(
             spec,
             render=(("prop__signup_date", DateParseElection(date_parse="%Y-%m-%d")),),
         )
-        sql = build_base_render_sql(emit.sidecar, fork_path, elected_spec, anchor, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, elected_spec, anchor, None, copied=True
+        )
         rows = {r["id"]: r for r in _election_rows(emit, sql)}
     assert rows["p001"]["prop__signup_date"] == date(2024, 1, 15)
     assert rows["p002"]["prop__signup_date"] is None
@@ -438,7 +489,9 @@ def test_date_parse_time_only_format_renders_time_end_to_end(tmp_path: Path) -> 
             spec,
             render=(("prop__meeting_time", DateParseElection(date_parse="%H:%M")),),
         )
-        sql = build_base_render_sql(emit.sidecar, fork_path, elected_spec, anchor, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, elected_spec, anchor, None, copied=True
+        )
         rows = [dict(zip(_TIME_PARSE_COLUMN_ORDER, row)) for row in emit.query(sql, ())]
     assert rows[0]["prop__meeting_time"] == time(14, 30)
 
@@ -454,7 +507,9 @@ def test_date_parse_mismatch_fails_loudly_naming_table_column_value(
             spec,
             render=(("prop__status", DateParseElection(date_parse="%Y-%m-%d")),),
         )
-        sql = build_base_render_sql(emit.sidecar, fork_path, elected_spec, anchor, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, elected_spec, anchor, None, copied=True
+        )
         with pytest.raises(RunDatabaseError) as excinfo:
             emit.query(sql, ())
     message = str(excinfo.value)
@@ -470,7 +525,7 @@ def test_render_election_applies_identically_under_a_window(tmp_path: Path) -> N
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         elected_spec = replace(spec, render=(("created_sim_time", "date"),))
         horizon_sql = build_base_render_sql(
-            emit.sidecar, fork_path, elected_spec, anchor, DAY_NS
+            emit.sidecar, fork_path, elected_spec, anchor, DAY_NS, copied=True
         )
         rows = {r["id"]: r for r in _election_rows(emit, horizon_sql)}
     assert rows["p001"]["created_sim_time"] == date(2024, 1, 1)
@@ -481,6 +536,8 @@ def test_no_anchor_default_rendering_keeps_raw_ns(tmp_path: Path) -> None:
     """With no election and no anchor, created_sim_time stays raw sim-time
     ns — the no-anchor default path is unaffected by the render surface."""
     with _election_emit(tmp_path) as (emit, spec, fork_path):
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, None, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, None, None, copied=True
+        )
         rows = {r["id"]: r for r in _election_rows(emit, sql)}
     assert rows["p001"]["created_sim_time"] == 0

@@ -62,6 +62,7 @@ from fabulexa_forge.derivations.truncated_tape import open_truncated_tape
 from fabulexa_forge.exporters.date_dimension import (
     check_date_refs_in_range,
     compile_date_dimension_spec,
+    stage_guarded_specs,
 )
 from fabulexa_forge.exporters.dimensional.engine import (
     build_query_specs,
@@ -689,6 +690,7 @@ class ShapedPlayback:
                 dimensional_names,
             )
             if self._config.date_dimension is not None:
+                specs = stage_guarded_specs(specs)
                 check_date_refs_in_range(self._emit, specs, self._config.date_dimension)
             dimensional_tables = tuple(
                 ShapedTable(
@@ -794,6 +796,7 @@ class ShapedPlayback:
                     dimensional_names,
                 )
             if self._config.date_dimension is not None:
+                specs = stage_guarded_specs(specs)
                 check_date_refs_in_range(self._emit, specs, self._config.date_dimension)
             dimensional_tables = tuple(
                 ShapedTable(

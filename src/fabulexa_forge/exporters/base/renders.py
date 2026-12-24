@@ -615,6 +615,8 @@ def build_base_render_sql(
     spec: "BaseTableSpec",
     anchor: "EffectiveAnchor | None",
     horizon_ns: int | None,
+    *,
+    copied: bool,
 ) -> str:
     """Render one `BaseTableSpec` to a complete, deterministic SELECT at a horizon.
 
@@ -668,6 +670,9 @@ def build_base_render_sql(
         horizon_ns: The exclusive reconstruction horizon — `T + 1` for
             `slice_at: T`, a window's `end_ns` under incremental — or None for
             the tape's end.
+        copied: Whether `records__<spec.kind>` repeats a record_id on the
+            branch (`record_id_repeats`): only then does the order carry the
+            column tail.
 
     Returns:
         A complete SELECT producing the flat table (self key, self id-space
@@ -676,7 +681,8 @@ def build_base_render_sql(
         `prop__<p>`, an any-kind reference's `ref_kind__<p>` and a
         reference's `<p>_key`), ordered by
         `(created_sim_time, record_id)` (raw, never a rendered timestamp),
-        then every output column in output order, ASC NULLS FIRST
+        total alone where no record_id repeats; under `copied`, then every
+        output column in output order, ASC NULLS FIRST
         (`records_render_order_by_sql`: a duplicated record's copies in one
         order whatever the records table's physical order).
 
@@ -779,6 +785,8 @@ def build_base_render_sql(
     return (
         f'SELECT {select_list} FROM ({state_at_sql}) AS "_base" {joins_sql}'
         + records_render_order_by_sql(
-            '"_base"."created_sim_time"', '"_base"."record_id"', len(select_parts)
+            '"_base"."created_sim_time"',
+            '"_base"."record_id"',
+            len(select_parts) if copied else 0,
         )
     )

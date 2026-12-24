@@ -136,7 +136,7 @@ dimensional:
         - {name: state, from: prop__state}
         - {name: territory_id, fk: {to: dim_territory, via: reference, path: [prop__territory]}}
         - {name: delivered_by, from: prop__delivered_by}
-        - {name: drive, from: prop__drive}
+        - {name: drive_time_band, from: prop__drive}
 
     - name: dim_account
       role: dim
@@ -239,8 +239,8 @@ dimensional:
           fk: {to: dim_product_category, via: reference, path: [prop__fits]}
           description: >-
             The kind of machine a part is for, or a service plan covers; empty on
-            everything else. A second key to the same table: join `dim_product_category`
-            once for each.
+            a few generic parts and on everything else. A second key to the same table:
+            join `dim_product_category` once for each.
         - name: list_price_cents
           from: prop__list_price
           description: >-
@@ -327,7 +327,7 @@ dimensional:
           from: prop__unit_price_charged
           description: >-
             The price of one, in cents: the catalog's when it was ordered, or the
-            quote's on an order written from a quote.
+            quote's on the product a quote offered.
         - name: line_amount_cents
           from: prop__line_amount
           description: >-
@@ -452,7 +452,7 @@ dimensional:
           description: >-
             The person there the representative talks to; empty until they have talked.
         - {name: source, from: prop__source}
-        - {name: about, from: prop__about}
+        - {name: interest_type, from: prop__about}
         - name: product_id
           fk: {to: dim_product, via: reference, path: [prop__wants]}
           description: >-
@@ -462,8 +462,8 @@ dimensional:
         - name: expected_value_cents
           from: prop__expected_value
           description: >-
-            What the sale would bring, in cents: the list price of what they want, and
-            the amount of the quote once there is one. Empty until they have talked.
+            What the sale would bring, in cents: the list price of what they want, or
+            the amount of the quote once there is one for it. Empty until they have talked.
         - name: latest_quote_id
           fk: {to: dim_quote, via: reference, path: [prop__quote]}
           description: >-
@@ -472,7 +472,7 @@ dimensional:
           fk: {to: dim_equipment, via: reference, path: [prop__plan_for]}
           description: >-
             The machine a service plan is wanted for; empty when it is about something
-            else.
+            else, and until they have talked.
         - name: status
           from: prop__state__sales_pursuit
           description: >-
@@ -497,7 +497,8 @@ dimensional:
         - name: account_id
           fk: {to: dim_account, via: reference, path: [prop__for_account]}
           description: >-
-            The customer it is for; empty on a business that never became one.
+            The customer it is for; on a business that was not one, empty unless this is
+            the quote it signed.
         - name: sales_rep_id
           fk: {to: dim_employee, via: reference, path: [prop__sent_by]}
           description: >-
@@ -857,7 +858,11 @@ dimensional:
           description: >-
             When it arrived; empty until then.
         - {name: delivered_date_key, date_ref: {source: prop__delivered_at}}
-        - {name: sent_again, from: prop__sent_again}
+        - name: replacement_sent
+          from: prop__sent_again
+          description: >-
+            Whether this box was lost and another was sent in its place; true on the lost
+            box, not on the one that replaced it.
 
     - name: fact_shipment_status
       role: fact
@@ -965,7 +970,12 @@ dimensional:
           description: >-
             What is still owed on it now, in cents. Falls when a payment is posted, a
             credit note is written or the bill is written off.
-        - {name: days_past_due, from: prop__days_past_due}
+        - name: aging_bucket_days
+          from: prop__days_past_due
+          description: >-
+            Which 15-day step of lateness it was in (0, 15, 30, ...), the last night the bill
+            was looked at. It stands still once nothing is owed, so a paid bill keeps its last
+            step; how late a bill really is runs from due_at.
         - name: status
           from: prop__state__collection
           description: >-
@@ -1220,7 +1230,7 @@ dimensional:
             When it reached support.
         - {name: opened_date_key, date_ref: {source: created_sim_time}}
         - {name: category, from: prop__category}
-        - {name: came_in_by, from: prop__came_in_by}
+        - {name: channel, from: prop__came_in_by}
         - {name: priority, from: prop__priority}
         - name: order_id
           fk: {to: dim_order, via: reference, path: [prop__about_order]}
@@ -1234,7 +1244,7 @@ dimensional:
           fk: {to: dim_equipment, via: reference, path: [prop__about_equipment]}
           description: >-
             The machine it is about; empty when it is about an order.
-        - {name: machine_is, from: prop__machine_is}
+        - {name: reported_condition, from: prop__machine_is}
         - name: pod
           from: prop__pod
           description: >-
@@ -1514,7 +1524,7 @@ dimensional:
         - name: started_at
           derived: {timestamp: {source: prop__started_on}}
           description: >-
-            When cover began. It is renewed on the same day of the year.
+            When cover began. It comes up for renewal on the same day of the year.
         - name: status
           from: prop__state__plan_term
           description: >-
@@ -1565,7 +1575,7 @@ dimensional:
           fk: {to: dim_employee, via: reference, path: [prop__spoke_to]}
           description: >-
             The dispatcher the technician last talked to on the radio; empty when nobody
-            was on the desk.
+            was on the desk, and until a technician sets out.
         - name: needs_product_id
           fk: {to: dim_product, via: reference, path: [prop__needs_part]}
           description: >-
@@ -1727,8 +1737,8 @@ dimensional:
         - name: account_id
           fk: {to: dim_account, via: reference, path: [prop__operated_by]}
           description: >-
-            The customer whose place it is; empty on Cascade's own and the carrier's,
-            and on a business's that is not a customer.
+            The customer whose place it is; empty on Cascade's own, the carrier's
+            and the roads, and on a business's that is not a customer.
         - {name: operator, from: prop__operator}
         - {name: street_address, from: prop__street_address}
 
@@ -1805,7 +1815,7 @@ dimensional:
           description: >-
             The seat on the roster. The shift is the one of `fact_shift` that starts at
             shift_began_at and whose `dim_shift_pattern.name` is the seat, with
-            _evenings, _weekend or _saturday after it for those turns.
+            _evenings, _weekend or _saturday after it for those shifts.
         - {name: outcome, from: prop__outcome}
         - name: stand_in_employee_id
           fk: {to: dim_employee, via: reference, path: [prop__stand_in]}
@@ -1854,8 +1864,7 @@ dimensional:
         - name: base_pay_cents
           from: prop__base_pay
           description: >-
-            Ordinary pay for the period, in cents; 0 on the last payslip of somebody who
-            left with extra pay still owed.
+            Ordinary pay for the period, in cents.
         - name: stand_in_pay_cents
           from: prop__stand_in_pay
           description: >-
@@ -1911,7 +1920,7 @@ dimensional:
       role: dim
       scd: type1
       description: >-
-        One seat on the roster and the turn it works: weekday shifts, Saturdays, evenings or
+        One seat on the roster and the kind of shift it works: weekday shifts, Saturdays, evenings or
         weekends on call. A roster that was drawn up anew has a row for each version, under
         the same name. The finance calendar's runs are not seats, and are left out.
       source: {grain: records, kind: engine__service, where: {prop__pattern: {not_in: [null]}}}
@@ -1925,16 +1934,16 @@ dimensional:
           from: prop__name
           description: >-
             The seat, as in `dim_employee.shift_line`, with _evenings, _weekend or
-            _saturday after it for those turns. Not unique: a seat has one row in each
+            _saturday after it for those shifts. Not unique: a seat has one row in each
             version of its roster.
         - name: team
           from: prop__team
           description: >-
             The team whose seat it is, as in `dim_employee.work_queue`.
-        - name: turn
+        - name: shift_type
           from: prop__pattern
           description: >-
-            Which turn it is: weekday_shift, saturday_shift, on_call_evening or
+            Which kind of shift it is: weekday_shift, saturday_shift, on_call_evening or
             on_call_weekend.
         - name: roster
           lookup: {to: engine__timetable_version, property: timetable, path: [prop__version]}

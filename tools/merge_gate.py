@@ -27,7 +27,11 @@ README-*.md overlays: every SQL block naming the row's config, or naming none,
 runs on the row's dataset, every prose `table.column` token names a real column
 (the written README's on the row's dataset, a page's on any of the world's curated
 exports, since two may share a table name), and every printed `Result:` table
-states its query's result. In a world with a page holding the line `Result on
+states its query's result. A world with a query file
+(`docs/qa/page-numbers/<world>.sql`) has a last row, `page-numbers`:
+`tools/qa/page_numbers.py` runs it over the outputs of the world's dimensional,
+source, base, stream and curated corrupt rows, so that every figure in its pages'
+sentences is what its query says. In a world with a page holding the line `Result on
 the corrupted extract:`, the curated `corrupt` row has a `readme` cell too: its
 corrupted emit is exported through each curated dimensional, source and base
 config, and the results printed for the corrupted extract are compared on those
@@ -48,7 +52,8 @@ Repo-side only, run through this repo's venv (it imports forge's reader, to
 read whether an emit has a runtime anchor):
 
     uv run python tools/merge_gate.py --work DIR --report DIR [--wrap CMD]
-        [--examples DIR] [--step-timeout SECONDS] [--only WORLD[/ROW]]...
+        [--examples DIR] [--page-numbers DIR] [--step-timeout SECONDS]
+        [--only WORLD[/ROW]]...
 
 The report is `matrix.md` (the table, then the not-clean rows with their
 causes) and `matrix.tsv` (the same rows, with the causes as a column). With
@@ -117,6 +122,8 @@ REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[1]
 EXAMPLES_ROOT: Final[Path] = REPO_ROOT / "docs" / "examples"
 QA_TOOLS: Final[Path] = REPO_ROOT / "tools" / "qa"
 EVERY_OPERATION: Final[Path] = REPO_ROOT / "tools" / "every_operation.py"
+#: One query file per world whose pages' figures are checked.
+PAGE_NUMBERS: Final[Path] = REPO_ROOT / "docs" / "qa" / "page-numbers"
 #: The forge CLI of the interpreter running this file (this repo's venv).
 FORGE_CLI: Final[Path] = Path(sys.executable).parent / "fabulexa-forge"
 
@@ -218,6 +225,7 @@ ROW_ORDER: Final[tuple[str, ...]] = (
     "corrupt",
     "corrupt-every-op",
     "corrupted-source",
+    "page-numbers",
 )
 
 
@@ -227,8 +235,8 @@ class MatrixRow:
 
     world: str
     row: str  # validate | dimensional | source | base | stream | corrupt
-    # | corrupt-every-op | corrupted-source
-    config_kind: str  # curated | init | bare | generated | none (validate)
+    # | corrupt-every-op | corrupted-source | page-numbers
+    config_kind: str  # curated | init | bare | generated | queries | none (validate)
     config: Path | None
     extra_args: tuple[str, ...]
 
@@ -343,13 +351,16 @@ def anchor_args(row: str, anchored: bool) -> tuple[str, ...]:
     return () if anchored or row not in ANCHORED_ROWS else ANCHOR_ARGS
 
 
-def plan_rows(examples_root: Path, world: str, work: Path) -> list[MatrixRow]:
+def plan_rows(
+    examples_root: Path, world: str, work: Path, page_numbers: Path = PAGE_NUMBERS
+) -> list[MatrixRow]:
     """The world's rows: `validate`; for dimensional, source, base and
     stream the curated config if present, else the unedited `init` proposal
     (dimensional, source, streaming, written into `work`) or a bare base config; the
     curated `corrupt.yaml` if present; `corrupt-every-op` (`every_operation.py`'s
     config); `corrupted-source` (the world's source row's config on the every-op
-    output). Source and stream rows on an anchorless emit carry
+    output); `page-numbers` when `page_numbers` holds the world's query file.
+    Source and stream rows on an anchorless emit carry
     `--base-date ANCHORLESS_BASE_DATE`."""
     source_dir = examples_root / world
     link = world_link(work, world)
@@ -378,6 +389,9 @@ def plan_rows(examples_root: Path, world: str, work: Path) -> list[MatrixRow]:
         MatrixRow(world, "corrupt-every-op", "generated", every_op, ()),
         MatrixRow(world, "corrupted-source", source.config_kind, source.config, ()),
     ]
+    queries = page_numbers / f"{world}.sql"
+    if queries.is_file():
+        rows.append(MatrixRow(world, "page-numbers", "queries", queries, ()))
     anchored = has_runtime_anchor(bundle)
     return [replace(r, extra_args=anchor_args(r.row, anchored)) for r in rows]
 
@@ -874,9 +888,30 @@ def export_command(bundle: Path, config: Path, out: Path) -> list[str]:
     return [*command, "--fmt", "duckdb"]
 
 
+def page_numbers_command(row: MatrixRow, work: Path) -> list[str]:
+    """The page numbers check on what the world's curated rows wrote; an output that
+    is not there makes it exit 3, so no row reads clean on data it did not read."""
+    link = world_link(work, row.world)
+    command = [sys.executable, str(QA_TOOLS / "page_numbers.py")]
+    command += ["--world", str(link), "--queries", str(row.config)]
+    command += ["--bundle", str(link / "bundle")]
+    for mode in MODE_ROWS:
+        if not (link / f"{mode}.yaml").is_file():
+            continue
+        output = row_output(work, replace(row, row=mode))
+        option = f"{mode}={output}" if mode in README_ROWS else str(output)
+        command += ["--export" if mode in README_ROWS else "--stream", option]
+    if (link / "corrupt.yaml").is_file():
+        command += ["--corrupt", str(row_output(work, replace(row, row="corrupt")))]
+    return command
+
+
 def run_command(row: MatrixRow, work: Path) -> tuple[list[str], Path]:
-    """The forge CLI argv of the row's run, and the emit it reads."""
+    """The argv of the row's run (the forge CLI's, but for `page-numbers`), and the
+    emit it reads."""
     bundle = world_link(work, row.world) / "bundle"
+    if row.row == "page-numbers":
+        return page_numbers_command(row, work), bundle
     out = row_output(work, row)
     if row.row == "corrupted-source":
         bundle = world_dir(work, row.world) / "corrupt-every-op"
@@ -914,7 +949,7 @@ def run_row(
       `corrupt-every-op` also the injected coverage (`every_op_coverage`), on a
       curated `corrupt` row whose world prints a result for the corrupted extract
       also the README check on the corrupted emit's exports;
-    - `validate`: the exit only.
+    - `validate` and `page-numbers`: the exit only (0 says every figure is right).
     A row named in the world's `labels.yaml` `unlabeled:` list also runs
     `label_free.py` on its output (with `prose_tokens:` declared, an export
     row's companion README and manifest too). A row whose run fails or expires
@@ -1007,6 +1042,8 @@ def _config_cell(result: RowResult) -> str:
         return "-"
     if result.row.config_kind in WRITTEN_KINDS:
         return f"configs/{result.row.world}/{config.name}"
+    if result.row.config_kind == "queries":
+        return f"page-numbers/{config.name}"
     return f"{result.row.world}/{config.name}"
 
 
@@ -1147,12 +1184,15 @@ def write_report(
 
 def selected(row: MatrixRow, only: Sequence[str]) -> bool:
     """Whether `--only` selects the row (every row when none is given). Selecting
-    `corrupted-source` selects its input, `corrupt-every-op`."""
+    `corrupted-source` selects its input, `corrupt-every-op`; selecting
+    `page-numbers` selects the rows whose outputs it reads."""
     if not only:
         return True
     names = {row.world, f"{row.world}/{row.row}"}
     if row.row == "corrupt-every-op":
         names.add(f"{row.world}/corrupted-source")
+    if row.row in (*MODE_ROWS, "corrupt"):
+        names.add(f"{row.world}/page-numbers")
     return bool(names.intersection(only))
 
 
@@ -1171,6 +1211,13 @@ def _parser() -> argparse.ArgumentParser:
         help="the bound on any one measured step (default %(default)g)",
     )
     parser.add_argument("--only", action="append", default=[])
+    parser.add_argument(
+        "--page-numbers",
+        type=Path,
+        default=PAGE_NUMBERS,
+        metavar="DIR",
+        help="the worlds' page-number query files (default %(default)s)",
+    )
     return parser
 
 
@@ -1181,13 +1228,14 @@ def run_matrix(
     wrap: Sequence[str],
     only: Sequence[str],
     step_timeout_s: float,
+    page_numbers: Path,
 ) -> list[RowResult]:
     """Plan and run every selected row of every world, in order."""
     results: list[RowResult] = []
     for world in worlds(examples_root):
         if only and not any(name.split("/")[0] == world for name in only):
             continue
-        for row in plan_rows(examples_root, world, work):
+        for row in plan_rows(examples_root, world, work, page_numbers):
             if selected(row, only):
                 results.append(
                     run_row(row, work, report, wrap, PEAK_BOUND_GIB, step_timeout_s)
@@ -1227,6 +1275,7 @@ def main(argv: Sequence[str]) -> int:
         shlex.split(args.wrap),
         args.only,
         args.step_timeout,
+        args.page_numbers.resolve(),
     )
     rows = write_report(results, report, kept, args.step_timeout)
     print((report / "matrix.md").read_text(encoding="utf-8"))

@@ -19,8 +19,10 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
+from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 import duckdb
 import pytest
@@ -457,27 +459,38 @@ _DUE = TRACKED_PROPERTIES["due"]
 _TAG = TRACKED_PROPERTIES["tag"]
 
 _HISTORY_SELECTIONS = [
-    pytest.param("due", "2024-1-5", [("g0", "2024-01-05")], id="date-spelling"),
+    pytest.param("due", "2024-1-5", [("g0", date(2024, 1, 5))], id="date-spelling"),
     pytest.param(
-        "tag", _TAG.created[1].upper(), [("g1", _TAG.created[1])], id="uuid-upper-case"
+        "tag",
+        _TAG.created[1].upper(),
+        [("g1", UUID(_TAG.created[1]))],
+        id="uuid-upper-case",
     ),
-    pytest.param("qty", "05", [("g0", "5"), ("g1", "05")], id="bigint-zero-padded"),
+    pytest.param("qty", "05", [("g0", 5), ("g1", 5)], id="bigint-zero-padded"),
     pytest.param(
         "due",
         ["2024-1-6", "2024-2-7"],
-        [("g1", "2024-01-06"), ("g2", "2024-02-07")],
+        [("g1", date(2024, 1, 6)), ("g2", date(2024, 2, 7))],
         id="list",
     ),
-    pytest.param("due", [None], [("g0", "soon")], id="null-is-the-unreadable-value"),
+    pytest.param("due", [None], [("g0", None)], id="null-is-the-unreadable-value"),
     pytest.param(
         "due",
         {"not_in": [f"2024-1-{day}" for day in range(5, 9)]},
-        [("g0", "soon"), *zip(GADGET_IDS[1:], _DUE.changed[1:], strict=True)],
+        [
+            ("g0", None),
+            *zip(
+                GADGET_IDS[1:],
+                map(date.fromisoformat, _DUE.changed[1:]),
+                strict=True,
+            ),
+        ],
         id="not_in-keeps-the-unreadable-value",
     ),
     pytest.param("state__sale", "sold", [("g0", "sold"), ("g1", "sold")], id="varchar"),
 ]
-"""Each property, its `where` value, and the (gadget, text) rows it selects."""
+"""Each property, its `where` value, and the (gadget, value) rows it selects,
+each value as the property's declared type reads it."""
 
 
 @pytest.mark.parametrize("grain", ["history_point", "history_interval"])
@@ -487,11 +500,11 @@ def test_history_grain_where_compares_the_typed_value(
     grain: str,
     prop: str,
     value: object,
-    selected: list[tuple[str, str]],
+    selected: list[tuple[str, object]],
 ) -> None:
-    """The condition reads `value` as the property's declared type, however
-    either side spells it, a text that is no such value as NULL; the column
-    still carries the text."""
+    """`value` reads as the property's declared type, however either side
+    spells it, a text that is no such value as NULL: the condition compares
+    that typed value and the column carries it."""
     fact = {
         "name": "fact",
         "role": "fact",
@@ -512,7 +525,10 @@ def test_history_grain_where_compares_the_typed_value(
         },
     )
 
-    rows = sorted((str(row["id"]), str(row["value"])) for row in tables.rows["fact"])
+    rows = sorted(
+        ((str(row["id"]), row["value"]) for row in tables.rows["fact"]),
+        key=lambda row: row[0],
+    )
     assert rows == selected
 
 

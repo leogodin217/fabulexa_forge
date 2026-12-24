@@ -7,6 +7,7 @@ into) the table, every later one is appended (or upserted) after it.
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -22,10 +23,41 @@ if TYPE_CHECKING:
 
 from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.errors import ExportRuntimeError
+from fabulexa_forge.reader.emit import configured_connection
 from fabulexa_forge.writers.relation import WrittenRelation
 
 # Bookkeeping schema version written to _export_meta.
 _CURSOR_FORMAT_VERSION = 1
+
+
+def enter_configured_file(
+    stack: ExitStack, path: Path, label: str, error_type: type[Exception]
+) -> "duckdb_mod.DuckDBPyConnection":
+    """Open the DuckDB file `path` through `configured_connection`, held open
+    (and its spill subdirectory kept) until `stack` closes.
+
+    Args:
+        stack: The exit stack that closes the connection.
+        path: The DuckDB file to create or open read-write.
+        label: What the file is to its writer or reader ("output",
+            "warehouse"), named in the failure message.
+        error_type: The exception raised when the file cannot be opened.
+
+    Returns:
+        The open connection.
+
+    Raises:
+        error_type: The file cannot be opened, reading `failed to open
+            <label> DuckDB at <path>: <DuckDB's error>`, chained to DuckDB's
+            error.
+        RuntimeEnvironmentError: A FABULEXA_FORGE_DUCKDB_* variable carries a
+            value the reader refuses.
+    """
+    try:
+        return stack.enter_context(configured_connection(str(path)))
+    except ExportRuntimeError as exc:
+        cause = exc.__cause__
+        raise error_type(f"failed to open {label} DuckDB at {path}: {cause}") from cause
 
 
 def write_duckdb(
@@ -42,7 +74,9 @@ def write_duckdb(
     those of its first part's query) plus the declared PRIMARY KEY /
     UNIQUE constraints, then loaded by insert; a table absent from `keys`
     keeps the CREATE TABLE AS path.
-    An empty mapping reproduces today's behavior exactly.
+    An empty mapping reproduces today's behavior exactly. The file is opened
+    by `configured_connection`, under the reader's thread cap, memory limit and
+    spill directory.
 
     Args:
         emit: The open (read-only) emit; queried via Emit.query_typed.
@@ -57,6 +91,8 @@ def write_duckdb(
         over its parts; 0 for an empty table).
 
     Raises:
+        RuntimeEnvironmentError: A FABULEXA_FORGE_DUCKDB_* variable carries a
+            value the reader refuses.
         ExportRuntimeError: DuckDB creation or table load fails — including
             a declared-constraint violation, reported naming the table.
         ValueError: `keys` names a table absent from `queries`.
@@ -67,17 +103,11 @@ def write_duckdb(
             f"write_duckdb: keys names table(s) absent from queries: {sorted(unknown)}"
         )
 
-    import duckdb
-
-    try:
-        out_conn = duckdb.connect(str(output_path))
-    except Exception as exc:
-        raise ExportRuntimeError(
-            f"failed to open output DuckDB at {output_path}: {exc}"
-        ) from exc
-
     written: dict[str, WrittenRelation] = {}
-    try:
+    with ExitStack() as stack:
+        out_conn = enter_configured_file(
+            stack, output_path, "output", ExportRuntimeError
+        )
         for table_name, parts in queries.items():
             try:
                 written[table_name] = _create_from_parts(
@@ -87,8 +117,6 @@ def write_duckdb(
                 raise ExportRuntimeError(
                     f"failed to write table '{table_name}' to {output_path}: {exc}"
                 ) from exc
-    finally:
-        out_conn.close()
 
     return written
 
@@ -356,7 +384,8 @@ def write_duckdb_window(
     fingerprint=None is the explicit-range path: the file is a pure
     rendering — no _export_meta, no _export_windows row (the driver has
     already guaranteed a fresh output_path). _export_windows.window_index
-    is therefore always non-NULL.
+    is therefore always non-NULL. The file is opened by `configured_connection`,
+    under the reader's thread cap, memory limit and spill directory.
 
     Args:
         emit: The open (read-only) emit, queried via Emit.query_typed.
@@ -372,20 +401,16 @@ def write_duckdb_window(
         written this window, and its column types).
 
     Raises:
+        RuntimeEnvironmentError: A FABULEXA_FORGE_DUCKDB_* variable carries a
+            value the reader refuses.
         ExportRuntimeError: Connection, write, or commit failure (after
             rollback).
     """
-    import duckdb
-
-    try:
-        conn = duckdb.connect(str(output_path))
-    except Exception as exc:
-        raise ExportRuntimeError(
-            f"failed to open warehouse DuckDB at {output_path}: {exc}"
-        ) from exc
-
     written_relations: dict[str, WrittenRelation] = {}
-    try:
+    with ExitStack() as stack:
+        conn = enter_configured_file(
+            stack, output_path, "warehouse", ExportRuntimeError
+        )
         conn.begin()
         try:
             if fingerprint is not None:
@@ -418,7 +443,5 @@ def write_duckdb_window(
             ) from exc
 
         conn.commit()
-    finally:
-        conn.close()
 
     return written_relations

@@ -4,7 +4,8 @@
 # uv run fabulexa-forge export <corrupt_dir> docs/examples/security-logs/source.yaml <out>.duckdb --fmt duckdb
 #
 # Every count below was queried on, or written by `corrupt` over, the emit
-# built at composite 65e40fad5 (world security-logs, base format 20).
+# built at composite 65e40fad5 (world security-logs, base format 20), and
+# checked on fdd34de09: no row moved, and `corrupt` writes the same defects.
 #
 # Teaches: a SIEM's own data is dirty before any attacker touches it. At about
 #   1 % of each large table and a handful of rows of each small one, this

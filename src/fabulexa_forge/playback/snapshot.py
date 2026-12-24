@@ -15,7 +15,7 @@ Never imports exporters.* or config.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Iterator, cast
+from typing import TYPE_CHECKING, Iterator
 
 from fabulexa_forge.derivations.membership_events import (
     JOIN_INDEX_COLUMN,
@@ -27,7 +27,7 @@ from fabulexa_forge.derivations.membership_state_at import (
 )
 from fabulexa_forge.derivations.row_state_events import (
     RECORD_IDENTITY_COLUMNS,
-    build_record_id_repeat_sql,
+    record_id_repeats,
     resolve_stream_columns,
 )
 from fabulexa_forge.derivations.state_at import STATE_AT_COLUMNS, build_state_at_sql
@@ -195,8 +195,7 @@ def _record_state_order(
         The ORDER BY terms.
     """
     order = ('"created_sim_time"', '"record_id"')
-    repeats = emit.query(build_record_id_repeat_sql(fork_path, kind), ())
-    if cast(int, repeats[0][0]) == 0:
+    if not record_id_repeats(emit, fork_path, kind):
         return order
     return order + varchar_nulls_first_order(
         [name for name in columns if name not in ("created_sim_time", "record_id")]

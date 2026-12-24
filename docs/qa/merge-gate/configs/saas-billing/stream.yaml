@@ -67,7 +67,7 @@ streams:
       properties:
         - sku  # The product line this band prices.
         - ordinal  # Position of the band among its product line's bands, from 1 upward.
-        - from_units  # Usage in the billing period from which this band applies, this number included.
+        - from_units  # Usage in the billing period above which this band applies; the first band starts at 0 and includes it. It equals the to_units of the band below.
         - to_units  # Usage in the billing period up to which this band applies, this number included; empty for the top band.
         - rate  # Price per unit of usage inside this band, before the discount in the company's pct_of_list_rate. (USD)
     # A product line, with how it is charged: by usage, at the price of each usage band, or as a flat monthly fee.
@@ -85,14 +85,14 @@ streams:
       properties:
         - state__user_lifecycle  # Name of the last state the record entered in lifecycle 'user_lifecycle'; empty until the lifecycle first starts.
         - run__user_lifecycle  # How many times lifecycle 'user_lifecycle' has started for the record.
-        - company
+        - company  # The company that gave the user a seat.
         - status  # The stage the user is in. Its history shows when each stage began.
         - first_name  # User's given name.
         - last_name  # User's family name.
         - company_name  # Display name of the company the user belongs to.
         - company_domain  # Web domain of the company the user belongs to.
-        - email_convention  # Email local-part convention the user's company uses (e.g. first.last, flast).
-        - email  # User's work email address on their company's domain, following the company's email convention.
+        - email_convention  # Email local-part convention the user's company uses (e.g. first.last, firstlast).
+        - email  # User's work email address on their company's domain, following the company's email convention. No two users share an address.
         - job_title  # User's job title as recorded on the seat.
         - phone  # User's direct work phone number.
     # One event-shaped record of a decision a lifecycle made (a record step, a recurring behaviour's record, a select step with an output, or a recall step) — archival, immortal, never rewritten.

@@ -10,17 +10,16 @@
 | dim_fleet_host | 104 | 5 | 104 |
 | dim_host | 121 | 6 | 121 |
 | dim_server | 48 | 10 | 42 |
-| fact_host_approach_anytime | 437 | 5 | 121 |
-| fact_host_approach_burst | 3411 | 5 | 121 |
-| fact_host_approach_business_hours | 153 | 5 | 121 |
-| fact_host_dispatch | 242 | 5 | 121 |
-| fact_host_session_developer | 332260 | 5 | 121 |
-| fact_host_session_finance | 174181 | 5 | 121 |
-| fact_host_session_kiosk | 75372 | 5 | 121 |
-| fact_host_session_service_account | 128135 | 5 | 121 |
-| fact_host_weekend_developer | 17281 | 5 | 121 |
-| fact_host_weekend_finance | 13337 | 5 | 121 |
-| fact_host_weekend_kiosk | 13354 | 5 | 121 |
+| fact_host_approach_anytime | 437 | 4 | 121 |
+| fact_host_approach_burst | 3411 | 4 | 121 |
+| fact_host_approach_business_hours | 153 | 4 | 121 |
+| fact_host_session_developer | 332260 | 4 | 121 |
+| fact_host_session_finance | 174181 | 4 | 121 |
+| fact_host_session_kiosk | 75372 | 4 | 121 |
+| fact_host_session_service_account | 128135 | 4 | 121 |
+| fact_host_weekend_developer | 17281 | 4 | 121 |
+| fact_host_weekend_finance | 13337 | 4 | 121 |
+| fact_host_weekend_kiosk | 13354 | 4 | 121 |
 | fact_security_event | 438499 | 11 | 438499 |
 
 ## Signatures
@@ -33,8 +32,6 @@
 - fact_host_approach_business_hours.state: 79.1 % NULL
 - fact_host_approach_business_hours.left_at: 79.1 % NULL
 - fact_host_approach_business_hours: 153 rows over 121 distinct host_id
-- fact_host_dispatch.left_at: 50.0 % NULL
-- fact_host_dispatch: 242 rows over 121 distinct host_id
 - fact_host_session_developer: 332260 rows over 121 distinct host_id
 - fact_host_session_finance: 174181 rows over 121 distinct host_id
 - fact_host_session_kiosk: 75372 rows over 121 distinct host_id
@@ -57,10 +54,6 @@
 
 - state (VARCHAR): 79.1 %
 - left_at (TIMESTAMP): 79.1 %
-
-### fact_host_dispatch
-
-- left_at (TIMESTAMP): 50.0 %
 
 ### fact_security_event
 

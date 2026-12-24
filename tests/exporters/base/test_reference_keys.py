@@ -118,7 +118,9 @@ def _render(
 ) -> str:
     """Resolve the emit's runtime anchor and render `spec` at `horizon_ns`."""
     anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-    return build_base_render_sql(emit.sidecar, fork_path, spec, anchor, horizon_ns)
+    return build_base_render_sql(
+        emit.sidecar, fork_path, spec, anchor, horizon_ns, copied=True
+    )
 
 
 # ---------------------------------------------------------------------------

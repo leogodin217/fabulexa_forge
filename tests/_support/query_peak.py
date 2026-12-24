@@ -96,7 +96,9 @@ def measure_query_peak(
             """'{"SYSTEM_PEAK_BUFFER_MEMORY": "true"}'"""
         )
         for part in parts:
-            with store.reading(cast("duckdb.DuckDBPyConnection", profiled), part):
+            with store.reading(
+                cast("duckdb.DuckDBPyConnection", profiled), part, consumes=True
+            ):
                 rows += len(conn.execute(part).fetchall())
                 profiled.record()
     finally:

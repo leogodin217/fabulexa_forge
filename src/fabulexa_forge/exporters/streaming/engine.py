@@ -79,9 +79,9 @@ from fabulexa_forge.derivations.row_state_events import (
     TapeEndReconciliation,
     build_copy_rank_sql,
     build_copy_ranked_row_state_events_sql,
-    build_record_id_repeat_sql,
     build_records_row_ordinal_sql,
     build_row_state_events_sql,
+    record_id_repeats,
     resolve_stream_columns,
 )
 from fabulexa_forge.derivations.row_state_events import (
@@ -2526,8 +2526,7 @@ def _kind_stream_fold(
     created = () if stream.created_sim_time is None else (CREATED_COLUMN,)
     cells = (*surfaces, *created)
     fold = _build_stream_fold(sidecar, stream, resolution)
-    repeat = emit.query(build_record_id_repeat_sql(fork_path, kind), ())
-    if cast(int, repeat[0][0]) == 0:
+    if not record_id_repeats(emit, fork_path, kind):
         if not cells:
             return fold, "tie"
         cells_sql = _records_cells_sql(fork_path, kind, cells)
@@ -3157,7 +3156,6 @@ def _iter_kind_snapshot_events(
             ordered=False,
             record_identity=record_identity,
         )
-        repeat = emit.query(build_record_id_repeat_sql(fork_path, kind), ())
         selection = resolution.selection_by_stream[stream.name]
         sql = _compose_snapshot_query(
             state_sql,
@@ -3169,7 +3167,7 @@ def _iter_kind_snapshot_events(
             _snapshot_state_selected_sql(
                 sidecar, fork_path, kind, _stream_state(selection), at_sim_time
             ),
-            "after_image" if cast(int, repeat[0][0]) > 0 else None,
+            "after_image" if record_id_repeats(emit, fork_path, kind) else None,
         )
 
         reference_targets = kind_reference_targets(

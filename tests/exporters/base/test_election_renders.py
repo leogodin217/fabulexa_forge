@@ -92,7 +92,9 @@ def test_presentation_id_self_column_renders_elected_value_absorbs_standalone(
             emit.sidecar, None, discard_notice_sink, election=election
         )
         spec = plan.tables[0]
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, None, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, None, None, copied=True
+        )
         id_col = spec.column_renames["presentation_id"]
         key_col = spec.column_renames["record_index"]
         by_key = _select_columns(emit, sql, key_col, (id_col,))
@@ -115,7 +117,9 @@ def test_record_index_self_column_drops_id_slot_keeps_kind_key_only(
             emit.sidecar, None, discard_notice_sink, election=election
         )
         spec = plan.tables[0]
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, None, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, None, None, copied=True
+        )
         assert "record_id" not in spec.column_renames
         with pytest.raises(RunDatabaseError):
             emit.query(f'SELECT "id" FROM ({sql}) AS "_t"', ())
@@ -148,7 +152,9 @@ def test_uniform_presentation_id_edge_renders_target_codes_key_unaffected(
         )
         spec = next(t for t in plan.tables if t.kind == "actor")
         rk = next(r for r in spec.reference_keys if r.property_name == "lead_id")
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, None, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, None, None, copied=True
+        )
         id_col = spec.column_renames["record_id"]
         value_col = spec.column_renames.get("prop__lead_id", "prop__lead_id")
         key_col = spec.column_renames["ref_index__lead_id"]
@@ -169,7 +175,9 @@ def test_uniform_record_index_edge_drops_value_column(tmp_path: Path) -> None:
         )
         spec = next(t for t in plan.tables if t.kind == "actor")
         rk = next(r for r in spec.reference_keys if r.property_name == "lead_id")
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, None, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, None, None, copied=True
+        )
         assert rk.value_column_shipped is False
         with pytest.raises(RunDatabaseError):
             emit.query(f'SELECT "prop__lead_id" FROM ({sql}) AS "_t"', ())
@@ -199,7 +207,7 @@ def test_elected_edge_value_condition_table(tmp_path: Path) -> None:
         )
         spec = next(t for t in plan.tables if t.kind == "actor")
         sql = build_base_render_sql(
-            emit.sidecar, fork_path, spec, None, _MID_TAPE_HORIZON
+            emit.sidecar, fork_path, spec, None, _MID_TAPE_HORIZON, copied=True
         )
         id_col = spec.column_renames["record_id"]
         lead_col = spec.column_renames.get("prop__lead_id", "prop__lead_id")

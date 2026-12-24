@@ -12,6 +12,7 @@ set, § Determinism, canonical ordering, and the config fingerprint.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import random
 from typing import TYPE_CHECKING
@@ -47,10 +48,10 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from fabulexa_forge.config.models import CorruptConfig, CorruptOperation
-    from fabulexa_forge.corrupters.impact.drafts import AppliedOperation, DefectDraft
+    from fabulexa_forge.corrupters.impact.drafts import DefectDraft
     from fabulexa_forge.corrupters.manifest import DefectRecord
     from fabulexa_forge.reader.emit import Emit
-    from fabulexa_forge.reader.sidecar import OrphanKey
+    from fabulexa_forge.reader.sidecar import OrphanKey, Sidecar
 
 
 def _sidecar_sha256(emit: "Emit") -> str:
@@ -212,6 +213,66 @@ def _operation_rng(seed: int, index: int) -> "random.Random":
     return random.Random(f"{seed}:{index}")
 
 
+def _apply_operation(
+    state: CorruptState,
+    operation: "CorruptOperation",
+    index: int,
+    seed: int,
+    *,
+    fork_path: str,
+    sidecar: "Sidecar",
+    slice_at: int,
+) -> tuple[OperationOutcome, tuple["DefectDraft", ...]]:
+    """Apply one operation to `state` and resolve its impacts.
+
+    The operation-start tables the operation replaced (`AppliedOperation.before`)
+    are read by `resolve_impacts` alone and are released on return: what the
+    engine keeps per operation is its outcome and drafts, never a table, so the
+    tables held across a run do not grow with the number of operations.
+
+    Args:
+        state: The working set, mutated in place.
+        operation: The operation to apply.
+        index: Its 0-based position in the config (its rule label and RNG
+            sub-stream).
+        seed: The config's master seed.
+        fork_path: The sole branch's fork_path.
+        sidecar: The source sidecar.
+        slice_at: The sole branch's slice_at.
+
+    Returns:
+        The operation's outcome, its defects not yet given orphan keys, and its
+        drafts in draft order.
+    """
+    handler = CORRUPTER_REGISTRY[operation.kind]
+    applied = handler.apply(
+        state,
+        operation,
+        _resolve_rule(operation, index),
+        _operation_rng(seed, index),
+        fork_path,
+        sidecar,
+    )
+    defects = resolve_impacts(
+        ResolutionScope(
+            before=applied.before,
+            state=state,
+            drafts=applied.drafts,
+            sidecar=sidecar,
+            fork_path=fork_path,
+            slice_at=slice_at,
+        )
+    )
+    outcome = OperationOutcome(
+        kind=applied.kind,
+        tables=applied.tables,
+        units_selected=applied.units_selected,
+        units_affected=applied.units_affected,
+        defects=defects,
+    )
+    return outcome, applied.drafts
+
+
 def corrupt_emit(
     emit: "Emit", config: "CorruptConfig", out_dir: "Path"
 ) -> CorruptReport:
@@ -301,26 +362,20 @@ def corrupt_emit(
     fingerprint = fingerprint_config(config)
     state = _materialize_state(emit)
 
-    resolved: list[tuple[AppliedOperation, tuple[DefectRecord, ...]]] = []
+    resolved: list[tuple[OperationOutcome, tuple[DefectDraft, ...]]] = []
     try:
         for index, operation in enumerate(config.operations):
-            rule = _resolve_rule(operation, index)
-            rng = _operation_rng(config.seed, index)
-            handler = CORRUPTER_REGISTRY[operation.kind]
-            applied = handler.apply(
-                state, operation, rule, rng, fork_path, emit.sidecar
-            )
-            defects = resolve_impacts(
-                ResolutionScope(
-                    before=applied.before,
-                    state=state,
-                    drafts=applied.drafts,
-                    sidecar=emit.sidecar,
+            resolved.append(
+                _apply_operation(
+                    state,
+                    operation,
+                    index,
+                    config.seed,
                     fork_path=fork_path,
+                    sidecar=emit.sidecar,
                     slice_at=slice_at,
                 )
             )
-            resolved.append((applied, defects))
 
         orphans = state.run_orphan_keys()
         write_base_emit(
@@ -338,17 +393,9 @@ def corrupt_emit(
     orphan_models = _orphan_key_models((*earlier_orphans.values(), *orphans))
     outcomes: list[OperationOutcome] = []
     records: list[DefectRecord] = []
-    for applied, defects in resolved:
-        attached = _attach_orphan_keys(applied.drafts, defects, orphan_models)
-        outcomes.append(
-            OperationOutcome(
-                kind=applied.kind,
-                tables=applied.tables,
-                units_selected=applied.units_selected,
-                units_affected=applied.units_affected,
-                defects=attached,
-            )
-        )
+    for outcome, drafts in resolved:
+        attached = _attach_orphan_keys(drafts, outcome.defects, orphan_models)
+        outcomes.append(dataclasses.replace(outcome, defects=attached))
         records.extend(attached)
 
     source = DefectSource(

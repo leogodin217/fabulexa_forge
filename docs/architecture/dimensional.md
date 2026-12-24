@@ -38,7 +38,7 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
           FK   → labeled-edge pathfind { reference | membership | value }, closed over the destination's population
           col  → projection | dim FK | correlation key | derived | NULL-pad
                      │
-                     ▼  writers (CSV | DuckDB — both via Emit.query_typed)
+                     ▼  writers (CSV via Emit.query_typed_batches | DuckDB via Emit.query_typed)
               dim_* + fact_*  (typed columns, SCD-2)
 ```
 
@@ -57,12 +57,12 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
 | [`exporters/dimensional/fk.py`](../../src/fabulexa_forge/exporters/dimensional/fk.py) | `build_fk_expr` — the labeled-edge pathfind, composing the reference-path and membership-edge derivations; `build_value_fk_expr` / `value_fk_hops` — the `via: value` edge; `find_membership_table` (delegating to the reader's membership locator) / `check_member_kind_declared` — the static member-kind check |
 | [`exporters/dimensional/populations.py`](../../src/fabulexa_forge/exporters/dimensional/populations.py) | `fk_destination_population_sql` — the population an FK closes over; `state_selected_sql` / `owner_selected_sql` — the `state` and owner-key narrowings a grain and its population share; `resolve_fk_surface` — the edge's elected identity surface |
 | [`exporters/dimensional/columns.py`](../../src/fabulexa_forge/exporters/dimensional/columns.py) | `build_column_expr` — the seven column source modes; `render_date_ref_expr` — the `date_ref` mode over the bare temporal and declared-parse renderers |
-| [`exporters/date_dimension.py`](../../src/fabulexa_forge/exporters/date_dimension.py) | `compile_date_dimension_spec`, `check_date_refs_in_range` — the generated calendar and the range guard, read by this mode, the incremental driver, and the shaped playback head alike ([`date-dimension.md`](date-dimension.md)) |
+| [`exporters/date_dimension.py`](../../src/fabulexa_forge/exporters/date_dimension.py) | `compile_date_dimension_spec`, `stage_guarded_specs`, `check_date_refs_in_range` — the generated calendar and the range guard, read by this mode, the incremental driver, and the shaped playback head alike ([`date-dimension.md`](date-dimension.md)) |
 | [`exporters/dimensional/lookup.py`](../../src/fabulexa_forge/exporters/dimensional/lookup.py) | `build_lookup_expr`, `check_lookup_temporal_safety` — the `lookup` mode (composing the reference-path derivation, terminal `prop__<property>`) and its type-1 temporal-safety business rule |
 | [`exporters/dimensional/validation.py`](../../src/fabulexa_forge/exporters/dimensional/validation.py) | The business rules run against the sidecar before any SQL is emitted |
 | [`exporters/dimensional/windowing.py`](../../src/fabulexa_forge/exporters/dimensional/windowing.py) | The one horizon-variance reading `KeyColumnsStable` and the delivery classifier share |
 | [`exporters/dimensional/init.py`](../../src/fabulexa_forge/exporters/dimensional/init.py) | `generate_init_config` — the candidate-config proposer over the type, lifecycle and engine-kind registries |
-| [`writers/duckdb.py`](../../src/fabulexa_forge/writers/duckdb.py), [`writers/csv.py`](../../src/fabulexa_forge/writers/csv.py) | The two output adapters; both read input through `Emit.query_typed` |
+| [`writers/duckdb.py`](../../src/fabulexa_forge/writers/duckdb.py), [`writers/csv.py`](../../src/fabulexa_forge/writers/csv.py) | The two output adapters; the DuckDB writer reads input through `Emit.query_typed`, the CSV writer through its batched form `Emit.query_typed_batches` ([`writers.md`](writers.md)) |
 | [`errors.py`](../../src/fabulexa_forge/errors.py) | The export-pipeline error hierarchy (`ExporterError` → `ConfigError` / `ExportError` / `ExportRuntimeError`) |
 
 ## Boundary
@@ -100,7 +100,7 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
   through `Emit`. The engine **names no base table in SQL it authors** — it composes
   the reader's faithful-read builders and the derivations layer's interpretive
   relations (§ Composition) and applies a representation step over them. The writers
-  materialize each `QuerySpec` through `Emit.query_typed` — never a raw connection —
+  read each `QuerySpec` through `Emit.query_typed` or `Emit.query_typed_batches` — never a raw connection —
   and own only their *output* target.
 - **Forbidden imports.** No dependency on the bundle's producer; the vendored
   `contract/` is the only coupling.
@@ -459,11 +459,16 @@ References read per version as follows:
 | `ref_index__<name>` or `ref_kind__<name>` whose sibling is tracked | refused (`Scd2TrackedSiblingRefused`): history carries no per-version value for it, and a per-record read would stamp the slice value on every version |
 | `ref_index__<name>` or `ref_kind__<name>` whose sibling is untracked | per record, as any untracked source |
 
-The history grains present `history.value` as text, a zoned value printed in the export's zone
-([`declared-types.md`](declared-types.md) § One zone for a zoned value) — for a tracked any-kind
-reference that is the contract's `<kind>:<id>` form, on both grains alike; the id
-split is a representation step over the versioned relation, so the derivation keeps
-one output for every consumer.
+The history grains present `history.value` as its property's declared type
+(`read_history_value`): a BIGINT property's `value` is a `BIGINT`, a DOUBLE one's a `DOUBLE`,
+and a text the type cannot hold is `NULL`, counted by a `history-value-uncastable` notice for
+each column that carries it ([`declared-types.md`](declared-types.md) § Reading a `history`
+value). On a clean bundle a BIGINT's and a DOUBLE's CSV cell is the producer's text byte for
+byte; every other type prints as its records cell does (a BOOLEAN `True`, a zoned value in the
+export's zone). The grain keeps the text beside the typed value, never as an output column, for
+the count and the same-instant tie order. A tracked any-kind reference is `VARCHAR`, so it is
+the contract's `<kind>:<id>` form, on both grains alike; the id split is a representation step
+over the versioned relation, so the derivation keeps one output for every consumer.
 
 `fk`, `correlation`, `derived: ordinal`, and `derived: elapsed` are refused
 (`Scd2ColumnModeSupported`, § Validation Rules), as is `lookup`
@@ -899,11 +904,11 @@ as `value_map.from` does, and the resolved column must carry a declared
 VARCHAR type — the sidecar type for `prop__` columns, the element-schema
 type for a membership grain's `elem__` fields; a column with no declared
 type behind it (a structural column, a virtual column, a grain constant) is
-refused as non-VARCHAR (`DateParseSourceColumn`, § Validation Rules). On the
-`history_interval` grain, `value` participates under the same rule with no
-special case: it is an ordinary projectable-surface column whose declared
-type is the sidecar `history` table's `value` column type, the same type
-authority `value_map`'s literal typing already reads. The full election
+refused as non-VARCHAR (`DateParseSourceColumn`, § Validation Rules). On a
+history grain `value`'s declared type is its property's, the type the grain
+reads it in, and the same type `value_map`'s literal typing reads: a
+`date_parse` or a `json_keys` over it needs a VARCHAR property, a `decimal` a
+DOUBLE one. The full election
 vocabulary, the anchor requirement, and the declared-parse contract — its
 closed directive vocabulary and the denoted type derived from it — are
 [`temporal-elections.md`](temporal-elections.md)'s.
@@ -1181,7 +1186,7 @@ network is consulted. Per grain:
 |---|---|
 | `records` (type-1 dim, fact) | `(record_id, row_ordinal)`, then each `via: membership` FK edge's `join_index` (the member's first join) in column order, so an owner's several members read in first-join order with any number of fan-out FKs |
 | `records`, `scd: type2` | `(record_id, version_start, tie_ordinal, row_ordinal)` (§ SCD-2 wide reconstruction) |
-| `history_point` | `(record_id, sim_time)`, then `CAST(value AS VARCHAR)` descending with `NULL`s first (the same-instant tie order); the relation's other three columns (`fork_path`, `kind`, `property`) are constant within the grain |
+| `history_point` | `(record_id, sim_time)`, then the value's `history` text descending with `NULL`s first (the same-instant tie order; two unreadable texts, both `NULL` as the type, keep their own order); the relation's other three columns (`fork_path`, `kind`, `property`) are constant within the grain |
 | `history_interval` | `(record_id, version_start, tie_ordinal)` |
 | `journey` | lifecycle-major: the lifecycle's position in `types[T].lifecycles`, then `record_id`, `run`, the raw entered `sim_time`; then `lead_sim_time` ascending with `NULL`s last and `state` ascending with `NULL`s first, which order only a corrupted bundle's tie |
 | `membership` | `(record_id, join_index)`, then every remaining membership column of the grain relation in sidecar order, ascending, `NULL`s first |
@@ -1200,7 +1205,8 @@ time and appends: the writers, the incremental driver and its window delta, shap
 playback, the `reference-unrenderable` count, the date-range guard. One query over all
 the parts makes DuckDB hold every lifecycle's interval operators at once: on a fixture,
 nine lifecycles in one query peaked at about six times one lifecycle's. Run in parts, the
-nhs dimensional export peaks at 0.41 GiB in 6.9 s (THP `madvise`).
+nhs dimensional export peaks at 0.39 GiB in 4.3 s (forge `ed6a2f8f`, emit `65e40fad5`,
+THP `madvise`).
 
 A membership grain row's identity is `(record_id, join_index)` — the contract's row
 key on the sole branch. `join_index` numbers each owning record's rows densely in join
@@ -1695,7 +1701,7 @@ a non-zero exit.
    corrupter recorded in `base.json`, never a key the export invents.
 3. **Reader-first.** Every table and column fact flows from the `Sidecar`; the engine
    hard-codes no column list, opens `run.duckdb` only through `Emit`, and the writers
-   read input only through `Emit.query_typed`.
+   read input only through `Emit.query_typed` and `Emit.query_typed_batches`.
 4. **Every declared table is emitted.** A grain that resolves to zero rows yields an
    empty *typed* table (DuckDB) or a header-only file (CSV), never a dropped table —
    so the declared star schema is always present downstream. Both writers obey this
@@ -1883,8 +1889,10 @@ always receives a validated `Literal["csv","duckdb"]`.
   ran (on nhs, 123,848 of 311,149 intervals) and put `WHERE state IS NOT NULL` on every
   query. The span stays reachable: it runs from the record's creation to its first
   journey row, and `history_interval` over the state keeps it as a row.
-- **A journey key names the raw instant.** A rendered wall clock is not injective: it
-  truncates to the microsecond and repeats across a DST fall-back.
+- **A proposed journey key names the raw instant.** A rendered wall clock is not
+  injective: it truncates to the microsecond and repeats across a DST fall-back. A
+  published config ships no raw instant: it keys on the rendered start once that is shown
+  unique on its data, else on an `ordinal`.
 - **Journey rows are lifecycle-major** because the table is built one lifecycle at a
   time (§ Determinism and ordering). Record-major order would need every lifecycle's
   intervals in one query, or staged through a scratch database by every executor. A
@@ -2064,8 +2072,8 @@ always receives a validated `Literal["csv","duckdb"]`.
   (DuckDB) or header-only file (CSV), uniform across both writers. "Skip empties" would
   make the two writers' table sets diverge for the same config and would surprise an
   author whose `where` names a declared value the run did not produce; the
-  uniform rule falls out for free because a zero-row `Emit.query_typed` result still
-  carries its typed schema.
+  uniform rule falls out for free because a zero-row typed read (`Emit.query_typed`,
+  `Emit.query_typed_batches`) still carries its typed schema.
 - **`lookup` projects an attribute *value*; `fk` projects a *key*.** A history- or
   membership-grain fact carries the changed or owner record's `record_id` but none of
   its other scalar properties, and `from:` reads only the grain's own surface. `fk:`

@@ -10,7 +10,7 @@ people and its customers are invented; the cities are real.
 A table here is what an application keeps: each customer, order, bill, case or
 job once, as it stands now, under its `id`. A column ending in `_id` holds the
 `id` of a row in another table. How things came to stand as they do is in one
-more table, `versions`: one row for every change of anything that changes, with
+more table, `versions`: one row for every change of most things that change, with
 the old value and the new.
 
 It is the raw material of a warehouse. Start with one customer: take an `id` from
@@ -78,18 +78,22 @@ Result:
   | 08:45 | update | 4 | 8950 | 11050 |
   | 08:53 | update | 5 | 11050 | 14650 |
   | 09:01 | update | 6 | 14650 | 21050 |
-- **A quote still being written** has 2025-10-01 00:00 in `quotes.valid_until`, a place
-  held open: the real date comes as it is sent.
+- **A quote still being written** has 2025-10-01 00:00 in `valid_until`, a place
+  held open: every quote's `create` row in `versions` carries it, and the real date
+  comes with the update that sends the quote. No quote in `quotes` is still being
+  written at the end of the data.
 - **An update that says nothing about a column** leaves the column out of
   `versions.changes`. To know a column on a given day, take the last row up to then that names it.
 - **Some tables never change** once a row is written (`invoice_lines`, `statements`,
   `credit_notes`, `visits`, `payslips` and the like). They are not in `versions`; their own
-  dates say when they came.
+  dates say when they came. Nor are `absences`, `overtime`, `conversations`,
+  `conversation_members`, `places`, `rosters`, `roster_places` and `shifts`, which do
+  change: `updated_at` says when a row last did.
 - **Amounts are whole cents**, in columns ending in `_cents`. Lengths of time end in
   `_ns` and are nanoseconds: a day is 86,400,000,000,000. Times are Portland's
   own, and the clock changes on 2025-11-02, 2026-03-08 and 2026-11-01.
 - **`shifts` holds the finance calendar too**: the paydays, the sending of reminders and the month
-  ends are rows of it, under the `shift_patterns` that have no `turn`.
+  ends are rows of it, under the `shift_patterns` that have no `shift_type`.
 - **`old_site_cards`** is what was copied from the system before this one, on
   2025-10-01. Everything that names a card was there before that day.
 

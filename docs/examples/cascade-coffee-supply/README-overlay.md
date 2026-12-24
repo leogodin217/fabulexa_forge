@@ -121,7 +121,10 @@ Questions to try, two for each level. None of the answers is on this page.
 
 - A `dim_` table has one row for a **thing**: a customer, a product, and also
   an order, a bill, a case or a job, as it stands at the end of the data. The
-  facts point at it by its key.
+  facts point at it by its key. Many warehouses would call orders, invoices,
+  payments and quotes facts; here they are dimensions because a `dim_` table
+  has one row a thing, and each of them is one thing whose status changes,
+  with its lines, steps and payments in the facts that point at it.
 - A `fact_` table has one row for something that **happened** to those things:
   a line, a payment to a bill, a visit, a shift.
 - `dim_product_price`, `dim_account_terms` and `dim_policy` keep **versions**: one row for each
@@ -129,12 +132,16 @@ Questions to try, two for each level. None of the answers is on this page.
 - A table ending in `_status` or `_stage` is a **process**: one row for each
   step of each order, case or job, `began_at` to `ended_at`.
 - `_cents` is money in whole cents. `_at`, `_from` and `_to` are Portland
-  local time. `_date_key` joins `dim_date.date_key`. `_ns` is a length of time in
+  local time, without a zone, so the difference of two of them is an hour off
+  when a change of the clock falls between: for 3,676 of the 18,392 bills,
+  `dim_invoice.due_at` less `issued_at` is an hour more or less than the
+  customer's terms (30 days reads 29 days 23 hours across November's change).
+  `_date_key` joins `dim_date.date_key`. `_ns` is a length of time in
   nanoseconds.
 
 ### Reading a process
 
-An order goes through a dozen steps or more, over weeks or months. Here is one that
+An order goes through ten steps or more, over weeks or months. Here is one that
 went in two boxes, because part of it was out of stock:
 
 ```sql
@@ -201,8 +208,8 @@ Result:
 The funnel, the bills, the cases, the jobs, the machines and the boxes have the same
 kind of table, and it reads the same way.
 
-A repair crosses four departments. This follows one from the customer's call
-to the part that was fitted:
+A repair crosses two departments, support and field service. This follows one from
+the customer's call to the part that was fitted:
 
 ```sql
 -- on the dimensional.yaml export
@@ -217,7 +224,7 @@ JOIN fact_visit v ON v.work_order_id = w.work_order_id
 JOIN dim_employee e ON e.employee_id = v.technician_id
 LEFT JOIN fact_part_used u ON u.work_order_id = w.work_order_id AND v.outcome = 'done'
 LEFT JOIN dim_product p ON p.product_id = u.product_id
-WHERE c.case_id = 'CS-031407'
+WHERE c.case_id = 'CS-031381'
 ORDER BY v.visit_number;
 ```
 
@@ -225,13 +232,14 @@ Result:
 
 | case_id | customer | machine | visit | technician | outcome | part |
 |---|---|---|---:|---|---|---|
-| CS-031407 | Cherry Ladder Bakery | Stillbrook S3 triple system with prefilter | 1 | Lacey Burkholder | part_needed | NULL |
-| CS-031407 | Cherry Ladder Bakery | Stillbrook S3 triple system with prefilter | 2 | Gus Andreasen | done | Replacement filter cartridge for S series heads |
+| CS-031381 | Basalt & Bean | Dunmere Works two-group | 1 | Carmen Villasenor | part_needed | NULL |
+| CS-031381 | Basalt & Bean | Dunmere Works two-group | 2 | Nate Ostrander | done | Group head gasket, 8.5 mm |
 
 ### When a value is emptied
 
-Most columns here fill up and stay filled. Three facts of this company end, and
-the data says so by emptying the value again:
+Most columns here fill up and stay filled. Two facts of this company end, and the
+data says so by emptying the value again. A third is empty from the start, on an
+order placed while its customer has no representative:
 
 - **A customer without a representative.** When a representative leaves, their
   customers have nobody until a colleague takes them over, usually some two and a
@@ -292,7 +300,7 @@ Result:
 | query | without_a_representative |
 |---|---:|
 | arg_max | 0 |
-| the period that has not ended | 12 |
+| the period that has not ended | 10 |
 
 **2. An `ASOF` join, on an older DuckDB.** At noon on Saturday 2026-09-12 nobody
 looked after customer C-1559. DuckDB 1.3 answers with the old representative when the table
@@ -342,7 +350,7 @@ Result:
 
 | periods_too_long | days_too_many |
 |---:|---:|
-| 133 | 390 |
+| 134 | 392 |
 
 **4. Going through the customer for the representative of an order.**
 `dim_account.sales_rep_id` is who looks after the customer now. For a closed account that is
@@ -361,7 +369,7 @@ Result:
 
 | nobody_by_the_customer | nobody_by_the_order | somebody_else |
 |---:|---:|---:|
-| 252 | 20 | 2,566 |
+| 227 | 20 | 2,586 |
 
 **5. An inner join to the representative.** It drops the orders without
 one, and the lines of the report no longer add up to its total. Keep a line for
@@ -431,7 +439,7 @@ most of them apart, and the list of planted mistakes the rest.
 
   | picked_orders | with_a_wait | average_of_the_waits | average_of_the_orders |
   |---:|---:|---:|---:|
-  | 18,138 | 10,873 | 5.7 | 3.4 |
+  | 18,162 | 10,912 | 5.7 | 3.4 |
 - **Three processes in one table.** `fact_invoice_status` follows every bill
   three times: the money (`collection`), its age (`aging`) and the reminders
   (`dunning`). Without `WHERE process = ...` every bill counts three times:
@@ -448,9 +456,9 @@ most of them apart, and the list of planted mistakes the rest.
 
   | process | status_rows | bills |
   |---|---:|---:|
-  | aging | 42,351 | 18,368 |
-  | collection | 90,457 | 18,368 |
-  | dunning | 61,415 | 18,368 |
+  | aging | 42,394 | 18,392 |
+  | collection | 90,553 | 18,392 |
+  | dunning | 61,458 | 18,392 |
 - **A step can come more than once.** A customer who wants something else gets a
   new quote, so the funnel counts opportunities, not rows:
 
@@ -486,7 +494,7 @@ most of them apart, and the list of planted mistakes the rest.
 
   | orders | on_the_key_alone | with_the_version_of_the_day |
   |---:|---:|---:|
-  | 18,219 | 20,286 | 18,219 |
+  | 18,243 | 20,310 | 18,243 |
 
   The same goes for `dim_policy`: judge a case or a bill by the policy that stood
   that day, not by the one that stands now. A target in it is a length of time and
@@ -510,7 +518,7 @@ most of them apart, and the list of planted mistakes the rest.
 
   | paid | counted_again | applied |
   |---:|---:|---:|
-  | 9,611,809 | 19,526,689 | 9,611,809 |
+  | 9,618,597.5 | 19,532,260.5 | 9,618,597.5 |
 
   The same happens with `dim_order.amount_cents` behind a join to
   `fact_order_line`: there, add up `line_amount_cents`.
@@ -550,11 +558,11 @@ most of them apart, and the list of planted mistakes the rest.
 
   | carried_over | bills | amount |
   |---|---:|---:|
-  | false | 18,106 | 11,168,717.5 |
+  | false | 18,130 | 11,178,725 |
   | true | 262 | 144,786.5 |
 - **An amount here is the settled one.** A customer whose order is too small for
-  free delivery may add something to it: one order in five grows in its first
-  hour, before anything is picked. These tables have what each order came
+  free delivery may add something to it: one order in eight grows this way in its
+  first hour, before anything is picked. These tables have what each order came
   to. The systems this warehouse is filled from recorded the steps as well.
 - **One table, two meanings.** `dim_product` has two keys to
   `dim_product_category`, `dim_support_case` three to `dim_employee`, and `dim_employee` and `dim_place` point at

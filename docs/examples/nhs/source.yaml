@@ -12,9 +12,10 @@
 # composite 4a284c048 (base format 19), its ATLAS.md and the export-config
 # skill. Every count below was queried on that emit (row_census, or run.duckdb
 # opened read-only).
-# Counts checked on composite 65e40fad5 (base format 20): no row moved.
+# Counts checked on composite fdd34de09 (base format 20): rows moved (composite #221: the maternity stream, three obstetric consultants, one survey invitation per patient); the counts below are of that emit.
 #
-# The world (ATLAS.md): patients arrive in one stream, are routed by
+# The world (ATLAS.md): patients arrive in two streams (maternity patients on
+# one of their own), are routed by
 # patient_intake, and run up to nine lifecycles on the patient (A&E, inpatient
 # spell, outpatient, diagnostics, cancer, surgery, post-discharge follow-up, the
 # Friends and Family Test). They compete for consultants and ward beds (unit
@@ -53,11 +54,11 @@
 #   their versions sources) because engine__queue is commented out there.
 #   specialty_queues ships, so both ignores are gone and the reference joins.
 #
-# Tables (rows on the 4a284c048 emit)
+# Tables (rows on the fdd34de09 emit)
 # -----------------------------------
-#   patients                  15,481  records__patient; 84 deactivated (died in
+#   patients                  15,359  records__patient; 76 deactivated (died in
 #                                     hospital: inpatient_spell.deceased)
-#   consultants                   30  records__consultant
+#   consultants                   33  records__consultant
 #   wards                         10  records__ward
 #   theatres                       5  records__theatre
 #   diagnostic_tests              12  records__diagnostic
@@ -66,14 +67,14 @@
 #   outpatient_clinics             5  records__outpatient_clinic
 #   cancer_clinics                 5  records__cancer_clinic
 #   operating_lists                5  records__operating_list
-#   specialty_queues              11  records__engine__queue
-#   clinical_events          119,968  records__engine__decision
-#   clinical_event_resources  21,342  engine__decision.bindings (18,362 events)
-#   appointments               9,668  records__engine__booking
-#   consultant_assignments    12,979  consultant.capacity__holders
-#   ward_stays                 2,864  ward.capacity__holders
-#   specialty_queue_waits         52  engine__queue.waiters
-#   versions                 249,068  the audit log (below)
+#   specialty_queues              12  records__engine__queue
+#   clinical_events          119,757  records__engine__decision
+#   clinical_event_resources  21,844  engine__decision.bindings (18,798 events)
+#   appointments               9,580  records__engine__booking
+#   consultant_assignments    13,130  consultant.capacity__holders
+#   ward_stays                 2,843  ward.capacity__holders
+#   specialty_queue_waits         42  engine__queue.waiters
+#   versions                 245,212  the audit log (below)
 #
 # - patients: the register. The pathway flags the simulation pre-rolls at
 #   arrival (admission_disposition, diagnostic_required,
@@ -81,18 +82,18 @@
 #   surgical_indicated, procedure_code) are the simulation's dice, not trust
 #   records, and fft_invited is the survey's re-invite guard: ignored, here and
 #   in the audit log (the warehouse leaves the same columns off dim_patient).
-#   Each lifecycle shows as state__<pathway> (the patient's current state on it,
-#   NULL until it first starts) and run__<pathway> (how many times it started:
-#   the current episode number). entered__<pathway> is slice_only: source omits
+#   Each lifecycle shows as <pathway>_status (the patient's current state on it,
+#   NULL until it first starts) and <pathway>_count (how many times it started:
+#   the current pathway_number). entered__<pathway> is slice_only: source omits
 #   it with a notice.
 # - consultants: capacity__units is case_capacity and capacity__allocated
-#   active_cases (how many patients the consultant carries now; its 25,778
+#   active_cases (how many patients the consultant carries now; its 26,014
 #   changes are in the audit log); specialty_queue_id is the queue the
 #   consultant's specialty shares.
 # - wards: the ward's beds are its capacity. capacity__units equals
 #   total_beds on every ward, so it is ignored (here and in the audit log) and
 #   total_beds is the one bed count; capacity__allocated is occupied_beds (how
-#   many beds are taken now; its 5,380 changes are in the audit log), never
+#   many beds are taken now; its 5,317 changes are in the audit log), never
 #   above total_beds. specialty_queue_id is the bed queue of the ward's
 #   specialty.
 # - theatres, diagnostic_tests, procedures, medications: catalogues, default
@@ -100,79 +101,90 @@
 # - outpatient_clinics, cancer_clinics, operating_lists: one diary per
 #   specialty. The booking__ settings are the diary's: slot interval and
 #   horizon in nanoseconds, the allocation discipline, and next_opening_at (the
-#   booking cursor, which moves once per booking: the audit log holds each
-#   move). working_window and min_lead_ns are NULL on every row (24/7
+#   booking cursor, which moves once per booking, and once more on each
+#   diary when respiratory medicine's extra sessions begin: the audit log
+#   holds each move). working_window and min_lead_ns are NULL on every row (24/7
 #   diaries, no minimum lead): faithful, not filled.
-# - specialty_queues: one per consultant specialty (6) and one per ward
-#   specialty (5); serves says which (consultant or ward), main_specialty
-#   whose, discipline is priority and on_full queue on every row.
+# - specialty_queues: one per consultant specialty (7, obstetrics'
+#   501 among them) and one per ward specialty (5); waiting_for says which (consultant or ward), main_specialty
+#   whose, priority_rule is priority on every row. on_full (queue on every
+#   row: a request that finds nobody free waits) is not shipped.
 # - clinical_events: one immutable row per decision a pathway made: id, when
 #   (occurred_at), whose (patient_id), which pathway (the lifecycle name),
-#   which episode of it (episode_number, the lifecycle's run), and event_type
-#   (the decision type, 30 of them). Rows per pathway: ed_attendance 34,513,
-#   patient_intake 17,496, inpatient_spell 16,716, diagnostic_request 15,959,
-#   outpatient_pathway 10,828, surgical_pathway 10,578, cancer_pathway 8,780,
-#   post_discharge_followup 2,760, fft_survey 2,338. waiting_list_deterioration
+#   which pass through it (pathway_number, the lifecycle's run), and event_type
+#   (the decision type, 30 of them). Rows per pathway: ed_attendance 34,159,
+#   patient_intake 17,333, inpatient_spell 16,622, diagnostic_request 15,872,
+#   surgical_pathway 11,108, outpatient_pathway 10,777, cancer_pathway 9,285,
+#   post_discharge_followup 2,735, fft_survey 1,866 (one invitation per
+#   invited patient). waiting_list_deterioration
 #   fires on three pathways; `pathway` says which. Dropped: subject's kind
 #   (patient on every row), context (on every row only {"stage": ...}, the
 #   pathway state the audit log already records), and active / deactivated_at
 #   / updated_at (an event is never changed or deactivated).
 # - clinical_event_resources: the event -> resource junction, one row per
-#   binding: which test (dx_test 10,641), drug (admitted_meds 5,844, over
-#   2,864 events), procedure (surgery_procedure 3,371) or theatre
-#   (surgery_theatre 1,486) an event used. A bed is not a binding: it is the
+#   binding: which test (dx_test 10,585), drug (admitted_meds 5,889, over
+#   2,843 events), procedure (surgery_procedure 3,623) or theatre
+#   (surgery_theatre 1,747) an event used. A bed is not a binding: it is the
 #   ward's capacity hold (ward_stays). resource_type names the table
 #   resource_id joins; role is the binding's role name. joined_at (the event's
 #   own time on every row), left_at (NULL on every row) and pick_index (equal
 #   to join_index on every row) are dropped.
 # - appointments: one row per booking: who (patient_id), which diary (book_id
-#   joins the table book_type names: outpatient_clinic 5,414, cancer_clinic
-#   2,375, operating_list 1,879), requested_at, appointment_at, status
-#   (attended 7,736, no_show 983, confirmed 949) and updated_at (when status
+#   joins the table book_type names: outpatient_clinic 5,364, cancer_clinic
+#   2,346, operating_list 1,870), requested_at, appointment_at, status
+#   (attended 8,389, no_show 1,012, confirmed 179) and updated_at (when status
 #   last changed). requested_at is created_sim_time (prop__requested_at equals
-#   it on every row). 949 confirmed appointments open after the horizon, up to
-#   2028-10-31: the tape ends before them. attended_at is slice_only (omitted);
+#   it on every row). 179 confirmed appointments open after the horizon, up to
+#   2026-07-07: the tape ends before them. attended_at is slice_only (omitted);
 #   rebooked_from and rebooked_to are NULL on every row (no diary cut its
 #   supply) and are dropped.
 # - consultant_assignments: one row per hold of a consultant: consultant_id,
-#   patient_id, assigned_at / released_at (NULL while held: 22 at the horizon,
-#   19 of them inpatient spells), priority (the patient's clinical priority,
-#   1-5) and assigned_by (the pathway step that seized the consultant:
-#   ed_attendance:arrived 8,629, inpatient_spell:admission_triage 2,864,
-#   surgical_pathway:surgery_day 1,486). Dropped: the holder's kind (patient on
+#   patient_id, assigned_at / released_at (NULL while held: 32 at the horizon,
+#   31 of them inpatient spells), priority (the patient's clinical priority,
+#   1-5) and allocation_reason (the pathway step that took the consultant:
+#   ed_attendance:arrived 8,540, inpatient_spell:admission_triage 2,843,
+#   surgical_pathway:surgery_day 1,747). Dropped: the holder's kind (patient on
 #   every row), slots_held (1 on every row), granted_at (equal to assigned_at
 #   on every row), on_preempted_rule (NULL on every row).
 # - ward_stays: the bed board, one row per bed held: ward_id, patient_id,
-#   assigned_at / left_at (discharge or death; NULL while in the bed: 19 at the
-#   horizon) and priority (1-5). One per admitted spell (2,864 admissions).
+#   assigned_at / left_at (discharge or death; NULL while in the bed: 31 at the
+#   horizon) and priority (1-5). One per admitted spell (2,843 admissions).
 #   Dropped as on consultant_assignments, plus claim (the bed step,
 #   inpatient_spell:awaiting_bed:take_bed, on every row).
-# - specialty_queue_waits: one row per wait, 52 over three years and none open
-#   at the horizon: 45 for a consultant (specialty 300) and 7 for a bed
-#   (specialty 340). assigned_by is the step the promotion resumes, the same
+# - specialty_queue_waits: one row per wait, 42 over three years and none open
+#   at the horizon: 33 for a consultant (specialty 300) and 9 for a bed
+#   (specialty 340). allocation_reason is the step the promotion resumes, the same
 #   value as the assignment or stay it becomes; acquired_delay_ns is the
-#   delay the step adds after the grant (nonzero on the 32 admission waits,
-#   19 to 77 minutes). Dropped: the waiter's kind (patient on every row),
+#   delay the step adds after the grant (nonzero on the 23 admission waits,
+#   24 to 98 minutes). Dropped: the waiter's kind (patient on every row),
 #   the element's own enqueued_at (equal on every row to the join instant,
 #   which ships as enqueued_at), requested_count (1 on every row), eligible and
 #   on_preempted_rule (NULL on every row).
 # - versions: the audit log of tracked changes, create and update rows
-#   (a death is an update): patient 191,422 (15,481 + 175,941), consultant
-#   25,808 (30 + 25,778, every update an active_cases change), ward 5,390 (10 +
-#   5,380, every update an occupied_beds change), outpatient_clinic 5,419,
-#   cancer_clinic 2,380, operating_list 1,884 (5 creates each, then one cursor
-#   move per booking), appointment 16,765 (9,668 + 7,097; status only: the
+#   (a death is an update): patient 186,896 (15,359 + 171,537), consultant
+#   26,047 (33 + 26,014, every update an active_cases change), ward 5,327 (10 +
+#   5,317, every update an occupied_beds change), outpatient_clinic 5,370,
+#   cancer_clinic 2,352, operating_list 1,876 (5 creates each, then one cursor
+#   move per booking and one when the extra respiratory sessions begin:
+#   2023-04-01 on the cancer clinic and the operating list, 2023-08-01 on the
+#   outpatient clinic), appointment 17,344 (9,580 + 7,764; status only: the
 #   rest of an appointment is fixed at booking). Catalogues and queues have no
 #   tracked property and clinical events never change, so none is audited. Its
 #   changes keys use the tables' column names where a table renames one.
 #
 # Not shipped:
-#   - Empty collections (0 rows each): every diary's booking__free_list and
-#     booking__supply_modulations (outpatient_clinic, cancer_clinic,
-#     operating_list), engine__waiter.priority_map.
+#   - Empty collections (0 rows each): every diary's booking__free_list
+#     (outpatient_clinic, cancer_clinic, operating_list) and
+#     engine__waiter.priority_map.
+#   - booking__supply_modulations (1 row on each diary): respiratory
+#     medicine's (340) extra sessions, a supply factor from 2023-04-01 on
+#     its cancer clinic (1.82) and operating list (1.94) and from
+#     2023-08-01 on its outpatient clinic (1.14). The extract does not ship
+#     them; their start shows only as the diary's next_opening_at move in
+#     the audit log.
 #   - Empty kinds: engine__pairing (the world declares no match) and
 #     engine__waiter (no demand ever went unmet).
-#   - patient.roles__bound (38,562) and roles__output (1,486): the role
+#   - patient.roles__bound (38,613) and roles__output (1,747): the role
 #     bindings of each lifecycle run. Their edges overlap
 #     clinical_event_resources, consultant_assignments, ward_stays and
 #     appointments, but not their times: a binding opens when the run takes
@@ -216,12 +228,71 @@ source:
                prop__outpatient_diagnostic_required, prop__diagnostic_test_type,
                prop__suspicious_finding, prop__surgical_indicated,
                prop__procedure_code, prop__fft_invited]
+      rename:
+        prop__state__patient_intake: patient_intake_status
+        prop__run__patient_intake: patient_intake_count
+        prop__state__ed_attendance: ed_attendance_status
+        prop__run__ed_attendance: ed_attendance_count
+        prop__state__inpatient_spell: inpatient_spell_status
+        prop__run__inpatient_spell: inpatient_spell_count
+        prop__state__outpatient_pathway: outpatient_pathway_status
+        prop__run__outpatient_pathway: outpatient_pathway_count
+        prop__state__diagnostic_request: diagnostic_request_status
+        prop__run__diagnostic_request: diagnostic_request_count
+        prop__state__cancer_pathway: cancer_pathway_status
+        prop__run__cancer_pathway: cancer_pathway_count
+        prop__state__surgical_pathway: surgical_pathway_status
+        prop__run__surgical_pathway: surgical_pathway_count
+        prop__state__post_discharge_followup: post_discharge_followup_status
+        prop__run__post_discharge_followup: post_discharge_followup_count
+        prop__state__fft_survey: fft_survey_status
+        prop__run__fft_survey: fft_survey_count
+        prop__age: age_at_first_contact
+      render:
+        prop__birth_date: {date_parse: "%Y-%m-%d"}
       description: >-
         One patient of the trust: demographics, clinical attributes, care
         status, and the current state of each care pathway.
       descriptions:
         presentation_id: >-
           The patient's trust number; join target of every patient_id.
+        prop__age: The patient's age in years when they first came to the trust.
+        prop__state__patient_intake: >-
+          Where the patient stands in their routing at the front door,
+          or how the last one ended.
+        prop__run__patient_intake: How many times the patient has started routing at the front door.
+        prop__state__ed_attendance: >-
+          Where the patient stands in A&E, or how the last
+          one ended; NULL if they never had one.
+        prop__run__ed_attendance: How many times the patient has started A&E.
+        prop__state__inpatient_spell: >-
+          Where the patient stands in an inpatient spell, or how the last
+          one ended; NULL if they never had one.
+        prop__run__inpatient_spell: How many times the patient has started an inpatient spell.
+        prop__state__outpatient_pathway: >-
+          Where the patient stands in the outpatient pathway, or how the last
+          one ended; NULL if they never had one.
+        prop__run__outpatient_pathway: How many times the patient has started the outpatient pathway.
+        prop__state__diagnostic_request: >-
+          Where the patient stands in a diagnostic request, or how the last
+          one ended; NULL if they never had one.
+        prop__run__diagnostic_request: How many times the patient has started a diagnostic request.
+        prop__state__cancer_pathway: >-
+          Where the patient stands in the suspected-cancer pathway, or how the last
+          one ended; NULL if they never had one.
+        prop__run__cancer_pathway: How many times the patient has started the suspected-cancer pathway.
+        prop__state__surgical_pathway: >-
+          Where the patient stands in the elective surgery pathway, or how the last
+          one ended; NULL if they never had one.
+        prop__run__surgical_pathway: How many times the patient has started the elective surgery pathway.
+        prop__state__post_discharge_followup: >-
+          Where the patient stands in follow-up after discharge, or how the last
+          one ended; NULL if they never had one.
+        prop__run__post_discharge_followup: How many times the patient has started follow-up after discharge.
+        prop__state__fft_survey: >-
+          Where the patient stands in the Friends and Family Test, or how the last
+          one ended; NULL if they never had one.
+        prop__run__fft_survey: How many times the patient has started the Friends and Family Test.
 
     # ---- staff and catalogues ----------------------------------------------
     - name: consultants
@@ -230,7 +301,7 @@ source:
         prop__entity_code: consultant_code
         prop__capacity__units: case_capacity
         prop__capacity__allocated: active_cases
-        prop__capacity__retiring: retiring
+        prop__capacity__retiring: closing_to_new_patients
         prop__capacity__queue: specialty_queue_id
       description: >-
         One senior doctor, carrying a fixed number of concurrent cases in one
@@ -243,6 +314,9 @@ source:
           How many patients this consultant can carry at once (A&E
           attendances, inpatient spells and operations together).
         prop__capacity__allocated: How many patients this consultant carries now.
+        prop__capacity__retiring: >-
+          Whether the consultant is taking no new patients while those already in
+          their care are seen through.
         prop__capacity__queue: >-
           The queue this consultant's specialty shares; join to
           specialty_queues.id.
@@ -254,7 +328,7 @@ source:
       rename:
         prop__entity_code: ward_code
         prop__capacity__allocated: occupied_beds
-        prop__capacity__retiring: retiring
+        prop__capacity__retiring: closing_to_new_patients
         prop__capacity__queue: specialty_queue_id
       description: >-
         One inpatient ward: its beds are its capacity, so occupied_beds never
@@ -262,6 +336,9 @@ source:
       descriptions:
         presentation_id: The ward's code in the trust; join target of ward_stays.ward_id.
         prop__capacity__allocated: How many of the ward's beds are taken now.
+        prop__capacity__retiring: >-
+          Whether the ward is taking no new patients while those already in its
+          beds stay to the end.
         prop__capacity__queue: >-
           The bed queue this ward's specialty shares; join to
           specialty_queues.id.
@@ -292,32 +369,40 @@ source:
         prop__booking__discipline: booking_discipline
         prop__booking__window: working_window
         prop__booking__next_opening: next_opening_at
-        prop__booking__retiring: retiring
+        prop__booking__retiring: closing_to_new_patients
       render: &diary_render
         prop__booking__next_opening: {instant: timestamp}
       description: >-
         One specialty's outpatient clinic diary, the book routine referrals
         are booked into.
+      descriptions: &diary_descriptions
+        prop__booking__retiring: >-
+          Whether the diary takes no new bookings while those already in it are
+          kept.
 
     - name: cancer_clinics
       kind: cancer_clinic
       rename: *diary_rename
       render: *diary_render
-      description: One specialty's two-week-wait cancer clinic diary.
+      description: >-
+        One specialty's cancer clinic diary, for urgent suspected-cancer
+        referrals (the two-week wait, retired as a standard on 1 October 2023).
+      descriptions: *diary_descriptions
 
     - name: operating_lists
       kind: operating_list
       rename: *diary_rename
       render: *diary_render
       description: One specialty's elective operating-list diary.
+      descriptions: *diary_descriptions
 
     # ---- the specialty queues ---------------------------------------------
     - name: specialty_queues
       kind: engine__queue
+      ignore: [prop__on_full]
       rename:
-        prop__serves: serves
-        prop__discipline: discipline
-        prop__on_full: on_full
+        prop__serves: waiting_for
+        prop__discipline: priority_rule
         prop__shared__main_specialty: main_specialty
       description: >-
         One waiting queue a specialty's consultants, or a specialty's wards,
@@ -326,7 +411,9 @@ source:
         record_index: >-
           The queue's id; join target of specialty_queue_waits.specialty_queue_id
           and of consultants' and wards' specialty_queue_id.
-        prop__serves: What the queue waits for, consultant or ward.
+        prop__serves: What its patients wait for, a consultant or a bed on a ward.
+        prop__discipline: >-
+          The order waiting patients are taken in: priority (sickest first).
         prop__shared__main_specialty: The specialty whose consultants or wards share it.
 
     # ---- the clinical event log --------------------------------------------
@@ -338,7 +425,7 @@ source:
         created_sim_time: occurred_at
         prop__subject: patient_id
         prop__lifecycle: pathway
-        prop__run: episode_number
+        prop__run: pathway_number
         prop__decision_type: event_type
       description: >-
         One immutable row per clinical event a care pathway recorded:
@@ -352,8 +439,8 @@ source:
           The care pathway that recorded the event (ed_attendance,
           inpatient_spell, outpatient_pathway, ...).
         prop__run: >-
-          Which episode of that pathway for this patient, from 1: patient_id,
-          pathway and episode_number together are one attendance, spell or
+          Which pass through that pathway for this patient, from 1: patient_id,
+          pathway and pathway_number together are one attendance, spell or
           referral.
         prop__decision_type: The kind of event (ed_arrival, triage, ...).
 
@@ -363,6 +450,7 @@ source:
                 member__bound__id]
       rename:
         record_id: event_id
+        join_index: sequence_number
         elem__role_name: role
         member__bound__kind: resource_type
         member__bound__id: resource_id
@@ -418,10 +506,11 @@ source:
                 member__subject__id, elem__claim, elem__priority]
       rename:
         record_id: consultant_id
+        join_index: sequence_number
         joined_sim_time: assigned_at
         left_sim_time: released_at
         member__subject__id: patient_id
-        elem__claim: assigned_by
+        elem__claim: allocation_reason
         elem__priority: priority
       description: >-
         One patient's hold on a consultant: an A&E attendance, inpatient
@@ -443,6 +532,7 @@ source:
                 member__subject__id, elem__priority]
       rename:
         record_id: ward_id
+        join_index: sequence_number
         joined_sim_time: assigned_at
         left_sim_time: left_at
         member__subject__id: patient_id
@@ -464,27 +554,32 @@ source:
                 elem__acquired_delay]
       rename:
         record_id: specialty_queue_id
+        join_index: sequence_number
         joined_sim_time: enqueued_at
         left_sim_time: left_at
         member__subject__id: patient_id
-        elem__on_acquired_rule: assigned_by
+        elem__on_acquired_rule: allocation_reason
         elem__priority: priority
         elem__acquired_delay: acquired_delay_ns
       description: >-
         One patient's wait for a consultant or a bed of a specialty, from
-        enqueue to promotion.
+        joining the queue to getting it.
       descriptions:
         record_id: The queue waited in; join to specialty_queues.id.
         joined_sim_time: Time the patient joined the queue.
-        left_sim_time: Time the patient was promoted; NULL while still waiting.
+        left_sim_time: Time the patient got the consultant or the bed; NULL while still waiting.
         member__subject__id: The patient; join to patients.id.
         elem__on_acquired_rule: >-
-          The pathway step the promotion resumes, the assigned_by its
-          consultant assignment or bed then carries.
-        elem__priority: The priority frozen at enqueue; the queue promotes by it.
+          The pathway step the patient goes on to once the consultant or the bed
+          is theirs; a consultant assignment that ends the wait carries the same
+          allocation_reason.
+        elem__priority: >-
+          The patient's clinical priority when they joined the queue, 1 to 5; the
+          highest is taken first.
         elem__acquired_delay: >-
-          Nanoseconds the promoted patient waits after the grant before the
-          step resumes; 0 when the step declares no delay.
+          How long the patient waited on after getting the consultant or the bed,
+          before care went ahead, in nanoseconds; 0 for a bed and for an
+          operation.
 
   # ---- the audit log of tracked changes -------------------------------------
   events:
@@ -495,19 +590,39 @@ source:
                  outpatient_diagnostic_required, diagnostic_test_type,
                  suspicious_finding, surgical_indicated, procedure_code,
                  fft_invited]
+        rename:
+          state__patient_intake: patient_intake_status
+          run__patient_intake: patient_intake_count
+          state__ed_attendance: ed_attendance_status
+          run__ed_attendance: ed_attendance_count
+          state__inpatient_spell: inpatient_spell_status
+          run__inpatient_spell: inpatient_spell_count
+          state__outpatient_pathway: outpatient_pathway_status
+          run__outpatient_pathway: outpatient_pathway_count
+          state__diagnostic_request: diagnostic_request_status
+          run__diagnostic_request: diagnostic_request_count
+          state__cancer_pathway: cancer_pathway_status
+          run__cancer_pathway: cancer_pathway_count
+          state__surgical_pathway: surgical_pathway_status
+          run__surgical_pathway: surgical_pathway_count
+          state__post_discharge_followup: post_discharge_followup_status
+          run__post_discharge_followup: post_discharge_followup_count
+          state__fft_survey: fft_survey_status
+          run__fft_survey: fft_survey_count
+          age: age_at_first_contact
       - kind: consultant
         rename:
           entity_code: consultant_code
           capacity__units: case_capacity
           capacity__allocated: active_cases
-          capacity__retiring: retiring
+          capacity__retiring: closing_to_new_patients
           capacity__queue: specialty_queue_id
       - kind: ward
         ignore: [capacity__units]
         rename:
           entity_code: ward_code
           capacity__allocated: occupied_beds
-          capacity__retiring: retiring
+          capacity__retiring: closing_to_new_patients
           capacity__queue: specialty_queue_id
       - kind: outpatient_clinic
         rename: &diary_audit_rename
@@ -517,7 +632,7 @@ source:
           booking__discipline: booking_discipline
           booking__window: working_window
           booking__next_opening: next_opening_at
-          booking__retiring: retiring
+          booking__retiring: closing_to_new_patients
       - kind: cancer_clinic
         rename: *diary_audit_rename
       - kind: operating_list

@@ -2,7 +2,7 @@
 `docs/examples/nhs/dimensional.yaml` declares, exported unedited on the nhs
 pathway world (`_support.nhs_pathway_world`), whose p1 restarts
 ed_attendance (run 2, `arrived` again), has every row's run >= 1 and a unique
-key (patient_id, pathway_type, episode_number, entered_sim_time).
+key (patient_id, pathway_type, pathway_number, entered_at).
 
 Kept beside the other journey-grain tests rather than under tests/recipes:
 the example-config guard there reads committed configs only, with no bundle,
@@ -12,14 +12,15 @@ and this test exports one table on a fixture.
 from __future__ import annotations
 
 from collections import Counter
+from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import pytest
 import yaml
 from _support.nhs_pathway_world import (
     EXPECTED_PATHWAY_ROWS,
-    HOUR_NS,
     write_nhs_pathway_world,
 )
 
@@ -33,7 +34,8 @@ _NHS_DIMENSIONAL = (
     / "dimensional.yaml"
 )
 _TABLE = "fact_pathway_state"
-_KEY = ("patient_id", "pathway_type", "episode_number", "entered_sim_time")
+_WORLD_START = datetime(2024, 1, 1)
+_KEY = ("patient_id", "pathway_type", "pathway_number", "entered_at")
 
 
 def _declared_table() -> dict[str, object]:
@@ -43,7 +45,7 @@ def _declared_table() -> dict[str, object]:
 
 
 @pytest.fixture(scope="module")
-def pathway_rows(tmp_path_factory: pytest.TempPathFactory) -> list[dict[str, object]]:
+def pathway_rows(tmp_path_factory: pytest.TempPathFactory) -> list[dict[str, Any]]:
     """`fact_pathway_state`'s rows, exported to DuckDB through the CLI, the
     declaration unedited beside a thin `dim_patient` (its fk's destination)
     and a calendar (its date keys)."""
@@ -81,10 +83,10 @@ def pathway_rows(tmp_path_factory: pytest.TempPathFactory) -> list[dict[str, obj
 
 
 def test_pathway_state_rows_have_run_at_least_one(
-    pathway_rows: list[dict[str, object]],
+    pathway_rows: list[dict[str, Any]],
 ) -> None:
-    """Every row is an interval of a started run (episode_number >= 1): no
-    row for a lifecycle never started, the restart a run-2 episode.
+    """Every row is an interval of a started run (pathway_number >= 1): no
+    row for a lifecycle never started, the restart a second run.
 
     The rows come in the grain's exact order: lifecycle-major (every
     patient's `patient_intake` rows before any `ed_attendance` row), then
@@ -98,25 +100,25 @@ def test_pathway_state_rows_have_run_at_least_one(
         (
             row["patient_id"],
             row["pathway_type"],
-            row["episode_number"],
+            row["pathway_number"],
             row["state"],
-            int(str(row["entered_sim_time"])) // HOUR_NS,
+            (row["entered_at"] - _WORLD_START) // timedelta(hours=1),
         )
         for row in pathway_rows
     ]
 
-    assert all(int(str(row["episode_number"])) >= 1 for row in pathway_rows)
+    assert all(int(str(row["pathway_number"])) >= 1 for row in pathway_rows)
     assert rows == [expected[:5] for expected in EXPECTED_PATHWAY_ROWS]
 
 
-def test_pathway_state_key_is_unique(pathway_rows: list[dict[str, object]]) -> None:
+def test_pathway_state_key_is_unique(pathway_rows: list[dict[str, Any]]) -> None:
     """The declared key repeats no value; (patient_id, pathway_type, state)
     does, on p1's ed_attendance restart (`arrived` in runs 1 and 2), so the
-    check would see a key that dropped `episode_number`."""
+    check would see a key that dropped `pathway_number`."""
     key_counts = Counter(tuple(row[c] for c in _KEY) for row in pathway_rows)
-    no_episode = Counter(
+    no_number = Counter(
         (row["patient_id"], row["pathway_type"], row["state"]) for row in pathway_rows
     )
 
     assert max(key_counts.values()) == 1
-    assert no_episode[("p1", "ed_attendance", "arrived")] == 2
+    assert no_number[("p1", "ed_attendance", "arrived")] == 2

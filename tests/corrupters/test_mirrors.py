@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, cast
 from unittest import mock
 
@@ -39,7 +40,7 @@ from fabulexa_forge.corrupters.mirrors import (
 from fabulexa_forge.corrupters.operations import CORRUPTER_REGISTRY
 from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
 from fabulexa_forge.errors import CorruptError
-from fabulexa_forge.reader.emit import connect_configured, open_emit
+from fabulexa_forge.reader.emit import configured_connection, open_emit
 
 from ._helpers import column_spec, table_spec, working_table
 
@@ -695,6 +696,13 @@ class RecordingConnection:
         return getattr(self._connection, name)
 
 
+@contextmanager
+def recording_configured_connection(path: str) -> Iterator[RecordingConnection]:
+    """`configured_connection`, its connection wrapped in a RecordingConnection."""
+    with configured_connection(path) as connection:
+        yield RecordingConnection(connection)
+
+
 def _normalized_statements(recorder: RecordingConnection) -> list[str]:
     """The recorded statements with each registered relation's name replaced
     by its registration ordinal."""
@@ -931,8 +939,8 @@ def operation_statements(
     }
     with (
         mock.patch(
-            "fabulexa_forge.corrupters.state.connect_configured",
-            lambda path: RecordingConnection(connect_configured(path)),
+            "fabulexa_forge.corrupters.state.configured_connection",
+            recording_configured_connection,
         ),
         mock.patch.dict(CORRUPTER_REGISTRY, registry),
         open_emit(emit_dir) as emit,

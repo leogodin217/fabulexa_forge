@@ -601,10 +601,13 @@ table set also carries the generated `dim_date`
 legal member of the `tables` selection. Its compile reads no emit table, so a
 selection naming no declared table materializes it without opening a horizon
 or a truncated tape, and its answer is identical at every `T` and every
-window. The range guard is data-dependent and so runs per ask, over the ask's
-materialized tables, after the selection gates and `WindowKeyDuplicate` and
-before the ask returns; a violation refuses the ask (`PlaybackRefused`, chained
-from `DateRefOutOfRange`) — the one way a `date_ref`-bearing ask refuses after open.
+window. The range guard is data-dependent and so runs per ask, after the
+selection gates and `WindowKeyDuplicate` and before any table of the ask is
+materialized: each part of a `date_ref`-bearing table is staged once as a single-read
+relation, the guard aggregates the staged rows, and the ask's materialization reads
+them (§ Shaped state, Realization: staged relations). A violation refuses the ask
+(`PlaybackRefused`, chained from `DateRefOutOfRange`) — the one way a
+`date_ref`-bearing ask refuses after open.
 
 **Table selection.** `tables` is any non-empty collection of the names
 `tables()` reports (a singleton included), or `None` for the whole shape. Set
@@ -711,9 +714,9 @@ the one compile `window()` and the incremental driver run at a window's end
 ([`source.md`](source.md) § Incremental composition) — at the inclusive position T
 with the event log kept from instant 0: one truncated tape at T; the whole-config
 plan built once against its sidecar view (plan notices to the head's sink); each
-`state` and `junction` unit's full-export render under the plain shadow wrap; the
-event log numbered over the tape at T, every row kept, under the materialized
-shadow wrap; then the elected-key check over the selected units against the tape,
+`state` and `junction` unit's full-export render under the shadow wrap; the
+event log numbered over the tape at T, every row kept, its staged arms under the
+same wrap; then the elected-key check over the selected units against the tape,
 whose `elected-key-duplicate` notices follow the plan's. `window(T1, T2)` is the
 same compile at `T2 − 1` with the log kept from `T1`. So `state` and `window` are
 one compile and cannot drift: a source shape's `state` runs the elected-key check
@@ -754,6 +757,21 @@ per mapped name (`WITH history AS (<replacing SELECT>), ... SELECT * FROM
    unqualified quoted identifiers (`FROM "history"`) — schema-qualification is
    barred — and no internal CTE alias may equal a physical base-table name (the
    underscore-prefixed alias convention, load-bearing here).
+
+**Realization: staged relations.** A replacing relation is not inlined: each is a
+staged relation of the horizon ([`reader.md`](reader.md) § Three read surfaces), a
+temporary table on the emit's connection built from the replacing SELECT (rule 1 binds
+its reads) the first time a statement reads it, and the CTE reads that table. So a
+horizon's truncated tables are derived once however many tables, guards and notice
+counts read them, and the reader's staging store holds the two most recently used
+horizons — a delta-bearing window's two — evicting beyond them. A `date_ref`-bearing
+part is staged once more, single-read (§ Shaped window, the calendar table): the range
+guard probes it, and the one read that delivers it drops it — an ask's
+materialization, or a drip window's write, which the CSV writer streams a batch at a
+time through `Emit.query_typed_batches` on the same connection
+([`writers.md`](writers.md) § The CSV writer streams). A part a refusal leaves unread
+is forgotten with its horizon. Staging changes how often DuckDB derives a relation,
+never its rows or their order.
 
 **One consistent truncated world.** Wherever a truncated relation's recipe
 reads a base table other than the one it presents, the read carries
@@ -1151,7 +1169,7 @@ any id.
 - **Keyword-only selections, no new defaults.** A future field cannot silently
   shift a positional call, and a required field is the caller's statement.
 - **A source shape's `state(T)` is the horizon compile.** One change fixes the
-  memory (the event log under the materialized wrap — a post-compile rewrite of the
+  memory (the event log over staged arms — a post-compile rewrite of the
   plain specs under a plain wrap re-derives the truncated records relation at every
   read the log makes, and runs DuckDB out of memory on both published emits) and
   the elected-key check a separate compile path would lack, and makes `state` and
@@ -1159,7 +1177,7 @@ any id.
   whole-config plan against the tape's sidecar view; a `state` or `junction` table is
   the same SQL under the same plain wrap; the log kept from instant 0 is the
   full-export log over the same tape (sim-time is never negative, and `id` numbers
-  before the filter); and a materialized wrap changes how often DuckDB derives a
+  before the filter); and staging changes how often DuckDB derives a
   relation, not its rows.
 - **Identity projection reaches the published maps, not the typed fields.**
   Projection control exists where publishing costs something — where a row
@@ -1253,9 +1271,10 @@ any id.
 - **No per-table position.** The seam holds no cursor, edge, last-flush, or
   cache per table; the caller owns all of it. Grouping tables that share
   bounds into one ask is the caller's optimization, never a seam requirement.
-- **No horizon memoization.** Materializing the truncated tape once per
-  horizon and sharing it across asks would add connection state at the head;
-  the seam opens the tape per ask.
+- **No horizon memoization at the head.** The head holds no truncated tape across
+  asks; the seam opens the tape per ask. The reader's staging store, on the emit's
+  connection, keeps the two most recently used horizons' tables, so an ask at a held
+  horizon reuses them — bounded by the two, never by the number of asks.
 - **No selection on tier 1 or the stream head.** Tier 1 selects atoms; the
   stream head's per-topic independence is a client-side partition of one
   merged feed by design.

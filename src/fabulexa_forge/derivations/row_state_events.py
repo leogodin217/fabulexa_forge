@@ -14,7 +14,8 @@ relation (a records grain and the per-row reference path key on it). Beside
 it, the copy rank
 that orders a repeated record_id's rows (build_copy_rank_sql), the fold joined
 to it (build_copy_ranked_row_state_events_sql) and the one-row repeat check
-that decides when a head needs it (build_record_id_repeat_sql). Under a
+that decides when a head needs it (build_record_id_repeat_sql, run by
+record_id_repeats). Under a
 `state` selection the fold classifies each event against the record's
 selection (state-selection.md): enter 'c', exit 'd', events outside dropped.
 
@@ -26,12 +27,13 @@ config at runtime (its `PredicateValue` is TYPE_CHECKING only).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from fabulexa_forge.config.models import PredicateValue
+    from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
 from fabulexa_forge._sql import sql_literal
@@ -1099,6 +1101,25 @@ def build_record_id_repeat_sql(fork_path: str, kind: str) -> str:
         f'SELECT count(*) - count(DISTINCT "record_id") FROM "records__{kind}"'
         f' WHERE "fork_path" = {sql_literal(fork_path)}'
     )
+
+
+def record_id_repeats(emit: Emit, fork_path: str, kind: str) -> bool:
+    """Whether records__<kind> repeats a record_id on fork_path.
+
+    Runs the one-row repeat check (build_record_id_repeat_sql) through
+    Emit.query: the one count every head that orders copies reads before
+    choosing its copy order.
+
+    Args:
+        emit: The open emit.
+        fork_path: The sole branch's fork_path.
+        kind: The record kind.
+
+    Returns:
+        True exactly when some record_id has more than one row on the branch.
+    """
+    ((repeats,),) = emit.query(build_record_id_repeat_sql(fork_path, kind), ())
+    return cast(int, repeats) > 0
 
 
 def _copy_rank_exprs(

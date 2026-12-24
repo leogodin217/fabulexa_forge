@@ -5,7 +5,7 @@
 # Written from the 4a284c048 ride-sharing-marketplace emit's sidecar, its
 # ATLAS.md and the export-config skill. Every count below was queried on that
 # emit (row_census, or run.duckdb opened read-only).
-# Counts checked on composite 65e40fad5 (base format 20): no row moved.
+# Counts checked on composite fdd34de09 (base format 20): rows moved (composite #221: rider status, the surge rule); the counts below are of that emit.
 #
 # What it teaches: the answer key. Base mode reconstructs one flat table per
 # records kind at the tape's end: every tracked property carries its LATEST
@@ -14,21 +14,22 @@
 #
 # The warehouse (dimensional.yaml) and the app database (source.yaml) leave
 # things out on purpose: the generator's behaviour classes, the zones'
-# drop-off weights, the columns that hold one value on every row. Base hides
-# nothing. Every kind ships, every column the
-# emit carries ships (bar the slice_only ones, below), and the ids are the
+# drop-off weights, the columns that hold one value on every row. Base adds
+# them. Every kind ships, every column the
+# emit carries ships (bar the slice_only ones, below, and
+# last_mutation_sim_time), and the ids are the
 # ones source and the live feed use, so a teacher can check a student's
 # answer against it row by row.
 #
 # Census (trunk, row_census):
-#   records__rider             2,421  every rider active at the horizon;
+#   records__rider             2,454  every rider active at the horizon;
 #                                     each made by its pickup zone's chain
-#   records__driver            2,073  2,060 logged off for good, 13 online;
+#   records__driver            2,040  2,029 logged off for good, 11 online;
 #                                     each made by its base zone's chain
 #   records__zone_market           3  Downtown, Midtown, Riverside
-#   records__engine__pairing   6,520  the matches; 1 still held at the horizon
+#   records__engine__pairing   6,374  the matches; 2 still held at the horizon
 #   records__engine__decision      0  the world makes no decision
-#   history                  187,181  the tracked series base reads
+#   history                  188,653  the tracked series base reads
 #   membership__* (5 tables)       0  every one empty; base writes none
 #
 # Author decisions
@@ -56,7 +57,8 @@
 #            and every reference ships its <p>_key beside the id: one join
 #            surface in integers, one in readable ids.
 #   RENAME   columns lose the prop__ prefix and take source.yaml's column
-#            words where it renames one (journey_state, request_count,
+#            words where it renames one (dispatch_state, request_count, ride_count,
+#            age_at_signup,
 #            pickup_zone_id, dropoff_zone_id, home_city, base_zone_id,
 #            current_zone_id, account_id, neighborhood, matched_at,
 #            released_at, rider_id, driver_id, rider_share, driver_share,
@@ -112,7 +114,7 @@ base:
         record_index: rider_key
         presentation_id: rider_id
         created_sim_time: created_at
-        prop__state__rider_journey: journey_state
+        prop__state__rider_journey: dispatch_state
         prop__run__rider_journey: request_count
         prop__status: status
         prop__propensity: propensity
@@ -122,7 +124,7 @@ base:
         ref_index__dest_zone: dropoff_zone_key
         prop__ride_count: ride_count
         prop__loyalty_band: loyalty_band
-        prop__age: age
+        prop__age: age_at_signup
         prop__account_id: account_id
         prop__first_name: first_name
         prop__last_name: last_name
@@ -143,7 +145,7 @@ base:
         created_sim_time: When the rider signed up.
         prop__state__rider_journey: >-
           The dispatch system's step for the rider's last request (idle,
-          the request over, for all but one rider at the end of the data).
+          the request over, for all but two riders at the end of the data).
         prop__run__rider_journey: Requests the rider made.
         prop__status: The app's stage, or how the last request ended.
         prop__propensity: >-
@@ -165,7 +167,7 @@ base:
         record_index: driver_key
         presentation_id: driver_id
         created_sim_time: created_at
-        prop__state__driver_journey: journey_state
+        prop__state__driver_journey: dispatch_state
         prop__run__driver_journey: run
         prop__status: status
         prop__strategy: strategy
@@ -173,8 +175,8 @@ base:
         ref_index__base_zone: base_zone_key
         prop__zone: current_zone_id
         ref_index__zone: current_zone_key
-        prop__session_rides: session_rides
-        prop__age: age
+        prop__session_rides: ride_count
+        prop__age: age_at_signup
         prop__driver_id: account_id
         prop__first_name: first_name
         prop__last_name: last_name
@@ -255,7 +257,7 @@ base:
       descriptions:
         record_index: The match's number in creation order; source's matches.match_id.
         created_sim_time: When the rider and driver were matched.
-        deactivated_at: When the match was released; NULL on the 1 still held.
+        deactivated_at: When the match was released; NULL on the 2 still held.
         prop__requester: The rider; join to riders.rider_id.
         ref_kind__requester: The requester's kind (rider on every row).
         ref_index__requester: Integer key of the rider; join to riders.rider_key.

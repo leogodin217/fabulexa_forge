@@ -16,6 +16,8 @@ the reader's sentence.
 
 from __future__ import annotations
 
+import gc
+import weakref
 from contextlib import contextmanager
 from functools import partialmethod
 from pathlib import Path
@@ -40,11 +42,12 @@ from fabulexa_forge.config.models import (
     Target,
 )
 from fabulexa_forge.corrupters import base_writer
+from fabulexa_forge.corrupters import state as state_module
 from fabulexa_forge.corrupters.engine import corrupt_emit
 from fabulexa_forge.corrupters.operations import CORRUPTER_REGISTRY
 from fabulexa_forge.corrupters.state import CorruptState
 from fabulexa_forge.errors import CorruptValidationError
-from fabulexa_forge.reader import RunDatabaseError, open_emit
+from fabulexa_forge.reader import RunDatabaseError, configured_connection, open_emit
 from fabulexa_forge.reader.carriage import survives_arrow
 from fabulexa_forge.reader.emit import _OUT_OF_MEMORY_SENTENCE
 
@@ -52,6 +55,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from contextlib import AbstractContextManager
 
+    from fabulexa_forge.corrupters.impact.drafts import AppliedOperation
+    from fabulexa_forge.corrupters.operations import Corrupter
     from fabulexa_forge.reader import Emit
 
 TEMP_DIR_ENV = "FABULEXA_FORGE_DUCKDB_TEMP_DIR"
@@ -119,8 +124,10 @@ def ask_column_types(emit: Emit) -> None:
             survives_arrow(column.type)
 
 
-def run_recorded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RunRecord:
-    """Corrupt the history_series fixture under CONFIG, recording every
+def run_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: CorruptConfig = CONFIG
+) -> RunRecord:
+    """Corrupt the history_series fixture under `config`, recording every
     `duckdb.connect` the run makes (the emit is opened before recording starts).
     """
     emit_dir = tmp_path / "emit"
@@ -131,7 +138,7 @@ def run_recorded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RunRecord:
         emit_settings = emit_resource_settings(emit)
         ask_column_types(emit)
         monkeypatch.setattr(duckdb, "connect", recorder)
-        corrupt_emit(emit, CONFIG, out_dir)
+        corrupt_emit(emit, config, out_dir)
         monkeypatch.setattr(duckdb, "connect", recorder.real_connect)
     return RunRecord(recorder.opened, emit_settings, out_dir)
 
@@ -177,7 +184,7 @@ def test_thread_variable_reaches_working_and_output_connections(
 
 def test_no_direct_duckdb_connect_in_corrupters() -> None:
     """No module under the corrupters package calls `duckdb.connect(`; every
-    connection opens through the reader's `connect_configured`."""
+    connection opens through the reader's `configured_connection`."""
     package_dir = Path(fabulexa_forge.corrupters.__file__).parent
     offenders = [
         str(path.relative_to(package_dir))
@@ -289,8 +296,8 @@ def test_state_closed_when_an_operation_raises(
         state.connection.execute("SELECT 1")
 
 
-def run_out_of_memory(*args: object) -> pa.Table:
-    """A `_canonical_rows` stand-in that runs out of memory."""
+def run_out_of_memory(*args: object) -> None:
+    """A `_write_table` stand-in that runs out of memory."""
     raise duckdb.OutOfMemoryException("could not allocate block")
 
 
@@ -301,7 +308,7 @@ def test_writer_out_of_memory_carries_the_reader_sentence(
     RunDatabaseError ending in the reader's sentence, and no partial
     run.duckdb is left."""
     monkeypatch.setenv(TEMP_DIR_ENV, str(tmp_path / "spill"))
-    monkeypatch.setattr(base_writer, "_canonical_rows", run_out_of_memory)
+    monkeypatch.setattr(base_writer, "_write_table", run_out_of_memory)
     with pytest.raises(RunDatabaseError) as excinfo:
         run_recorded(tmp_path, monkeypatch)
     assert str(excinfo.value).splitlines()[-1] == _OUT_OF_MEMORY_SENTENCE
@@ -376,3 +383,90 @@ def test_retype_cast_out_of_memory_carries_the_reader_sentence(
     assert not isinstance(excinfo.value, CorruptValidationError)
     assert str(excinfo.value).splitlines()[-1] == _OUT_OF_MEMORY_SENTENCE
     assert "could not allocate block" in str(excinfo.value)
+
+
+_FLUSH_SETTINGS = (
+    "allocator_flush_threshold",
+    "allocator_bulk_deallocation_flush_threshold",
+)
+
+
+def flush_thresholds(conn: duckdb.DuckDBPyConnection) -> list[object]:
+    """The connection's two allocator flush thresholds, as DuckDB reports them."""
+    return [
+        conn.execute(f"SELECT current_setting('{name}')").fetchall()[0][0]
+        for name in _FLUSH_SETTINGS
+    ]
+
+
+def test_corrupt_connections_lower_the_allocator_thresholds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The working and the output connection open through `corrupt_connection`
+    with both flush thresholds lowered; a connection opened after them, by the
+    reader or by DuckDB directly, keeps DuckDB's defaults (not process-wide)."""
+    monkeypatch.setenv(TEMP_DIR_ENV, str(tmp_path / "spill"))
+    defaults = flush_thresholds(duckdb.connect(":memory:"))
+    real_connect = state_module.corrupt_connection
+    opened: list[tuple[str, list[object]]] = []
+
+    @contextmanager
+    def recording_connect(database: str) -> Iterator[duckdb.DuckDBPyConnection]:
+        with real_connect(database) as conn:
+            opened.append((database, flush_thresholds(conn)))
+            yield conn
+
+    monkeypatch.setattr(state_module, "corrupt_connection", recording_connect)
+    monkeypatch.setattr(base_writer, "corrupt_connection", recording_connect)
+    record = run_recorded(tmp_path, monkeypatch)
+
+    lowered = ["16.0 MiB", "16.0 MiB"]
+    output = str(record.out_dir / "run.duckdb")
+    assert opened == [(":memory:", lowered), (output, lowered)]
+    assert defaults != lowered
+    assert flush_thresholds(duckdb.connect(":memory:")) == defaults
+    with configured_connection(":memory:") as configured:
+        assert flush_thresholds(configured) == defaults
+
+
+class ReleaseWatch:
+    """Wraps a corrupter: records a weak reference to every operation-start
+    table it hands back and, as each operation starts, how many recorded
+    tables are still alive."""
+
+    def __init__(self, real: Corrupter, watch: list[weakref.ref[pa.Table]]) -> None:
+        self.real = real
+        self.watch = watch
+        self.alive_at_start: list[int] = []
+
+    def apply(self, *args: object) -> AppliedOperation:
+        gc.collect()
+        self.alive_at_start.append(sum(ref() is not None for ref in self.watch))
+        applied = self.real.apply(*args)  # type: ignore[arg-type]
+        self.watch.extend(weakref.ref(table) for table in applied.before.values())
+        return applied
+
+
+def test_operation_start_tables_are_released_after_each_operation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over many operations, the tables an operation replaced are let go once
+    its impacts resolve: when any later operation starts, none of the earlier
+    operations' operation-start tables is alive (the bound: no kept table,
+    whatever the number of operations)."""
+    monkeypatch.setenv(TEMP_DIR_ENV, str(tmp_path / "spill"))
+    watch: list[weakref.ref[pa.Table]] = []
+    watchers = [
+        ReleaseWatch(CORRUPTER_REGISTRY[kind], watch)
+        for kind in ("null_cells", "drop_events")
+    ]
+    for watcher, kind in zip(watchers, ("null_cells", "drop_events"), strict=True):
+        monkeypatch.setitem(CORRUPTER_REGISTRY, kind, watcher)
+    many = CONFIG.model_copy(update={"operations": CONFIG.operations * 10})
+
+    run_recorded(tmp_path, monkeypatch, many)
+
+    alive = [count for watcher in watchers for count in watcher.alive_at_start]
+    assert len(alive) == len(many.operations)
+    assert len(watch) >= len(many.operations) // 2  # each drop_events replaces history
+    assert alive == [0] * len(many.operations)

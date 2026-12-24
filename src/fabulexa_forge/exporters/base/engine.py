@@ -3,7 +3,9 @@
 Base's counterpart to the source engine: resolves the election
 (`exporters.election.resolve_election`), builds the base plan
 (`exporters.base.plan.build_base_plan`), compiles one render per surviving kind
-(`exporters.base.renders.build_base_render_sql`) at a single horizon, guards every
+(`exporters.base.renders.build_base_render_sql`) at a single horizon, its copy
+order's column tail only where the kind repeats a record_id
+(`derivations.record_id_repeats`), guards every
 elected self identity relation (`exporters.election.check_elected_key_unique`) and
 reports every reference column rendering NULL
 (`exporters.edge_render.report_unrenderable_references`), then every column
@@ -17,7 +19,8 @@ never requires a resolved anchor — unlike source, `anchor=None` renders
 lifecycle timestamps as raw sim-time ns instead of raising.
 
 Layer-direction invariant: imports the reader (TYPE_CHECKING only), the
-derivations layer's single-branch guard, the mode-neutral election module
+derivations layer's single-branch guard and record_id repeat check, the
+mode-neutral election module
 (including its record-index / presentation-key horizon dispatchers
 `_record_index_sql` / `_presentation_key_sql`, composing the self identity
 relation the guard counts), the mode-neutral edge render module (the
@@ -48,6 +51,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge.derivations.guard import require_single_branch
+from fabulexa_forge.derivations.row_state_events import record_id_repeats
 from fabulexa_forge.exporters.base.plan import build_base_plan, resolve_base_table_keys
 from fabulexa_forge.exporters.base.references import resolve_base_references
 from fabulexa_forge.exporters.base.renders import (
@@ -264,7 +268,14 @@ def build_base_query_specs(
     sites: list[UnrenderableSite] = []
     uncastable_sites: list[UncastableSite] = []
     for table_spec in plan.tables:
-        sql = build_base_render_sql(sidecar, fork_path, table_spec, anchor, horizon_ns)
+        sql = build_base_render_sql(
+            sidecar,
+            fork_path,
+            table_spec,
+            anchor,
+            horizon_ns,
+            copied=record_id_repeats(emit, fork_path, table_spec.kind),
+        )
         _guard_self_identity(
             emit, sidecar, fork_path, table_spec, horizon_ns, window, notice_sink
         )

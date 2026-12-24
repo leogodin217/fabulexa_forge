@@ -3,10 +3,12 @@
 A B2B SaaS vendor from 2026 to 2030. 533 companies sign up (83 enterprise,
 189 professional, 261 starter) and run the account lifecycle: onboarding,
 active, a repeating renewal review that sometimes issues a credit and, for
-284 of them, cancellation. Each company draws its own seats while its
-subscription runs, 10,132 users over 473 companies, and each seat cycles
-between idle weeks and usage sessions (425,794 of them) until its company
-cancels and it offboards. The catalogue is 7 SKUs, a 10-band rate ladder, 3
+284 of them, cancellation: a company that cancels runs to the end of that
+month and is cancelled on the 1st (10 are still cancelling when the data
+ends, at the last instant of 2030). Each company draws its own seats while its
+subscription runs, 10,281 users over 475 companies, and each seat cycles
+between idle weeks and usage sessions (432,720 of them) until its company is
+cancelled, when every seat closes at once. The catalogue is 7 SKUs, a 10-band rate ladder, 3
 plan tiers and 5 spring promotions; renewal reviews issue 370 credits.
 
 The warehouse carries every billing input and none of the outcomes: no
@@ -27,7 +29,7 @@ saas-billing emit.
 
 | Config | Shape | What it teaches |
 |---|---|---|
-| `dimensional.yaml` | The billing-input star: `dim_account` (one row per company), `dim_company` (status versions), `dim_account_terms` (negotiated-term versions), `dim_plan_terms`, `dim_sku`, `dim_rate_tier`, `dim_promotion`, `dim_user` and `dim_user_status` (seats and their status versions), `fact_usage_event` (one row per usage session), `fact_credit`, `fact_lifecycle_interval` and `fact_seat_lifecycle_interval` (the two lifecycles), `fact_account_engagement` (the daily health score), `custom_tier` and `dim_date` | Billing from inputs: seats prorated by day, usage rated up a graduated ladder, promotions, allowances, negotiated discounts, commit drawdown and credits; one record read three ways |
+| `dimensional.yaml` | The billing-input star: `dim_account` (one row per company), `dim_company` (status versions), `dim_account_terms` (negotiated-term versions), `dim_plan_terms`, `dim_sku`, `dim_rate_tier`, `dim_promotion`, `dim_user` and `dim_user_status` (seats and their status versions), `fact_usage_event` (one row per usage session), `fact_credit`, `fact_company_status_history` and `fact_user_status_history` (the two lifecycles), `fact_account_engagement` (the daily health score), `custom_tier` and `dim_date` | Billing from inputs: seats prorated by day, usage rated up a graduated ladder, promotions, allowances, negotiated discounts, commit drawdown and credits; one record read three ways |
 | `custom_tier.csv` | The supplement `custom_tier`, 28 rows: negotiated price ladders for four enterprise companies | An author-supplied side table that nothing checks, overriding the published ladder while it is in force |
 
 `expected-empty.yaml` is the zero-row gate's allowlist. The dimensional
@@ -83,16 +85,16 @@ claims no reference for them. The overlay lists the ladders' irregularities
   `CMP-` id. `dim_company` and `dim_account_terms` are version histories of
   that company; join them as of a date, never on the id alone.
 - Renewal reviews never change `dim_company`'s status; the reviews and
-  credits are states on `fact_lifecycle_interval`.
+  credits are states on `fact_company_status_history`.
 - A seat's place in its company is not a column. Number a company's seats
   in the order they were created, starting again for each company, and the
   first seat of every company is number 1.
 - The id and `valid_from` are not unique on `dim_company` (218 repeated
-  days) or `dim_user_status` (3,699): their windows are date-grained. For
+  days) or `dim_user_status` (3,763): their windows are date-grained. For
   the same reason a windowed (incremental) export refuses these two tables;
   the config is for full exports.
 - Workflow has no `dim_rate_tier` rows: an inner join to the ladder drops
-  all 18,640 Workflow sessions.
+  all 18,964 Workflow sessions.
 - A `custom_tier` row naming a company that does not exist joins to zero
   rows, and nothing reports it.
 

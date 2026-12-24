@@ -77,6 +77,7 @@ from fabulexa_forge.errors import (
 )
 from fabulexa_forge.exporters.dimensional.columns import (
     elapsed_value_types,
+    history_grain_value_type,
     history_value_type,
     other_where_property,
     resolve_carried_source_column,
@@ -533,21 +534,23 @@ def check_temporal_render_requires_anchor(
 
 def _resolve_grain_source_type(
     from_: str,
+    table_decl: "TableDecl",
     source_table_name: str,
     sidecar: "Sidecar",
 ) -> str | None:
     """Resolve a grain-surface source column's declared DuckDB type, or None.
 
-    Reads the sidecar's column list for the resolved source table — the same
-    type authority `value_map`'s literal typing reads, which already covers
-    the history_interval grain's `value` alias (its source table is
-    'history', whose sidecar `value` column carries the type). A structural,
-    virtual, or grain-constant source with no matching sidecar column
-    returns None — no declared type behind it. Shared by the three typed
-    derived-source gates (`date_parse`, `decimal`, `json_keys`).
+    A history grain's `value` has its property's declared type
+    (`history_grain_value_type`), the type `value_map`'s literal typing reads
+    too. Any other column's is the sidecar's for the resolved source table. A
+    structural, virtual, or grain-constant source with no matching sidecar
+    column returns None — no declared type behind it. Shared by the three
+    typed derived-source gates (`date_parse`, `decimal`, `json_keys`).
 
     Args:
         from_: The source column's name (source spelling).
+        table_decl: The output table declaration; its source types a history
+            grain's `value`.
         source_table_name: The resolved DuckDB source table name.
         sidecar: The open emit's sidecar.
 
@@ -555,6 +558,9 @@ def _resolve_grain_source_type(
         The column's declared DuckDB type, or None when no sidecar column
         by that name exists on the source table.
     """
+    value_type = history_grain_value_type(table_decl.source, sidecar, from_)
+    if value_type is not None:
+        return value_type
     try:
         cols = sidecar.columns(source_table_name)
     except TableNotFoundError:
@@ -596,7 +602,9 @@ def check_date_parse_source_column(
     else:
         return
 
-    resolved_type = _resolve_grain_source_type(dp_from, source_table_name, sidecar)
+    resolved_type = _resolve_grain_source_type(
+        dp_from, table_decl, source_table_name, sidecar
+    )
     if resolved_type is None or resolved_type.upper() != "VARCHAR":
         got = resolved_type if resolved_type is not None else "no declared type"
         raise DateParseSourceColumn(
@@ -632,7 +640,9 @@ def check_decimal_source_column(
         return
 
     dec_from = col_decl.derived.decimal.from_
-    resolved_type = _resolve_grain_source_type(dec_from, source_table_name, sidecar)
+    resolved_type = _resolve_grain_source_type(
+        dec_from, table_decl, source_table_name, sidecar
+    )
     if resolved_type is None or resolved_type.upper() != "DOUBLE":
         got = resolved_type if resolved_type is not None else "no declared type"
         raise DecimalSourceIsDouble(
@@ -669,7 +679,7 @@ def check_json_keys_source_column(
 
     source_column = col_decl.derived.json_keys.from_
     resolved_type = _resolve_grain_source_type(
-        source_column, source_table_name, sidecar
+        source_column, table_decl, source_table_name, sidecar
     )
     if resolved_type is None or resolved_type.upper() != "VARCHAR":
         got = resolved_type if resolved_type is not None else "no declared type"

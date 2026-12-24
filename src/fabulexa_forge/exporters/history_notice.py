@@ -6,7 +6,7 @@ Every mode that renders a tracked property in a typed column builds one
 `UncastableSite` per such column, beside its `reference-unrenderable` sites,
 and reports them through `report_uncastable_history_values`. A column read
 from the records cells, and a place that shows the text itself (the event
-log, a stream, a history-grain fact's `value`), is no site.
+log, a stream), is no site.
 
 Layer-direction invariant: mode-neutral; imports the reader (TYPE_CHECKING
 only), the derivations layer and fabulexa_forge.notices. Never imports
@@ -102,8 +102,8 @@ def _uncastable_message(site: UncastableSite, count: int) -> str:
     return (
         f"table '{site.table}' column '{site.column}': {count} reconstructed"
         f" value(s) of {site.kind}.{site.property_name} are not a"
-        f" {site.sql_type}, so they render NULL. The event log, a stream and a"
-        " history-grain fact carry the text"
+        f" {site.sql_type}, so they render NULL. The event log and a stream carry"
+        " the text"
     )
 
 

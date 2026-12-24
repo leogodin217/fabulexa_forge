@@ -238,10 +238,10 @@ def _identity_index_off_counter(
     return _BUILD_IDENTITY_INDEX(inner, fork_path, kind, surface)
 
 
-def _always_repeats(fork_path: str, kind: str) -> str:
-    """`build_record_id_repeat_sql` replaced: a one-row check positive for every
-    kind, so every kind stream reads the copy-ranked fold ordered by copy_rank."""
-    return "SELECT 1"
+def _always_repeats(emit: Emit, fork_path: str, kind: str) -> bool:
+    """`record_id_repeats` replaced: a repeat check positive for every kind, so
+    every kind stream reads the copy-ranked fold ordered by copy_rank."""
+    return True
 
 
 def _config(text: str) -> StreamConfig:
@@ -605,7 +605,7 @@ def test_conditional_copy_order_equals_unconditional_copy_order(
     emit_dir = cast("Path", request.getfixturevalue(emit_fixture))
     config = _config(config_text)
     conditional = capture_stdout(emit_dir, config, "jsonl")
-    monkeypatch.setattr(engine, "build_record_id_repeat_sql", _always_repeats)
+    monkeypatch.setattr(engine, "record_id_repeats", _always_repeats)
     forced = _stream_queries(emit_dir, config)
     # Spec decision 4: the copy tail is (copy_rank, row_ordinal, tie_ordinal).
     copy_tail = ", ".join(

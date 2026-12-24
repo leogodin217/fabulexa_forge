@@ -87,7 +87,7 @@ _CHANGES: tuple[tuple[str, str, int, str, int | None], ...] = (
 #: Each patient's (record_index, created hour).
 _PATIENTS: dict[str, tuple[int, int]] = {"p1": (0, 0), "p2": (1, 10)}
 
-#: (patient_id, pathway_type, episode_number, state, entered hour, exited
+#: (patient_id, pathway_type, pathway_number, state, entered hour, exited
 #: hour) of every `fact_pathway_state` row, in the grain's order: the
 #: lifecycle's registry position, then patient, run, entered.
 EXPECTED_PATHWAY_ROWS: list[tuple[object, ...]] = [
