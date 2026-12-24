@@ -28,7 +28,10 @@ stops where a rendering election left the source's raw-nanosecond ("ns")
 form for something else -- a temporal/instant rendering turns a raw ns
 integer into a DATE/TIMESTAMPTZ value the unit no longer describes; every
 other declared unit rides its rendering (decimal, json_keys' `round`,
-cast-back) unchanged, since none of those change *what* the value counts.
+cast-back) unchanged, since none of those change *what* the value counts. A
+column under a `duration` election (`ColumnProvenance.duration_unit`) has the
+elected unit in place of the source's, and no declared values: the source's are
+nanoseconds.
 
 **Kept-key columns.** A JSON column published under `json_keys.keep`
 (`ColumnProvenance.kept_keys`) inherits nothing: the source column's
@@ -438,9 +441,10 @@ def resolve_column_doc(
         column's own doc is never inherited. On a column published by key
         (`ColumnProvenance.kept_keys`): the author's description at origin
         "author", else `_kept_keys_description` at origin "forge", either way
-        with no unit. Otherwise, with an `author_descriptions` entry for
-        the column: the resolved doc with the author's description and
-        origin "author" — on a carried column the inherited unit, on a
+        with no unit. A column under a `duration` election has the elected unit
+        in place of its source's in every rule below. Otherwise, with an
+        `author_descriptions` entry for the column: the resolved doc with the author's
+        description and origin "author" — on a carried column the inherited unit, on a
         computed column its `computed_docs` unit, rides along under the unit
         rules below; on any other column the doc is description-only (unit
         None). Without an entry: a computed column's `computed_docs` entry,
@@ -483,6 +487,11 @@ def resolve_column_doc(
         if provenance is None
         else _resolve_source_doc(doc, provenance)
     )
+    if provenance is not None and provenance.duration_unit is not None:
+        column_doc = replace(
+            column_doc or ColumnDoc(description=None, unit=None, origin="forge"),
+            unit=provenance.duration_unit,
+        )
     if override is not None:
         unit = (
             column_doc.unit
@@ -548,7 +557,8 @@ def resolve_column_enum_options(
         channel's carry: the channel's declared values,
         `provenance.channel.enum_options`); empty when the column carries no
         provenance, is published by key (`provenance.kept_keys`: the declared
-        options are whole payloads), its source table's sidecar entry is not
+        options are whole payloads) or as a duration (`provenance.duration_unit`:
+        they are nanoseconds), its source table's sidecar entry is not
         records-category (the kind is the entry's `record_kind`), or the
         source `(kind, property)` declares no closed domain. A value-mapped carry
         (`provenance.value_map` set) declares the values the column actually
@@ -557,7 +567,11 @@ def resolve_column_enum_options(
         NULL, outside the declared domain.
     """
     provenance = table.provenance.get(column_name)
-    if provenance is None or provenance.kept_keys is not None:
+    if (
+        provenance is None
+        or provenance.kept_keys is not None
+        or provenance.duration_unit is not None
+    ):
         return ()
     if provenance.channel is not None:
         options = provenance.channel.enum_options

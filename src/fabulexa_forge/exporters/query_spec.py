@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
     import pyarrow as pa
 
+    from fabulexa_forge._sql import DurationUnit
     from fabulexa_forge.config.models import ExportConfig
     from fabulexa_forge.exporters.date_dimension import CalendarSource
     from fabulexa_forge.exporters.supplements import SupplementSource
@@ -89,6 +90,11 @@ class ColumnProvenance:
     resolvers describe the column by them and give it neither the source
     column's declared values nor its unit, since each speaks of the whole
     payload and may name a key the export leaves out; None everywhere else.
+
+    `duration_unit` is set only for a column under a `duration` election: the
+    elected unit. The dictionary resolvers give the column that unit in place of
+    the source column's, and none of its declared values, which are
+    nanoseconds; None everywhere else.
     """
 
     source_table: str
@@ -96,6 +102,7 @@ class ColumnProvenance:
     value_map: tuple[tuple[str, str], ...] | None = None
     channel: GrainChannelDoc | None = None
     kept_keys: tuple[str, ...] | None = None
+    duration_unit: "DurationUnit | None" = None
 
 
 @dataclass(frozen=True)
@@ -178,6 +185,7 @@ def build_carried_provenance(
     source_table: str,
     columns: "Iterable[tuple[str, str]]",
     kept_keys: "Mapping[str, tuple[str, ...]]",
+    duration_units: "Mapping[str, DurationUnit]",
 ) -> "dict[str, ColumnProvenance]":
     """Stamp provenance for a set of straight (source, output) column carries.
 
@@ -197,6 +205,8 @@ def build_carried_provenance(
         kept_keys: Source column -> the keys it is published by
             (`json_keys.keep`), stamped on that column's entry; no entry for
             a column published whole.
+        duration_units: Source column -> the unit a `duration` election
+            publishes it in, stamped likewise.
 
     Returns:
         Output column name -> ColumnProvenance, one entry per pair.
@@ -206,6 +216,7 @@ def build_carried_provenance(
             source_table=source_table,
             source_column=src,
             kept_keys=kept_keys.get(src),
+            duration_unit=duration_units.get(src),
         )
         for src, out in columns
     }

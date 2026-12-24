@@ -33,6 +33,7 @@ from fabulexa_forge._sql import (
     date_parse_expr,
     render_date_parse_expr,
     render_decimal_expr,
+    render_duration_expr,
     render_expression_predicate,
     render_json_keys_expr,
     render_predicate_condition,
@@ -47,6 +48,7 @@ from fabulexa_forge.config.models import (
 )
 from fabulexa_forge.derivations.properties import read_history_value
 from fabulexa_forge.errors import ExportError
+from fabulexa_forge.exporters.durations import on_inexact_duration
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.json_keys import (
     JsonKeysRead,
@@ -691,6 +693,40 @@ def build_decimal_expr(
     return f'{expr} AS "{col_decl.name}"'
 
 
+def build_duration_expr(
+    col_decl: "ColumnDecl",
+    source_expr: str,
+    table_label: str,
+    sidecar: "Sidecar",
+) -> str:
+    """Build a SQL expression for a `derived: duration` column.
+
+    Delegates to `render_duration_expr` — the one duration rendering
+    authority every mode shares — and aliases its bare expression. The
+    source gate (DurationSourceIsInteger) runs at plan time; this builder
+    assumes it already passed. A pure per-row value function of source_expr.
+
+    Args:
+        col_decl: A ColumnDecl with derived.duration set.
+        source_expr: SQL expression producing the integer nanoseconds.
+        table_label: The output table name interpolated into the error a
+            length that is not whole raises on an unmarked bundle.
+        sidecar: The open emit's sidecar (`on_inexact_duration`).
+
+    Returns:
+        A SQL expression fragment ending in `AS "<col_decl.name>"`.
+    """
+    assert col_decl.derived is not None and col_decl.derived.duration is not None
+    expr = render_duration_expr(
+        source_expr,
+        col_decl.derived.duration.unit,
+        on_inexact_duration(sidecar),
+        table_label,
+        col_decl.name,
+    )
+    return f'{expr} AS "{col_decl.name}"'
+
+
 def build_json_keys_expr(
     col_decl: "ColumnDecl",
     source_expr: str,
@@ -941,6 +977,14 @@ def build_column_expr(
             assert table_decl is not None, "table_decl required for decimal column"
             source_expr = f'"{grain_alias}"."{derived.decimal.from_}"'
             return build_decimal_expr(col_decl, source_expr, table_decl.name), []
+        if derived.duration is not None:
+            assert table_decl is not None, "table_decl required for duration column"
+            assert sidecar is not None, "sidecar required for duration column"
+            source_expr = f'"{grain_alias}"."{derived.duration.from_}"'
+            return (
+                build_duration_expr(col_decl, source_expr, table_decl.name, sidecar),
+                [],
+            )
         if derived.json_keys is not None:
             assert table_decl is not None, "table_decl required for json_keys column"
             source_expr = f'"{grain_alias}"."{derived.json_keys.from_}"'
@@ -971,7 +1015,7 @@ def resolve_carried_source_column(col_decl: "ColumnDecl") -> str | None:
 
     Covers every source-bearing spelling: `from` -> from_; `correlation` ->
     correlation; the pure per-row value renderings `derived: decimal` /
-    `json_keys` / `date_parse` / `value_map` -> the mode's own `from_`;
+    `duration` / `json_keys` / `date_parse` / `value_map` -> the mode's own `from_`;
     `derived: timestamp` -> timestamp.source; `date_ref` -> its instant
     shape's `source` or its parse shape's `from_` (via `resolve_date_ref_source`;
     a bound-shape `date_ref` returns None — it reads no single source column,
@@ -996,6 +1040,8 @@ def resolve_carried_source_column(col_decl: "ColumnDecl") -> str | None:
         derived = col_decl.derived
         if derived.decimal is not None:
             return derived.decimal.from_
+        if derived.duration is not None:
+            return derived.duration.from_
         if derived.json_keys is not None:
             return derived.json_keys.from_
         if derived.date_parse is not None:
@@ -1046,8 +1092,8 @@ def build_column_provenance(
     (source value, rendered text) pairs in declaration order, so the
     documentation channel declares the post-map domain rather than the
     source property's. A `derived: json_keys` column under `keep` stamps its
-    published keys. A carry of a grain channel (a key of `channels`)
-    stamps the channel's documentation.
+    published keys, and a `derived: duration` column its unit. A carry of a grain
+    channel (a key of `channels`) stamps the channel's documentation.
 
     Args:
         col_decl: The output column declaration.
@@ -1081,12 +1127,16 @@ def build_column_provenance(
     if col_decl.derived is not None and col_decl.derived.json_keys is not None:
         keep = col_decl.derived.json_keys.keep
         kept_keys = tuple(keep) if keep is not None else None
+    duration_unit = None
+    if col_decl.derived is not None and col_decl.derived.duration is not None:
+        duration_unit = col_decl.derived.duration.unit
     return ColumnProvenance(
         source_table=source_table_name,
         source_column=src,
         value_map=value_map,
         channel=channels.get(src),
         kept_keys=kept_keys,
+        duration_unit=duration_unit,
     )
 
 

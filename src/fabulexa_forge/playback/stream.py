@@ -122,6 +122,8 @@ class StreamPlayback:
         Raises:
             ElectedKeyDuplicate: An elected key the streams render is not a
                 bijection on record_id, and the bundle is unmarked.
+            DurationNotWhole: A length the streams render is not a whole number
+                of its unit, and the bundle is unmarked.
             RunDatabaseError: A pre-pass query fails.
         """
         if self._identity is None:
@@ -205,7 +207,8 @@ class StreamPlayback:
         Raises:
             PlaybackError: start > end, or a negative bound.
             PlaybackRefused: From a pull forge cannot answer; an
-                ElectedKeyDuplicate from the first pull, as the pre-pass.
+                ElectedKeyDuplicate or a DurationNotWhole from the first pull,
+                as the pre-pass.
         """
         _validate_stream_event_bounds(start, end)
         return refusing_iter(self._live_events(start, end))
@@ -237,7 +240,8 @@ class StreamPlayback:
         Raises:
             PlaybackError: at_sim_time is negative, or end <= at_sim_time.
             PlaybackRefused: From a pull forge cannot answer; an
-                ElectedKeyDuplicate from the first pull, as the pre-pass.
+                ElectedKeyDuplicate or a DurationNotWhole from the first pull,
+                as the pre-pass.
         """
         _validate_seek_position(at_sim_time, end)
         return refusing_iter(

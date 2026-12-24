@@ -1166,6 +1166,7 @@ def _resolve_specs(
                 for identity in state_at_ids
             ),
             kept_keys_by_property(render_pairs),
+            {},
         )
 
         specs.append(

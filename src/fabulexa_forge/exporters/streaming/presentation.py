@@ -381,7 +381,7 @@ def _kind_payload_wires(
         name = f"{PROP_PREFIX}{prop}"
         column = sidecar.column(table, name)
         if name in renders:
-            wires[name] = wire_type_for_election(renders[name])
+            wires[name] = wire_type_for_election(renders[name], column.type)
         elif prop in targets:
             wires[name] = _reference_wire(sidecar, (targets[prop],), election)
         elif prop in any_kind:
@@ -483,7 +483,9 @@ def resolve_stream_output_columns(
             "payload",
             CREATED_COLUMN,
             created_name,
-            wire_type_for_election(renders[CREATED_COLUMN]),
+            wire_type_for_election(
+                renders[CREATED_COLUMN], sidecar.column(table, CREATED_COLUMN).type
+            ),
             CREATED_COLUMN,
         )
 
@@ -645,7 +647,7 @@ def resolve_membership_output_columns(
             field = column[len("elem__") :]
             target = _single_output_key(rename, field)
             wire = (
-                wire_type_for_election(renders[column])
+                wire_type_for_election(renders[column], columns[column].type)
                 if column in renders
                 else wire_type_for_declared(columns[column].type)
             )

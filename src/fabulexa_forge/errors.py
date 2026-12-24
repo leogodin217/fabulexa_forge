@@ -453,7 +453,8 @@ class RenderKeyResolves(ExportError):
     column in its value form's key domain: the bare shorthand form requires
     an instant-carrying structural column of the table's category (per the
     reader's `structural_instant_columns`); a typed election
-    (`date_parse` / `instant` / `decimal` / `json_keys`) requires a
+    (`date_parse` / `instant` / `decimal` / `json_keys`, and source's
+    `duration`) requires a
     payload column of the table's kind (`elem__<f>` element columns on a
     junction; the member pair columns are outside the domain) — a typed
     election naming a structural column is refused, so no rendering ever has
@@ -461,7 +462,7 @@ class RenderKeyResolves(ExportError):
     (mode-definitional); any other key is refused the same way. A stream's
     `render` key must likewise resolve to a declared property or
     element-schema field of that stream's own projection (`decimal` /
-    `json_keys` / `instant`; the bare shorthand and `date_parse` are
+    `json_keys` / `instant` / `duration`; the bare shorthand and `date_parse` are
     unrepresentable there, and a membership stream's reference-field pair is
     outside the domain)."""
 
@@ -484,6 +485,21 @@ class DecimalSourceIsDouble(ExportError):
     """A `decimal` election's source column does not carry a declared DOUBLE
     type — the contract's one floating-point type; integers and VARCHARs
     have no precision to elect."""
+
+
+class DurationSourceIsInteger(ExportError):
+    """A `duration` election's source is not a payload column of a declared
+    integer type: a DOUBLE or VARCHAR holds no whole nanoseconds, and a
+    structural column is an instant, an index or an id, not a length."""
+
+
+class DurationNotWhole(ExportError):
+    """On an unmarked bundle, a value under a `duration` election is not a whole
+    number of the elected unit. A table's is raised by the query that renders
+    the value, so an export's writer wraps it (it is the `ExportRuntimeError`'s
+    cause); a stream's before the first event. Message: `"column
+    '{column}' on '{table}': value {ns} ns is not a whole number of {unit}"`,
+    `{table}` an output table or a stream."""
 
 
 class InstantSourceIsBigint(ExportError):

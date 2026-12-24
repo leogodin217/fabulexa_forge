@@ -28,7 +28,8 @@ records source's `item_id`), the mode-neutral edge render module
 `exporters.json_keys` (`kept_keys_by_property`) and
 `exporters.selection_spine` (`build_selection_spine_sql`, `WhereEntry` —
 the promoted row-selection device `_narrow_fold_by_spine_sql` composes),
-`fabulexa_forge.anchor`, `fabulexa_forge._sql` (including the three
+`exporters.durations` (`on_inexact_duration`),
+`fabulexa_forge.anchor`, `fabulexa_forge._sql` (including the
 typed-election rendering authorities and `date_parse_denoted_type` — the
 codec-seam dispatch, § doc Event-log and after-image reach), the sibling
 `source.plan` module (`SourceEdgeSurface`, TYPE_CHECKING only), the sibling
@@ -36,11 +37,11 @@ codec-seam dispatch, § doc Event-log and after-image reach), the sibling
 authority, also the junction render's call site), `exporters.query_spec`
 (`ColumnProvenance`,
 `KindValueEntry`, `TableKeys`, TYPE_CHECKING only), config.models
-(`KeySurface`, `TemporalRender`, `RenderElection`, TYPE_CHECKING only, except
-the four typed-election classes — `DateParseElection` / `InstantElection` /
-`DecimalElection` / `JsonKeysElection` — imported at runtime for the
-election-form dispatch), and stdlib. Never imports `exporters.dimensional.*`
-or `exporters.streaming.*`.
+(`KeySurface`, `TemporalRender`, `SourceRenderElection`, TYPE_CHECKING only, except
+the typed-election classes — `DateParseElection` / `InstantElection` /
+`DecimalElection` / `DurationElection` / `JsonKeysElection` — imported at
+runtime for the election-form dispatch), and stdlib. Never imports
+`exporters.dimensional.*` or `exporters.streaming.*`.
 """
 
 from __future__ import annotations
@@ -58,7 +59,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import (
         KeySurface,
         PredicateValue,
-        RenderElection,
+        SourceRenderElection,
     )
     from fabulexa_forge.exporters.query_spec import (
         ColumnProvenance,
@@ -77,6 +78,7 @@ from fabulexa_forge._sql import (
     pinned_temporal_text_sql,
     render_date_parse_expr,
     render_decimal_expr,
+    render_duration_expr,
     render_json_keys_expr,
     sql_literal,
 )
@@ -84,6 +86,7 @@ from fabulexa_forge.anchor import render_anchor_temporal_expr
 from fabulexa_forge.config.models import (
     DateParseElection,
     DecimalElection,
+    DurationElection,
     InstantElection,
     JsonKeysElection,
 )
@@ -102,6 +105,7 @@ from fabulexa_forge.derivations.row_state_events import (
     build_row_state_events_sql,
 )
 from fabulexa_forge.exporters.base_relations import apply_base_relations
+from fabulexa_forge.exporters.durations import on_inexact_duration
 from fabulexa_forge.exporters.edge_render import (
     EdgeRender,
     UnrenderableSite,
@@ -120,6 +124,7 @@ from fabulexa_forge.exporters.source.columns import (
     KIND_OUTPUT_SUFFIX,
     build_kind_label_expr,
 )
+from fabulexa_forge.reader.records_columns import RECORDS_TABLE_PREFIX
 from fabulexa_forge.reader.sidecar import membership_reference_fields
 from fabulexa_forge.reader.staging import (
     StagedRelation,
@@ -155,7 +160,8 @@ _ELECTION_SOURCE_TYPE: "dict[type, str]" = {
     JsonKeysElection: "VARCHAR",
     DateParseElection: "VARCHAR",
 }
-"""Every typed election's fixed required source type — mode-definitional:
+"""Every typed election's fixed required source type, but `duration`'s, which
+takes any integer type and reads its column's declared one — mode-definitional:
 the table-render source-type gates (`DecimalSourceIsDouble` /
 `InstantSourceIsBigint` / `JsonKeysSourceIsVarchar` /
 `DateParseSourceColumn`) already enforce it at plan time on every declared
@@ -232,7 +238,7 @@ class SourceEventSourcePlan:
     state_typed: "tuple[tuple[str, TypedPredicate], ...]" = ()
     """The same entries' typed forms, same order — the overlap gate's input
     beside `where`'s (selection-spine.md)."""
-    render: "tuple[tuple[str, RenderElection], ...]" = ()
+    render: "tuple[tuple[str, SourceRenderElection], ...]" = ()
     """The source's resolved log-site render entries (doc § Event-log and
     after-image reach): bare audited name -> the `(kind, property)`
     membership's agreed election, resolved by the plan builder's
@@ -629,8 +635,8 @@ def _narrow_fold_by_spine_sql(
 # reach): read the fold's codec VARCHAR after-image back as its declared
 # source type and apply the same rendering authorities every table render
 # composes, producing pinned in-JSON temporal text for the four elected
-# types (writers.md § Temporal text forms) or the decimal / json_keys
-# text form directly.
+# types (writers.md § Temporal text forms) or the decimal / duration /
+# json_keys text form directly.
 # ---------------------------------------------------------------------------
 
 
@@ -660,20 +666,24 @@ def _strip_output_alias(aliased_sql: str) -> str:
 
 def _render_elected_changes_value_sql(
     anchor: "EffectiveAnchor",
-    election: "RenderElection",
+    election: "SourceRenderElection",
     codec_expr: str,
+    declared_type: str,
+    sidecar: "Sidecar",
     column_label: str,
     table_label: str,
 ) -> str:
     """The elected VARCHAR text for one audited property's codec after-
     image, at the log's codec seam (doc § Event-log and after-image reach):
     reads the fold's codec VARCHAR back as the election's fixed required
-    source type (`_ELECTION_SOURCE_TYPE`), then applies the same rendering
-    authority every table render composes — so the log's `changes` text is
-    byte-identical to the declaring table's own column. A text that type
-    cannot hold (`decimal`, `instant`) is shown itself, the log being a text
-    place, where the table's column is NULL. NULL-preserving
-    throughout (every composed authority NULL-preserves).
+    source type (`_ELECTION_SOURCE_TYPE`; a `duration` its column's declared
+    integer type), then applies the same rendering authority every table render
+    composes — so the log's `changes` text is byte-identical to the
+    declaring table's own column. A text that type cannot hold
+    (`decimal`, `instant`, `duration`) is shown itself, the log being a
+    text place, where the table's column is NULL; so is, on a marked bundle, a
+    length that is not whole. NULL-preserving throughout (every composed authority
+    NULL-preserves).
 
     Args:
         anchor: The resolved wallclock anchor (`instant` elections).
@@ -681,6 +691,9 @@ def _render_elected_changes_value_sql(
             declared table that emits it (the agreement gate's guarantee).
         codec_expr: The fold's codec VARCHAR after-image expression (a lag
             output, or a join/leave field value) — not yet typed.
+        declared_type: The property's declared type.
+        sidecar: The open emit's sidecar, whose corruption marker decides what
+            a length that is not whole does (`on_inexact_duration`).
         column_label: The bare property name, for guard attribution.
         table_label: The log's own output name, for guard attribution — a
             log can fail loudly on a value no declared table selects.
@@ -688,6 +701,15 @@ def _render_elected_changes_value_sql(
     Returns:
         A bare VARCHAR SQL expression (no alias).
     """
+    if isinstance(election, DurationElection):
+        whole_units = render_duration_expr(
+            read_history_value(codec_expr, declared_type).expr,
+            election.duration,
+            on_inexact_duration(sidecar),
+            table_label,
+            column_label,
+        )
+        return f"COALESCE(CAST({whole_units} AS VARCHAR), {codec_expr})"
     source_type = _ELECTION_SOURCE_TYPE[type(election)]
     typed_expr = read_history_value(codec_expr, source_type).expr
     if isinstance(election, DecimalElection):
@@ -718,7 +740,7 @@ def _render_elected_changes_value_sql(
         )
         return election_or_text(codec_expr, source_type, text_expr)
     assert isinstance(election, DateParseElection), (
-        f"unrecognized RenderElection form for {column_label!r}: {election!r}"
+        f"unrecognized render election form for {column_label!r}: {election!r}"
     )
     parsed_expr = _strip_output_alias(
         render_date_parse_expr(
@@ -740,10 +762,11 @@ def _render_elected_changes_value_sql(
 
 
 def _records_changes_group(
+    sidecar: "Sidecar",
     anchor: "EffectiveAnchor",
     source: "SourceEventSourcePlan",
     edge: "SourceEdgeSurface | None",
-    election: "RenderElection | None",
+    election: "SourceRenderElection | None",
     keep: "tuple[str, ...] | None",
     bare: str,
     output: str,
@@ -765,6 +788,7 @@ def _records_changes_group(
     `prop__<p>` / `ref_kind__<p>` halves (source.md § The event log).
 
     Args:
+        sidecar: The open emit's sidecar.
         anchor: The resolved wallclock anchor.
         source: The resolved records-source unit.
         edge: The property's change edge, or None for a non-reference.
@@ -807,19 +831,18 @@ def _records_changes_group(
         if keep is None
         else (kept_json_text_expr(old_expr, keep), kept_json_text_expr(new_expr, keep))
     )
+    declared_type = sidecar.column(
+        f"{RECORDS_TABLE_PREFIX}{source.kind}", f"{_PROP_PREFIX}{bare}"
+    ).type
+    rendered_old, rendered_new = (
+        _render_elected_changes_value_sql(
+            anchor, election, expr, declared_type, sidecar, bare, log_name
+        )
+        for expr in (old_expr, new_expr)
+    )
     return _ChangesGroup(
         raw=(decided,),
-        entries=(
-            (
-                output,
-                _render_elected_changes_value_sql(
-                    anchor, election, old_expr, bare, log_name
-                ),
-                _render_elected_changes_value_sql(
-                    anchor, election, new_expr, bare, log_name
-                ),
-            ),
-        ),
+        entries=((output, rendered_old, rendered_new),),
     )
 
 
@@ -989,6 +1012,7 @@ def _build_records_arm_sql(
     election_by_bare = dict(source.render)
     groups = tuple(
         _records_changes_group(
+            sidecar,
             anchor,
             source,
             edges_by_property.get(bare),
@@ -1302,9 +1326,8 @@ def _build_membership_arm_sql(
     assert property_name is not None, "a membership source carries its property"
     bare_fields = _membership_bare_fields(source)
     fold_sql = _membership_fold_sql(sidecar, fork_path, source)
-    reference_fields = membership_reference_fields(
-        sidecar.membership_table(owner_kind, property_name)
-    )
+    table = sidecar.membership_table(owner_kind, property_name)
+    reference_fields = membership_reference_fields(table)
 
     edges_by_source_column = {edge.source_column: edge for edge in source.change_edges}
 
@@ -1329,7 +1352,13 @@ def _build_membership_arm_sql(
                 raw_expr
                 if election is None
                 else _render_elected_changes_value_sql(
-                    anchor, election, raw_expr, field, log_name
+                    anchor,
+                    election,
+                    raw_expr,
+                    sidecar.column(table.name, cols[0]).type,
+                    sidecar,
+                    field,
+                    log_name,
                 )
             )
             groups.append(

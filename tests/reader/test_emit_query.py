@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 
+from fabulexa_forge._sql import render_duration_expr
+from fabulexa_forge.errors import DurationNotWhole
 from fabulexa_forge.reader import RunDatabaseError, open_emit
 
 from ._emit_helpers import write_minimal_emit
@@ -135,6 +137,25 @@ def test_insert_raises_run_database_error(tmp_path: Path) -> None:
                 "('trunk', 'p3', 0, true, NULL, 0, 2, 'listed', NULL, 50, 0.9)",
                 (),
             )
+
+
+# ---------------------------------------------------------------------------
+# A rendering's own refusal
+# ---------------------------------------------------------------------------
+
+
+def test_length_that_is_not_whole_raises_duration_not_whole(tmp_path: Path) -> None:
+    """The error `render_duration_expr` raises surfaces as DurationNotWhole, its
+    message the refusal alone, from the row and the typed read."""
+    write_minimal_emit(tmp_path)
+    expr = render_duration_expr("1", "days", "error", "orders", "terms")
+    message = "column 'terms' on 'orders': value 1 ns is not a whole number of days"
+    with open_emit(tmp_path) as emit:
+        with pytest.raises(DurationNotWhole) as rows:
+            emit.query(f"SELECT {expr}", ())
+        with pytest.raises(DurationNotWhole) as typed:
+            emit.query_typed(f"SELECT {expr}", ())
+    assert (str(rows.value), str(typed.value)) == (message, message)
 
 
 # ---------------------------------------------------------------------------

@@ -13,15 +13,16 @@ out is no change to that property. Every stream's rows merge under a
 canonical key whose source-identity component is the declared stream name.
 Also resolves the message-key election (`exporters.election`) and renders the
 elected key and after-image identity through it (design doc § Message-key
-election). A declared stream's `render` map (`decimal` / `json_keys` /
-payload `instant`) applies at the render seam — the select list
+election). A declared stream's `render` map (`decimal` / `duration` /
+`json_keys` / payload `instant`) applies at the render seam — the select list
 `_render_select_list` composes at the stream query's outermost SELECT, ahead
 of the after-image assembly. The folds carry every value as codec text; the
 seam reads each number, boolean and instant back in its wire type (`wire.py`),
 beside one companion column per typed or elected column holding the text its type
-cannot carry, which goes out as it is. Elections render through the same
-`fabulexa_forge._sql` / `fabulexa_forge.anchor` rendering authorities the table modes
-compose; every instant prints in the form `ts` has
+cannot carry, which goes out as it is; the pre-pass has refused an unmarked
+bundle's length that is not whole (`_refuse_inexact_durations`). Elections render
+through the same `fabulexa_forge._sql` / `fabulexa_forge.anchor` rendering authorities
+the table modes compose; every instant prints in the form `ts` has
 (`render_wire_instant_expr`). A kind stream's `created_sim_time` field publishes
 the event's own records row's creation instant, rendered at the same seam.
 Naming, wire types and vocabulary — after-image output keys and types,
@@ -46,7 +47,10 @@ from typing import TYPE_CHECKING, Iterator, Literal, Sequence, cast
 
 from fabulexa_forge._sql import (
     INSTANT_DENOTED_TYPE,
+    DurationUnit,
+    duration_inexact_sql,
     render_decimal_expr,
+    render_duration_expr,
     render_json_keys_expr,
     render_wire_instant_expr,
     sql_literal,
@@ -54,6 +58,7 @@ from fabulexa_forge._sql import (
 from fabulexa_forge.anchor import anchor_temporal_expr, render_ts
 from fabulexa_forge.config.models import (
     DecimalElection,
+    DurationElection,
     InstantElection,
     JsonKeysElection,
     KindStream,
@@ -107,6 +112,10 @@ from fabulexa_forge.errors import (
     StreamPropertyNotAddressable,
     StreamRenameUnresolvable,
     TemporalRenderRequiresAnchor,
+)
+from fabulexa_forge.exporters.durations import (
+    check_duration_source_type,
+    on_inexact_duration,
 )
 from fabulexa_forge.exporters.election import (
     _identity_relation_end_sql,
@@ -322,7 +331,8 @@ def _check_stream_change_scope(
     )
 
 
-#: Per streaming election kind: the required declared source type and the
+#: Per streaming election kind but `duration`, which takes any integer type
+#: (`check_duration_source_type`): the required declared source type and the
 #: error class its gate raises — streaming's own addressing of the decimal /
 #: instant / json_keys source-type gates (design doc § Streaming attach).
 _STREAM_RENDER_SOURCE_GATES: dict[type, tuple[str, type[ExportError], str]] = {
@@ -363,11 +373,16 @@ def _verify_stream_render_source_type(
 
     Raises:
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonKeysSourceIsVarchar: `column_name`'s declared type
-            fails the election's source-type gate.
+            DurationSourceIsInteger, JsonKeysSourceIsVarchar: `column_name`'s declared
+            type fails the election's source-type gate.
     """
-    expected_type, error_cls, reason = _STREAM_RENDER_SOURCE_GATES[type(election)]
     sql_type = col_types.get(column_name)
+    if isinstance(election, DurationElection):
+        check_duration_source_type(
+            f"render key '{key}' on stream '{stream_name}'", sql_type
+        )
+        return
+    expected_type, error_cls, reason = _STREAM_RENDER_SOURCE_GATES[type(election)]
     if sql_type is None or sql_type.upper() != expected_type:
         got = sql_type if sql_type is not None else "no declared type"
         raise error_cls(
@@ -411,8 +426,8 @@ def _validate_kind_stream_render(
     Raises:
         RenderKeyResolves: A render key is not a member of `stream.properties`.
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonKeysSourceIsVarchar: The election's source-type gate
-            fails.
+            DurationSourceIsInteger, JsonKeysSourceIsVarchar: The election's source-type
+            gate fails.
     """
     properties = frozenset(stream.properties)
     for key, election in property_elections(stream).items():
@@ -439,8 +454,8 @@ def _validate_membership_stream_render(
             or names a reference field (outside the typed-election domain —
             reference identity is key election's surface).
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonKeysSourceIsVarchar: The election's source-type gate
-            fails.
+            DurationSourceIsInteger, JsonKeysSourceIsVarchar: The election's source-type
+            gate fails.
     """
     if not stream.render:
         return
@@ -652,7 +667,7 @@ def _validate_kind_stream(
         RenderKeyResolves: A `render` key is not a member of
             `stream.properties`.
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonKeysSourceIsVarchar: A `render`
+            DurationSourceIsInteger, JsonKeysSourceIsVarchar: A `render`
             entry's source-type gate fails.
         TemporalClassUnavailableError: Propagated from the slice_only check.
     """
@@ -720,7 +735,7 @@ def _validate_membership_stream(
         RenderKeyResolves: A `render` key is not a member of `stream.fields`,
             or names a reference field.
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonKeysSourceIsVarchar: A `render`
+            DurationSourceIsInteger, JsonKeysSourceIsVarchar: A `render`
             entry's source-type gate fails.
     """
     kind = stream.membership.kind
@@ -1101,9 +1116,10 @@ def build_stream_identity(
     `check_elected_key_unique` over the kind's end-of-tape DISTINCT relation
     (notice on a marked bundle, raise on an unmarked one), then builds its
     index. Then reports each key a stream's `json_keys` election names and no
-    value of the emit has (`emit_unseen_json_keys`), and each field whose events
-    carry a value as text (`deliver_text_carried_values`). Runs SQL, so it is
-    never part of the sidecar-only open.
+    value of the emit has (`emit_unseen_json_keys`), refuses an unmarked
+    bundle's length that is not whole (`_refuse_inexact_durations`), and reports
+    each field whose events carry a value as text (`deliver_text_carried_values`). Runs
+    SQL, so it is never part of the sidecar-only open.
 
     Args:
         emit: The open emit.
@@ -1117,6 +1133,7 @@ def build_stream_identity(
 
     Raises:
         ElectedKeyDuplicate: As the guard, before any event is produced.
+        DurationNotWhole: As `_refuse_inexact_durations`, likewise.
         RunDatabaseError: A query fails.
     """
     sidecar = emit.sidecar
@@ -1143,6 +1160,7 @@ def build_stream_identity(
         ],
         notice_sink,
     )
+    _refuse_inexact_durations(emit, resolution)
     deliver_text_carried_values(emit, resolution, notice_sink)
     return StreamIdentity(keys=keys)
 
@@ -2138,7 +2156,8 @@ def _sent_as_text_sql(seam: _RenderSeam, column: str) -> str | None:
     The one place the companion is built, so a count over it and the rendered
     stream agree. An elected column is held only to its source type's reading:
     a readable text renders by the election however it is spelled, on a marked
-    bundle too.
+    bundle too. A length that is not a whole number of a `duration`'s unit is no
+    value of the field, so its text is one.
 
     Args:
         seam: The stream's render seam.
@@ -2154,8 +2173,14 @@ def _sent_as_text_sql(seam: _RenderSeam, column: str) -> str | None:
     wire = seam.wires.get(column, STRING_WIRE)
     if wire.read_as is None:
         return None
+    text = f'"{_STREAM_FOLD_ALIAS}"."{column}"'
+    election = seam.elections.get(column)
+    if isinstance(election, DurationElection):
+        length = read_history_value(text, wire.read_as)
+        inexact = duration_inexact_sql(length.expr, election.duration)
+        return f"CASE WHEN {length.unreadable} OR {inexact} THEN {text} END"
     return text_not_carried_sql(
-        f'"{_STREAM_FOLD_ALIAS}"."{column}"',
+        text,
         wire.read_as,
         seam.marked and column not in seam.elections,
     )
@@ -2229,11 +2254,11 @@ def _payload_cells(
 def _render_column_sql(seam: _RenderSeam, column: str) -> str:
     """One fold column as the render seam reads it.
 
-    A `decimal` or `instant` entry reads the text as its source type and
-    renders through the shared authority, NULL where the type cannot read it
-    (the companion then carries the text); the creation instant, elected by a
-    bare rendering, renders through the same temporal renderer; `json_keys`
-    renders the text; a column with a wire type is read back in it
+    A `decimal`, `duration` or `instant` entry reads the text as its source type
+    and renders through the shared authority, NULL where the type cannot read it
+    or the length is not whole (the companion then carries the text); the creation
+    instant, elected by a bare rendering, renders through the same temporal renderer;
+    `json_keys` renders the text; a column with a wire type is read back in it
     (`typed_cell_sql`); every other column passes through.
 
     Args:
@@ -2261,6 +2286,16 @@ def _render_column_sql(seam: _RenderSeam, column: str) -> str:
             scale,
             column,
             seam.stream_name,
+        )
+    if isinstance(election, DurationElection):
+        read_as = seam.wires[column].read_as
+        assert read_as is not None, "a duration's text is read as an integer"
+        return render_duration_expr(
+            read_history_value(qualified, read_as).expr,
+            election.duration,
+            "null",
+            seam.stream_name,
+            column,
         )
     if isinstance(election, InstantElection):
         assert seam.anchor is not None, "validated: instant election has an anchor"
@@ -2803,10 +2838,10 @@ class _TextSite:
     to a consumer."""
     tracked: tuple[str, str] | None
     """A value field's (kind, property), which `text_carried_properties`
-    decides; None for a reference or key field."""
-    ids_sql: str | None
-    """A reference or key field's every id in the emit, a SELECT of the fold
-    columns `sent_as_text` reads; None for a value field."""
+    decides; None for a site `values_sql` decides."""
+    values_sql: str | None
+    """Every value a reference, key or `duration` field has in the emit, a SELECT
+    of the fold columns `sent_as_text` reads; None for any other value field."""
 
 
 _NumericIds = dict[tuple[str, _KeyedSurface], str]
@@ -2908,6 +2943,25 @@ def _value_wording(source: str, sql_type: str, wire: WireType, *, elected: bool)
     return f"{value}, {_SENT_AS_TEXT_REJECTED}"
 
 
+def _duration_wording(source: str, sql_type: str, unit: DurationUnit) -> str:
+    """A `duration` site's wording (`_TextSite.carried`).
+
+    Args:
+        source: The payload column, `<kind>.<property>`, a membership field
+            `<kind>.<property>.<field>`.
+        sql_type: Its declared type.
+        unit: The elected unit.
+
+    Returns:
+        The wording, true of a text that is no value of the type and of a length
+        that is not whole.
+    """
+    return (
+        f"a value of {source} that is not a {sql_type} or not a whole number of"
+        f" {unit}, {_SENT_AS_TEXT_REJECTED}"
+    )
+
+
 def _raw_id_wording(source: str, key_type: str) -> str:
     """A reference or key site's wording (`_TextSite.carried`).
 
@@ -2930,20 +2984,23 @@ def _elected_type(sidecar: "Sidecar", election: "Election", kind: str) -> str:
     return surface_type(sidecar, kind, election.surface_for(kind))
 
 
-def _reference_ids_sql(
-    sidecar: "Sidecar", fork_path: str, kind: str, column: str
+def _property_values_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    kind: str,
+    column: str,
 ) -> str:
-    """Every id one records reference holds: its cells, and its `history`
-    values when it is tracked.
+    """Every value one property holds: its cells, and its `history` values when
+    it is tracked.
 
     Args:
         sidecar: The open emit's sidecar.
         fork_path: The sole branch.
-        kind: The kind owning the reference.
+        kind: The kind owning the property.
         column: Its `prop__<p>` column.
 
     Returns:
-        A SELECT of the reference's fold columns (`fold_property_exprs`).
+        A SELECT of the property's fold columns (`fold_property_exprs`).
     """
     spec = sidecar.column(f"{RECORDS_TABLE_PREFIX}{kind}", column)
     branch = f'"fork_path" = {sql_literal(fork_path)}'
@@ -2975,8 +3032,9 @@ def _kind_text_sites(
 ) -> list[_TextSite]:
     """One kind stream's fields that may carry a value as text.
 
-    A tracked property with a companion (`_sent_as_text_sql`), and a reference
-    typed as a number. A constant property and the stream's own identity are
+    A tracked property with a companion (`_sent_as_text_sql`), any property
+    under a `duration` election, and a reference typed as a number. Any other
+    constant property and the stream's own identity are
     records cells of their declared type, which it always carries.
 
     Args:
@@ -3003,6 +3061,22 @@ def _kind_text_sites(
         prop = entry.source[len(PROP_PREFIX) :]
         spec = sidecar.column(f"{RECORDS_TABLE_PREFIX}{kind}", entry.source)
         companion = _sent_as_text_sql(seam, entry.source)
+        elected = seam.elections.get(entry.source)
+        if isinstance(elected, DurationElection):
+            sites.append(
+                _TextSite(
+                    field=entry.output_key,
+                    sent_as_text=f"(({companion}) IS NOT NULL)",
+                    carried=_duration_wording(
+                        f"{kind}.{prop}", spec.type, elected.duration
+                    ),
+                    tracked=None,
+                    values_sql=_property_values_sql(
+                        sidecar, resolution.fork_path, kind, entry.source
+                    ),
+                )
+            )
+            continue
         if companion is not None:
             if spec.history_tracked is True:
                 sites.append(
@@ -3013,10 +3087,10 @@ def _kind_text_sites(
                             f"{kind}.{prop}",
                             spec.type,
                             entry.wire,
-                            elected=entry.source in seam.elections,
+                            elected=elected is not None,
                         ),
                         tracked=(kind, prop),
-                        ids_sql=None,
+                        values_sql=None,
                     )
                 )
             continue
@@ -3039,7 +3113,7 @@ def _kind_text_sites(
                 sent_as_text=sent_raw,
                 carried=_raw_id_wording(f"{kind}.{prop}", key_type),
                 tracked=None,
-                ids_sql=_reference_ids_sql(
+                values_sql=_property_values_sql(
                     sidecar, resolution.fork_path, kind, entry.source
                 ),
             )
@@ -3053,10 +3127,11 @@ def _membership_text_sites(
     resolution: StreamResolution,
     numeric_ids: _NumericIds,
 ) -> list[_TextSite]:
-    """One membership stream's fields that may carry an id as text.
+    """One membership stream's fields that may carry a value as text.
 
-    The owner's identity and each member id, where typed as a number. An
-    element field is a cell of its declared type, which it always carries.
+    The owner's identity and each member id, where typed as a number, and each
+    element field under a `duration` election. Any other element field is a cell of its
+    declared type, which it always carries.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -3065,15 +3140,19 @@ def _membership_text_sites(
         numeric_ids: The ids each numeric index resolves.
 
     Returns:
-        The sites, after-image order; none when no index is numeric.
+        The sites, after-image order; none when no index is numeric and no
+        field is a duration.
     """
-    if not numeric_ids:
+    if not numeric_ids and not any(
+        isinstance(election, DurationElection)
+        for election in column_elections(stream).values()
+    ):
         return []
     owner = stream.membership.kind
     election = resolution.election
     table = sidecar.membership_table(owner, stream.membership.property)
     columns = {column.name: column for column in table.columns}
-    ids_sql = (
+    rows_sql = (
         f'SELECT * FROM main."{table.name}"'
         f' WHERE "fork_path" = {sql_literal(resolution.fork_path)}'
     )
@@ -3082,15 +3161,26 @@ def _membership_text_sites(
         for field in membership_reference_fields(table)
         if field in stream.fields
     }
+    output_columns = _stream_output_columns(sidecar, stream, resolution)
+    seam = _build_render_seam(sidecar, stream, None, output_columns, {})
     sites: list[_TextSite] = []
-    for entry in _stream_output_columns(sidecar, stream, resolution):
+    for entry in output_columns:
         if entry.wire.json == "string":
             continue
-        if entry.source_kind == "identity":
+        elected = seam.elections.get(entry.source)
+        if isinstance(elected, DurationElection):
+            field = entry.source.removeprefix("elem__")
+            sent_raw = f"(({_sent_as_text_sql(seam, entry.source)}) IS NOT NULL)"
+            carried = _duration_wording(
+                f"{owner}.{stream.membership.property}.{field}",
+                columns[entry.source].type,
+                elected.duration,
+            )
+        elif entry.source_kind == "identity":
             surface = cast(_KeyedSurface, entry.source)
             key_type = surface_type(sidecar, owner, surface)
             sent_raw = _id_sent_raw_sql("record_id", numeric_ids[(owner, surface)])
-            source = f"{owner}.record_id"
+            carried = _raw_id_wording(f"{owner}.record_id", key_type)
         elif entry.source in member_ids:
             field = member_ids[entry.source]
             kind_column = f"member__{field}__kind"
@@ -3100,16 +3190,18 @@ def _membership_text_sites(
             sent_raw = _paired_id_sent_raw_sql(
                 entry.source, kind_column, numeric_ids, election
             )
-            source = f"{owner}.{stream.membership.property}.{field}"
+            carried = _raw_id_wording(
+                f"{owner}.{stream.membership.property}.{field}", key_type
+            )
         else:
             continue
         sites.append(
             _TextSite(
                 field=entry.output_key,
                 sent_as_text=sent_raw,
-                carried=_raw_id_wording(source, key_type),
+                carried=carried,
                 tracked=None,
-                ids_sql=ids_sql,
+                values_sql=rows_sql,
             )
         )
     return sites
@@ -3122,9 +3214,9 @@ def _sites_to_count(
 ) -> list[_TextSite]:
     """The sites the emit holds a value for that goes out as text.
 
-    A reference or key site is decided by its ids, wherever they stand and
-    whatever the stream selects, in one statement; a value site by
-    `text_carried`.
+    A reference, key or `duration` site is decided by its values, wherever they
+    stand and whatever the stream selects, in one statement; any other value
+    site by `text_carried`.
 
     Args:
         emit: The open emit.
@@ -3134,22 +3226,18 @@ def _sites_to_count(
     Returns:
         The sites whose count may be positive, order kept.
     """
-    id_sites = [site for site in sites if site.ids_sql is not None]
-    unresolved: set[str] = set()
-    if id_sites:
+    probed = [site for site in sites if site.values_sql is not None]
+    holding: set[str] = set()
+    if probed:
         exists = ", ".join(
-            f'EXISTS (SELECT 1 FROM ({site.ids_sql}) AS "{_STREAM_FOLD_ALIAS}"'
+            f'EXISTS (SELECT 1 FROM ({site.values_sql}) AS "{_STREAM_FOLD_ALIAS}"'
             f" WHERE {site.sent_as_text})"
-            for site in id_sites
+            for site in probed
         )
         found = emit.query(f"SELECT {exists}", ())[0]
-        unresolved = {
-            site.field for site, hit in zip(id_sites, found, strict=True) if hit
-        }
+        holding = {site.field for site, hit in zip(probed, found, strict=True) if hit}
     return [
-        site
-        for site in sites
-        if site.tracked in text_carried or site.field in unresolved
+        site for site in sites if site.tracked in text_carried or site.field in holding
     ]
 
 
@@ -3197,6 +3285,88 @@ def _sent_as_text_message(stream_name: str, site: _TextSite, count: int) -> str:
     )
 
 
+def _elected_values_sql(
+    sidecar: "Sidecar",
+    stream: "KindStream | MembershipStream",
+    resolution: StreamResolution,
+    column: str,
+) -> str:
+    """Every value of one elected column a stream may show, at any seek position.
+
+    Read off the stream's own fold and selection. A kind stream's has the
+    property as its whole change scope, whatever `only` / `ignore` say: each
+    write while the record is selected is then an event, so a value a seek
+    shows between two of the stream's events is among them. A value held only
+    outside the selection is in none; a 'd' carries NULL.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        stream: The resolved stream.
+        resolution: The pair's own eager-pass result.
+        column: The fold column.
+
+    Returns:
+        A SELECT carrying `column`: the rows of that fold the stream selects.
+    """
+    if isinstance(stream, KindStream):
+        prop = column[len(PROP_PREFIX) :]
+        stream = stream.model_copy(
+            update={"properties": [prop], "only": [prop], "ignore": None}
+        )
+    fold = _build_stream_fold(sidecar, stream, resolution)
+    return (
+        f'SELECT * FROM ({fold.sql}) AS "{_STREAM_FOLD_ALIAS}"'
+        f"{_where_sql(fold.predicates)}"
+    )
+
+
+def _refuse_inexact_durations(emit: "Emit", resolution: StreamResolution) -> None:
+    """Refuse an unmarked bundle whose value under a stream's `duration` election
+    is not a whole number of the unit.
+
+    Runs in the identity pre-pass, so no event precedes the refusal whatever
+    entry the stream is read through. One statement per elected field, over
+    `_elected_values_sql`; it raises for the field's least such value.
+
+    Args:
+        emit: The open emit.
+        resolution: The eager pass's resolution.
+
+    Raises:
+        DurationNotWhole: Naming the stream, the field, the value and the unit;
+            the first such field, stream declaration then after-image order.
+        RunDatabaseError: A query fails.
+    """
+    sidecar = emit.sidecar
+    if on_inexact_duration(sidecar) == "null":
+        return
+    for stream in resolution.streams:
+        elections = column_elections(stream)
+        for entry in _stream_output_columns(sidecar, stream, resolution):
+            election = elections.get(entry.source)
+            if not isinstance(election, DurationElection):
+                continue
+            assert entry.wire.read_as is not None, "a duration is read as an integer"
+            length = read_history_value(
+                f'"{_STREAM_FOLD_ALIAS}"."{entry.source}"', entry.wire.read_as
+            ).expr
+            values_sql = _elected_values_sql(sidecar, stream, resolution, entry.source)
+            rendered = render_duration_expr(
+                '"_least"."ns"',
+                election.duration,
+                "error",
+                stream.name,
+                entry.output_key,
+            )
+            emit.query(
+                f'SELECT {rendered} FROM (SELECT MIN({length}) AS "ns"'
+                f' FROM ({values_sql}) AS "{_STREAM_FOLD_ALIAS}"'
+                f" WHERE {duration_inexact_sql(length, election.duration)})"
+                ' AS "_least"',
+                (),
+            )
+
+
 def deliver_text_carried_values(
     emit: "Emit",
     resolution: StreamResolution,
@@ -3212,8 +3382,9 @@ def deliver_text_carried_values(
     ids the identity index does not hold, over the stream's own fold and
     selection. Runs no counting query for a stream none of whose fields can
     hold such a value: one scan of `history` (`text_carried_properties`) and,
-    for a stream with references or keys typed as numbers, one statement over
-    their ids decide that first, so a conformant emit counts nothing.
+    for a stream with `duration` fields or with references or keys typed as
+    numbers, one statement over their values decide that first, so a conformant emit
+    counts nothing.
 
     Args:
         emit: The open emit.
@@ -3574,8 +3745,9 @@ def iter_stream_events(
     two, at call time, the streaming pre-pass (`build_stream_identity`)
     guards and builds every identity index with `notice_sink`, so a broken
     elected key notices (marked bundle) or refuses (unmarked) before the
-    first event, and a `json_keys` key no value has and a field whose events
-    carry a value as text are noticed there too.
+    first event, a `duration` that is not whole refuses an unmarked bundle, and a
+    `json_keys` key no value has and a field whose events carry a value as text are
+    noticed there too.
 
     See § Ordering and `seq`, § Timestamp rendering, § Business Rules,
     § Message-key election.
@@ -3618,6 +3790,8 @@ def iter_stream_events(
             PredicateSelectsNothing: A stream's `where` resolution fails.
         ElectedKeyDuplicate: An elected key the streams render is not a
             bijection on record_id, and the bundle is unmarked.
+        DurationNotWhole: A length a stream renders is not a whole number of its
+            unit, and the bundle is unmarked.
         RunDatabaseError: A pre-pass query fails.
     """
     resolution = resolve_streams(emit, config, anchor, notice_sink)

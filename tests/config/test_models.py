@@ -21,6 +21,7 @@ from fabulexa_forge.config.models import (
     DecimalSpec,
     DerivedSpec,
     DimensionalConfig,
+    DurationElection,
     ElapsedSpec,
     ExcludeDecl,
     ExportConfig,
@@ -33,6 +34,7 @@ from fabulexa_forge.config.models import (
     RenameEntry,
     ScdWindowSpec,
     SourceDecl,
+    SourceEventSourceDecl,
     SourceTableDecl,
     StrictBaseModel,
     TableDecl,
@@ -513,6 +515,80 @@ def test_json_keys_spec_digits_out_of_range_rejects() -> None:
     with pytest.raises(ValidationError, match="0..12"):
         JsonKeysSpec.model_validate(
             {"from": "prop__payload", "round": {"discount": 13}}
+        )
+
+
+# ---------------------------------------------------------------------------
+# duration: the `render` form and derived: duration
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("unit", ["days", "hours", "minutes"])
+def test_duration_loads_on_every_source_surface(unit: str) -> None:
+    """A source table's and an events source's `render` take `{duration: <unit>}`,
+    and `derived: duration` takes a source column and the unit."""
+    entry = {"duration": unit}
+    table = SourceTableDecl.model_validate(
+        {"name": "orders", "kind": "order", "render": {"prop__terms": entry}}
+    )
+    events = SourceEventSourceDecl.model_validate(
+        {"kind": "order", "render": {"terms": entry}}
+    )
+    derived = DerivedSpec.model_validate(
+        {"duration": {"from": "prop__terms", "unit": unit}}
+    )
+
+    assert table.render == {"prop__terms": DurationElection.model_validate(entry)}
+    assert events.render == {"terms": DurationElection.model_validate(entry)}
+    assert derived.duration is not None
+    assert (derived.duration.from_, derived.duration.unit) == ("prop__terms", unit)
+
+
+@pytest.mark.parametrize(
+    ("spec", "field"),
+    [
+        pytest.param({"from": "prop__terms"}, "unit", id="no-unit"),
+        pytest.param({"unit": "days"}, "from", id="no-source"),
+        pytest.param({"from": "prop__terms", "unit": "seconds"}, "unit", id="seconds"),
+        pytest.param({"from": "prop__terms", "unit": "days", "as": 1}, "as", id="more"),
+    ],
+)
+def test_derived_duration_refuses_a_malformed_spec(
+    spec: dict[str, object], field: str
+) -> None:
+    """A missing source or unit, a unit outside the three, and an unknown field
+    are refused at load, the error naming the field."""
+    with pytest.raises(ValidationError, match=rf"(?m)^duration\.{field}$"):
+        DerivedSpec.model_validate({"duration": spec})
+
+
+@pytest.mark.parametrize("entry", [{"duration": "seconds"}, {"duration": None}, {}])
+def test_render_duration_refuses_a_malformed_entry(entry: dict[str, object]) -> None:
+    """A unit outside the three, an empty one and an empty entry are refused at
+    load, the error naming the column."""
+    with pytest.raises(ValidationError, match=r"(?m)^render\.prop__terms"):
+        SourceTableDecl.model_validate(
+            {"name": "orders", "kind": "order", "render": {"prop__terms": entry}}
+        )
+
+
+def test_absent_duration_is_left_out_of_the_dump() -> None:
+    """A column that elects no duration dumps without the key, so the manifest
+    and the drip fingerprint of its config do not name it."""
+    spec = DerivedSpec.model_validate(
+        {"decimal": {"from": "prop__amount", "as": [4, 3]}}
+    )
+    assert "duration" not in spec.model_dump(mode="json")
+
+
+def test_derived_duration_excludes_another_kind() -> None:
+    """duration + decimal combination raises."""
+    with pytest.raises(ValidationError, match="must set exactly one of"):
+        DerivedSpec.model_validate(
+            {
+                "duration": {"from": "prop__terms", "unit": "days"},
+                "decimal": {"from": "prop__amount", "as": [4, 3]},
+            }
         )
 
 

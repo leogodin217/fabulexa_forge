@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 __all__ = [
     "COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE",
     "CONTRIBUTES_NO_UPDATE",
+    "DURATION_NOT_WHOLE",
     "ENTRY_DROPPED",
     "HISTORY_VALUE_UNCASTABLE",
     "JSON_KEY_UNSEEN",
@@ -64,6 +65,10 @@ key is knowable for an unresolved id and the column's type cannot hold the id
 HISTORY_VALUE_UNCASTABLE: Final = "history-value-uncastable"
 """The notice code for an output column rendering NULL where a reconstructed
 `history` value is no value of the property's declared type."""
+
+DURATION_NOT_WHOLE: Final = "duration-not-whole"
+"""The notice code for an output column of a marked bundle rendering NULL where a
+length of time is not a whole number of the elected unit."""
 
 STREAM_VALUE_SENT_AS_TEXT: Final = "stream-value-sent-as-text"
 """The notice code for a stream field some of whose events carry a value as the

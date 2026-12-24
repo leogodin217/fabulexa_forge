@@ -456,3 +456,17 @@ def test_incremental_with_exclude_and_rename_no_slice_at_loads() -> None:
     assert config.base is not None
     assert config.base.slice_at is None
     assert config.incremental is not None
+
+
+# ---------------------------------------------------------------------------
+# render: the forms base does not take
+# ---------------------------------------------------------------------------
+
+
+def test_duration_election_refused() -> None:
+    """`{duration: days}` is no base rendering: the entry is refused at load, the
+    error naming its column."""
+    with pytest.raises(ValidationError, match=r"(?m)^render\.prop__terms"):
+        BaseRenderDecl.model_validate(
+            {"table": "records__order", "render": {"prop__terms": {"duration": "days"}}}
+        )

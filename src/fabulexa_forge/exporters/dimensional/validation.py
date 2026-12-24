@@ -68,6 +68,7 @@ from fabulexa_forge.derivations.journey import JOURNEY_COLUMNS
 from fabulexa_forge.errors import (
     DateParseSourceColumn,
     DecimalSourceIsDouble,
+    DurationSourceIsInteger,
     ElectionDimKeyDisagrees,
     ExportError,
     JsonKeepOnHistoryGrain,
@@ -104,6 +105,7 @@ from fabulexa_forge.exporters.dimensional.populations import (
     resolve_fk_surface,
 )
 from fabulexa_forge.exporters.dimensional.scd import projected_tracked_props
+from fabulexa_forge.exporters.durations import check_duration_source_type
 from fabulexa_forge.exporters.election import check_surface_declared, resolve_election
 from fabulexa_forge.exporters.reserved_names import (
     RESERVED_PRESENTATION_COLUMN_NAME,
@@ -335,9 +337,9 @@ def check_projection_column_exists(
     """Enforce ProjectionColumnExists for a single column declaration.
 
     Checks from, correlation, derived.value_map.from, derived.date_parse.from,
-    derived.decimal.from, derived.json_keys.from, and a `date_ref` parse
-    shape's `from_` against the grain surface — each derived `from` (and a
-    `date_ref` parse shape's `from_`) resolves off the grain's projectable
+    derived.decimal.from, derived.duration.from, derived.json_keys.from, and
+    a `date_ref` parse shape's `from_` against the grain surface — each derived `from`
+    (and a `date_ref` parse shape's `from_`) resolves off the grain's projectable
     surface exactly as `value_map.from` does.
 
     Args:
@@ -359,6 +361,8 @@ def check_projection_column_exists(
         src = col_decl.derived.date_parse.from_
     elif col_decl.derived is not None and col_decl.derived.decimal is not None:
         src = col_decl.derived.decimal.from_
+    elif col_decl.derived is not None and col_decl.derived.duration is not None:
+        src = col_decl.derived.duration.from_
     elif col_decl.derived is not None and col_decl.derived.json_keys is not None:
         src = col_decl.derived.json_keys.from_
     elif col_decl.date_ref is not None and col_decl.date_ref.from_ is not None:
@@ -544,8 +548,8 @@ def _resolve_grain_source_type(
     (`history_grain_value_type`), the type `value_map`'s literal typing reads
     too. Any other column's is the sidecar's for the resolved source table. A
     structural, virtual, or grain-constant source with no matching sidecar
-    column returns None — no declared type behind it. Shared by the three
-    typed derived-source gates (`date_parse`, `decimal`, `json_keys`).
+    column returns None — no declared type behind it. Shared by the typed
+    derived-source gates (`date_parse`, `decimal`, `duration`, `json_keys`).
 
     Args:
         from_: The source column's name (source spelling).
@@ -649,6 +653,50 @@ def check_decimal_source_column(
             f"decimal column '{col_decl.name}' on '{table_decl.name}':"
             f" source must be an existing DOUBLE column (got {got})"
         )
+
+
+def check_duration_source_column(
+    col_decl: "ColumnDecl",
+    table_decl: "TableDecl",
+    source_table_name: str,
+    sidecar: "Sidecar",
+) -> None:
+    """Enforce DurationSourceIsInteger: the duration source is a payload column
+    of a declared integer type.
+
+    Existence/resolution is ProjectionColumnExists'. A structural column is
+    refused whatever its type: it is an instant, an index or an id.
+
+    Args:
+        col_decl: The column declaration potentially containing a duration spec.
+        table_decl: The output table declaration (for error messages).
+        source_table_name: The resolved DuckDB source table name.
+        sidecar: The open emit's sidecar.
+
+    Raises:
+        DurationSourceIsInteger: The source is a structural column, or carries
+            no declared integer type.
+    """
+    if col_decl.derived is None or col_decl.derived.duration is None:
+        return
+
+    source_column = col_decl.derived.duration.from_
+    subject = f"duration column '{col_decl.name}' on '{table_decl.name}'"
+    is_payload = source_column.startswith(("prop__", "elem__")) or (
+        history_grain_value_type(table_decl.source, sidecar, source_column) is not None
+    )
+    if not is_payload:
+        raise DurationSourceIsInteger(
+            f"{subject}: '{source_column}' is a structural column, not a length of"
+            " time; duration rendering requires an integer payload column of"
+            " nanoseconds"
+        )
+    check_duration_source_type(
+        subject,
+        _resolve_grain_source_type(
+            source_column, table_decl, source_table_name, sidecar
+        ),
+    )
 
 
 def check_json_keys_source_column(
@@ -1172,7 +1220,7 @@ def _labeled_value_reads(col_decl: "ColumnDecl") -> list[tuple[str, str]]:
     The one enumeration behind `_collect_value_read_sources` (the names) and
     the marked-bundle absent-input reading (`_absent_input`, which labels a
     notice's site with the key): `from`, `correlation`, `value_map` /
-    `date_parse` / `decimal` / `json_keys` `from`, `timestamp` `source`,
+    `date_parse` / `decimal` / `duration` / `json_keys` `from`, `timestamp` `source`,
     elapsed `correlate_on` / `start_source` / `end_source` / `other_where`
     keys, and a `date_ref`'s `source` or `from`.
 
@@ -1203,6 +1251,8 @@ def _labeled_value_reads(col_decl: "ColumnDecl") -> list[tuple[str, str]]:
             reads.append((derived.date_parse.from_, "from"))
         if derived.decimal is not None:
             reads.append((derived.decimal.from_, "from"))
+        if derived.duration is not None:
+            reads.append((derived.duration.from_, "from"))
         if derived.json_keys is not None:
             reads.append((derived.json_keys.from_, "from"))
     if col_decl.date_ref is not None:
@@ -1219,8 +1269,8 @@ def _collect_value_read_sources(col_decl: "ColumnDecl") -> list[str]:
     Covers from, correlation, resolved value_map.from, derived: timestamp
     source, derived: elapsed correlate_on/start_source/end_source/
     other_where keys, derived: date_parse.from, derived: decimal.from,
-    derived: json_keys.from, and date_ref.source / date_ref.from_
-    (whichever is set) — the exhaustive SliceOnlyColumnRefused value-read
+    derived: duration.from, derived: json_keys.from, and date_ref.source /
+    date_ref.from_ (whichever is set) — the exhaustive SliceOnlyColumnRefused value-read
     surface (lookup and fk hops are checked separately). Each derived
     source is a value-read like any other: it joins this surface list, so
     deriving from a slice_only column is refused at plan time (§ The
@@ -1440,8 +1490,8 @@ def check_scd2_column_mode_supported(
 
     The type2 surface admits from, null, derived: scd_window, date_ref, and
     the pure per-row value renderings derived: timestamp / date_parse /
-    value_map / decimal / json_keys — each a pure function of one row's
-    source value, evaluated per record for constant sources and per version
+    value_map / decimal / duration / json_keys — each a pure function of one
+    row's source value, evaluated per record for constant sources and per version
     for tracked sources. It refuses fk, correlation, derived: ordinal, and
     derived: elapsed — cross-row or grain-surface semantics the type2 build
     does not define. (lookup is gated separately by LookupColumnSafety;
@@ -1476,7 +1526,8 @@ def check_scd2_column_mode_supported(
             f" {mode} is not supported on an scd: type2 table; type2 columns"
             " support only from, null, derived: scd_window, date_ref, and the"
             " value renderings derived: timestamp, derived: date_parse,"
-            " derived: value_map, derived: decimal, and derived: json_keys"
+            " derived: value_map, derived: decimal, derived: duration, and"
+            " derived: json_keys"
         )
 
 
@@ -1490,7 +1541,7 @@ def check_scd2_tracked_sibling_refused(
 
     No-op unless `table_decl.scd == "type2"`. For each value read of the
     column that a type-2 table admits (`from`, the `derived` value renderings
-    value_map / timestamp / date_parse / decimal / json_keys, and
+    value_map / timestamp / date_parse / decimal / duration / json_keys, and
     `date_ref`'s source), refuse a `ref_index__<p>` or `ref_kind__<p>` whose
     sibling `prop__<p>` is `history_tracked: true`. Runs in `resolve_table`'s
     per-column loop right after `check_scd2_column_mode_supported` (which
@@ -2186,6 +2237,8 @@ def resolve_table(
             column.
         DecimalSourceIsDouble: A decimal source is not a declared DOUBLE
             column.
+        DurationSourceIsInteger: A duration source is not a payload column of
+            a declared integer type.
         JsonKeysSourceIsVarchar: A json_keys source is not a
             declared VARCHAR column.
         JsonKeepOnHistoryGrain: A json_keys column sets keep on a history
@@ -2317,6 +2370,7 @@ def _validate_declaration(
         check_temporal_render_requires_anchor(col_decl, anchor)
         check_date_parse_source_column(col_decl, table_decl, source_table_name, sidecar)
         check_decimal_source_column(col_decl, table_decl, source_table_name, sidecar)
+        check_duration_source_column(col_decl, table_decl, source_table_name, sidecar)
         check_json_keys_source_column(col_decl, table_decl, source_table_name, sidecar)
         check_json_keep_grain(col_decl, table_decl)
         check_elapsed_columns_exist(col_decl, table_decl, source_table_name, sidecar)

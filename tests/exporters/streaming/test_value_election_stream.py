@@ -526,9 +526,11 @@ class TestKindStreamRenderEvents:
         as string with or without the `decimal` and `json_keys` elections —
         they change the value only, never the field's Connect type."""
         elected = {
-            "prop__volume": wire_type_for_election(DecimalElection(decimal=(6, 3))),
+            "prop__volume": wire_type_for_election(
+                DecimalElection(decimal=(6, 3)), "DOUBLE"
+            ),
             "prop__context": wire_type_for_election(
-                JsonKeysElection(json_keys=JsonKeys(round={"pct": 2}))
+                JsonKeysElection(json_keys=JsonKeys(round={"pct": 2})), "VARCHAR"
             ),
         }
         silent = {

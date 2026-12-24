@@ -15,7 +15,7 @@ TIMESTAMP denotation authority — and `render_date_parse_expr`, the one
 VARCHAR->{DATE,TIME,TIMESTAMP} parse renderer every mode (dimensional,
 source, base) shares (temporal-elections sprint Phase 4;
 scd2-derived-temporal-parse sprint Phase 1 widens the family beyond DATE).
-Also covers `render_decimal_expr` and the JSON cell functions
+Also covers `render_decimal_expr`, `render_duration_expr` and the JSON cell functions
 (`published_json_text` / `kept_json_text`, the two expressions that call them
 and `register_render_functions`).
 Also covers `is_varchar_type`, the one VARCHAR predicate, `holds_zoned_instant`, the
@@ -39,7 +39,7 @@ from collections import Counter
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
@@ -50,11 +50,13 @@ from pydantic import TypeAdapter
 import fabulexa_forge
 from fabulexa_forge import _sql
 from fabulexa_forge._sql import (
+    DurationUnit,
     cast_predicate_element,
     cast_to_declared_type,
     date_key_expr,
     date_parse_denoted_type,
     date_parse_expr,
+    duration_inexact_sql,
     holds_zoned_instant,
     instant_family,
     is_declared_type_name,
@@ -68,6 +70,7 @@ from fabulexa_forge._sql import (
     register_render_functions,
     render_date_parse_expr,
     render_decimal_expr,
+    render_duration_expr,
     render_json_keys_expr,
     render_predicate_condition,
     render_wire_instant_expr,
@@ -1288,6 +1291,73 @@ def test_render_decimal_expr_negative_value_rounds_correctly() -> None:
     """A negative value rounds to the declared scale, sign preserved."""
     value, _ = _execute_decimal(-17.4, 4, 0)
     assert value == Decimal("-17")
+
+
+# ---------------------------------------------------------------------------
+# render_duration_expr: the one duration rendering authority
+# ---------------------------------------------------------------------------
+
+
+def _duration(
+    ns: str, unit: DurationUnit, on_inexact: Literal["error", "null"]
+) -> tuple[object, ...]:
+    """The rendered value of one SQL literal of nanoseconds, and its type."""
+    expr = render_duration_expr('"ns"', unit, on_inexact, "orders", "terms")
+    with duckdb.connect() as conn:
+        row = conn.execute(
+            f'SELECT {expr}, typeof({expr}) FROM (SELECT {ns} AS "ns")'
+        ).fetchone()
+    assert row is not None
+    return row
+
+
+@pytest.mark.parametrize(
+    ("ns", "unit", "whole"),
+    [
+        ("864000000000000", "days", 10),
+        ("90000000000000", "hours", 25),
+        ("5400000000000", "minutes", 90),
+        ("0", "days", 0),
+        ("-864000000000000", "days", -10),
+        ("CAST(120000000000 AS UBIGINT)", "minutes", 2),
+        ("CAST(172800000000000 AS HUGEINT)", "days", 2),
+        ("9223372020000000000", "minutes", 153722867),
+        ("CAST(NULL AS BIGINT)", "days", None),
+    ],
+)
+@pytest.mark.parametrize("on_inexact", ["error", "null"])
+def test_render_duration_expr_gives_whole_units(
+    ns: str, unit: DurationUnit, whole: int | None, on_inexact: Literal["error", "null"]
+) -> None:
+    """A whole length, negative and near BIGINT's end included, is its exact
+    count of units as BIGINT on either rule; NULL stays NULL."""
+    assert _duration(ns, unit, on_inexact) == (whole, "BIGINT")
+
+
+@pytest.mark.parametrize(
+    ("ns", "unit"),
+    [("90000000000000", "days"), ("-90000000000000", "days"), ("1", "minutes")],
+)
+def test_render_duration_expr_inexact_length(ns: str, unit: DurationUnit) -> None:
+    """A length that is not whole is NULL, or an error naming the table, the
+    column, the value and the unit."""
+    assert _duration(ns, unit, "null") == (None, "BIGINT")
+    message = (
+        f"column 'terms' on 'orders': value {ns} ns is not a whole number of {unit}"
+    )
+    with pytest.raises(duckdb.InvalidInputException, match=re.escape(message)):
+        _duration(ns, unit, "error")
+
+
+def test_duration_inexact_sql_is_never_null() -> None:
+    """Only a length that is not whole meets the predicate; NULL does not."""
+    predicate = duration_inexact_sql('"ns"', "days")
+    with duckdb.connect() as conn:
+        rows = conn.execute(
+            f"SELECT {predicate} FROM (VALUES (1, 864000000000000), (2, 90000000000000),"
+            f' (3, NULL)) AS "t"("id", "ns") ORDER BY "id"'
+        ).fetchall()
+    assert rows == [(False,), (True,), (False,)]
 
 
 # ---------------------------------------------------------------------------

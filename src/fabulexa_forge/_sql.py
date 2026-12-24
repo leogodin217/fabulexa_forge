@@ -7,7 +7,7 @@ import json
 import re
 from decimal import ROUND_HALF_UP, Context, Decimal, InvalidOperation
 from functools import partial
-from typing import TYPE_CHECKING, Literal, NamedTuple, cast
+from typing import TYPE_CHECKING, Final, Literal, NamedTuple, cast
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -1099,7 +1099,7 @@ def render_wire_instant_expr(typed_expr: str, sql_type: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Value rendering elections: decimal + json_keys authorities
+# Value rendering elections: decimal, duration + json_keys authorities
 # ---------------------------------------------------------------------------
 
 
@@ -1148,6 +1148,72 @@ def render_decimal_expr(
         f" THEN TRY_CAST({source_expr} AS {decimal_type})"
         f" ELSE CAST({error_expr} AS {decimal_type})"
         " END"
+    )
+
+
+DurationUnit = Literal["days", "hours", "minutes"]
+"""The units a length of time is published in."""
+
+_NS_PER_UNIT: "dict[DurationUnit, int]" = {
+    "days": 86_400 * 10**9,
+    "hours": 3_600 * 10**9,
+    "minutes": 60 * 10**9,
+}
+
+DURATION_NOT_WHOLE_MARK: Final = "DurationNotWhole: "
+"""What the text of the SQL error `render_duration_expr` raises starts with: the
+reader turns an error so marked into a `DurationNotWhole`."""
+
+
+def duration_inexact_sql(ns_expr: str, unit: DurationUnit) -> str:
+    """The predicate that a nanosecond length is not a whole number of a unit.
+
+    Args:
+        ns_expr: SQL of the integer nanoseconds.
+        unit: The elected unit.
+
+    Returns:
+        A boolean SQL expression, never NULL: FALSE for NULL.
+    """
+    return f"COALESCE({ns_expr} % {_NS_PER_UNIT[unit]} <> 0, FALSE)"
+
+
+def render_duration_expr(
+    ns_expr: str,
+    unit: DurationUnit,
+    on_inexact: Literal["error", "null"],
+    table: str,
+    column: str,
+) -> str:
+    """A nanosecond length as whole units: the one duration authority every
+    mode compiles. Returns a bare expression (no alias).
+
+    Args:
+        ns_expr: SQL of the integer nanoseconds (an unreadable history text
+            already NULL).
+        unit: The elected unit.
+        on_inexact: "error" raises from SQL, naming table, column, value and
+            unit (an unmarked bundle); "null" yields NULL (a marked bundle: a
+            table counts it, a text place falls back to the text).
+        table: The output table or stream, for the message.
+        column: The output column, for the message.
+
+    Returns:
+        A BIGINT expression, by integer division alone; NULL gives NULL; a
+        negative whole length divides exactly.
+    """
+    inexact_value = "NULL"
+    if on_inexact == "error":
+        prefix = sql_literal(
+            f"{DURATION_NOT_WHOLE_MARK}column '{column}' on '{table}': value "
+        )
+        suffix = sql_literal(f" ns is not a whole number of {unit}")
+        inexact_value = (
+            f"CAST(error({prefix} || CAST({ns_expr} AS VARCHAR) || {suffix}) AS BIGINT)"
+        )
+    return (
+        f"CASE WHEN {duration_inexact_sql(ns_expr, unit)} THEN {inexact_value}"
+        f" ELSE CAST({ns_expr} // {_NS_PER_UNIT[unit]} AS BIGINT) END"
     )
 
 

@@ -18,7 +18,9 @@ two computations cannot disagree), before any writer runs. After each compile
 it counts every fk column's `reference-unrenderable` rows (§
 `_unrenderable_fk_sites`, the same recompute posture) and reports them, then
 does the same for every column rendering an unreadable `history` value NULL
-(`history-value-uncastable`, § `_uncastable_sites`).
+(`history-value-uncastable`, § `_uncastable_sites`), and on a marked bundle for
+every column rendering a length that is not whole NULL (`duration-not-whole`, §
+`_inexact_duration_sites`).
 
 Each table compiles from its resolution (`validation.resolve_table`): on a
 bundle `corrupt` marked, the resolved declaration without the columns the
@@ -39,7 +41,12 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from fabulexa_forge.anchor import EffectiveAnchor
-    from fabulexa_forge.config.models import ColumnDecl, ExportConfig, TableDecl
+    from fabulexa_forge.config.models import (
+        ColumnDecl,
+        ExportConfig,
+        SourceDecl,
+        TableDecl,
+    )
     from fabulexa_forge.derivations import TruncatedTape
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
     from fabulexa_forge.exporters.election import Election
@@ -50,6 +57,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
 
+from fabulexa_forge._sql import duration_inexact_sql
 from fabulexa_forge.config.models import DimensionalConfig, scd_window_bound
 from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
 from fabulexa_forge.derivations.guard import branch_slice_at
@@ -88,7 +96,10 @@ from fabulexa_forge.exporters.dimensional.populations import (
 from fabulexa_forge.exporters.dimensional.references import (
     resolve_dimensional_references,
 )
-from fabulexa_forge.exporters.dimensional.scd import build_scd2_unreadable_count_sql
+from fabulexa_forge.exporters.dimensional.scd import (
+    build_scd2_inexact_duration_count_sql,
+    build_scd2_unreadable_count_sql,
+)
 from fabulexa_forge.exporters.dimensional.shapes import dimensional_shape
 from fabulexa_forge.exporters.dimensional.validation import (
     TableResolution,
@@ -97,6 +108,11 @@ from fabulexa_forge.exporters.dimensional.validation import (
 from fabulexa_forge.exporters.dimensional.windowing import (
     resolve_upsert_delivery,
     window_delivery_class,
+)
+from fabulexa_forge.exporters.durations import (
+    InexactDurationSite,
+    on_inexact_duration,
+    report_inexact_durations,
 )
 from fabulexa_forge.exporters.edge_render import (
     UnrenderableSite,
@@ -383,6 +399,104 @@ def _uncastable_sites(
     return tuple(sites)
 
 
+def _payload_label(source: "SourceDecl", column: str) -> str:
+    """A grain's payload column, as a notice names it.
+
+    Args:
+        source: The table's grain source.
+        column: The grain-surface column (`prop__<p>`, `elem__<f>`, or a history
+            grain's `value`).
+
+    Returns:
+        `<kind>.<property>`; `<kind>.<property>.<field>` for an element field.
+    """
+    if column.startswith("prop__"):
+        return f"{source.kind}.{column.removeprefix('prop__')}"
+    owner = f"{source.kind}.{source.property}"
+    if column.startswith("elem__"):
+        return f"{owner}.{column.removeprefix('elem__')}"
+    return owner
+
+
+def _inexact_duration_sites(
+    resolution: TableResolution,
+    sidecar: "Sidecar",
+    anchor: "EffectiveAnchor | None",
+    fork_path: str,
+    config: DimensionalConfig,
+    election: "Election",
+    reconcile_at: int | None,
+) -> tuple[InexactDurationSite, ...]:
+    """One `duration-not-whole` site per `derived: duration` column, on a marked
+    bundle.
+
+    Each counts the table's output rows whose own length is not a whole number
+    of the unit: a type-2 table's version rows
+    (`build_scd2_inexact_duration_count_sql`), any other table's grain rows. An
+    unreadable text is NULL on both, so it is no such row.
+
+    Args:
+        resolution: The table's resolution (its resolved declaration).
+        sidecar: The compile's sidecar.
+        anchor: The resolved EffectiveAnchor, or None.
+        fork_path: The sole branch.
+        config: The dimensional config.
+        election: The resolved election.
+        reconcile_at: As `_compile_tables`.
+
+    Returns:
+        The sites, column order, each `count_parts` unwrapped; none on an
+        unmarked bundle, which refuses such a value, nor for a table narrowed
+        to no row.
+    """
+    table_decl = resolution.table_decl
+    durations = [
+        (col_decl.name, col_decl.derived.duration)
+        for col_decl in table_decl.columns
+        if col_decl.derived is not None and col_decl.derived.duration is not None
+    ]
+    if (
+        not durations
+        or resolution.matches_no_row
+        or on_inexact_duration(sidecar) == "error"
+    ):
+        return ()
+    sites: list[InexactDurationSite] = []
+    for name, duration in durations:
+        if table_decl.scd == "type2":
+            count_parts: tuple[str, ...] = (
+                build_scd2_inexact_duration_count_sql(
+                    table_decl,
+                    resolution.source_table_name,
+                    sidecar,
+                    fork_path,
+                    duration,
+                    reconcile_at=reconcile_at,
+                ),
+            )
+        else:
+            count_parts = build_grain_count_sql(
+                table_decl,
+                resolution.source_table_name,
+                sidecar,
+                anchor,
+                fork_path,
+                config,
+                election,
+                duration_inexact_sql(f'"_grain"."{duration.from_}"', duration.unit),
+            )
+        sites.append(
+            InexactDurationSite(
+                table=table_decl.name,
+                column=name,
+                source=_payload_label(table_decl.source, duration.from_),
+                unit=duration.unit,
+                count_parts=count_parts,
+            )
+        )
+    return tuple(sites)
+
+
 @dataclass(frozen=True)
 class _CompiledTable:
     """One table's full-export compile.
@@ -394,12 +508,14 @@ class _CompiledTable:
             `count_parts` wrapped as `spec.parts` are.
         uncastable_sites: Its `history-value-uncastable` sites, wrapped
             likewise.
+        duration_sites: Its `duration-not-whole` sites, wrapped likewise.
     """
 
     resolution: TableResolution
     spec: QuerySpec
     sites: tuple[UnrenderableSite, ...]
     uncastable_sites: tuple[UncastableSite, ...]
+    duration_sites: tuple[InexactDurationSite, ...]
 
 
 def _table_author_descriptions(table_decl: "TableDecl") -> "Mapping[str, str]":
@@ -620,9 +736,12 @@ def build_query_specs(
     over `_unrenderable_fk_sites`; sprint decision 16: each compile counts
     its own rows), then one `history-value-uncastable` notice per column
     rendering an unreadable `history` value NULL
-    (`report_uncastable_history_values` over `_uncastable_sites`), then one
-    `json-key-unseen` notice per table, column and key a `json_keys` column
-    names and no value of the whole emit has (`emit_unseen_json_keys`).
+    (`report_uncastable_history_values` over `_uncastable_sites`), then, on a
+    marked bundle, one `duration-not-whole` notice per column rendering a length
+    that is not whole NULL (`report_inexact_durations` over
+    `_inexact_duration_sites`), then one `json-key-unseen` notice per table, column and
+    key a `json_keys` column names and no value of the whole emit has
+    (`emit_unseen_json_keys`).
 
     Args:
         emit: The open emit (trunk-only; sole branch).
@@ -836,8 +955,8 @@ def _report_sites(
     notice_sink: "NoticeSink",
 ) -> None:
     """Report one compile's sites: every `reference-unrenderable` notice, then
-    every `history-value-uncastable` one, then every `json-key-unseen` one,
-    each in table then column order.
+    every `history-value-uncastable` one, then every `duration-not-whole` one,
+    then every `json-key-unseen` one, each in table then column order.
 
     Args:
         emit: The open emit.
@@ -852,6 +971,11 @@ def _report_sites(
         emit,
         fork_path,
         [site for table in compiled for site in table.uncastable_sites],
+        notice_sink,
+    )
+    report_inexact_durations(
+        emit,
+        [site for table in compiled for site in table.duration_sites],
         notice_sink,
     )
     emit_unseen_json_keys(
@@ -890,7 +1014,8 @@ def _compile_tables(
     names an absent column, wrapped by `base_relations`, its fk relations
     guarded, its spec stamped from the resolved declaration, and its fk
     columns' `reference-unrenderable` sites (`_unrenderable_fk_sites`) and
-    its `history-value-uncastable` sites (`_uncastable_sites`) wrapped by
+    its `history-value-uncastable` (`_uncastable_sites`) and
+    `duration-not-whole` (`_inexact_duration_sites`) sites wrapped by
     `base_relations` too. Every spec's references are stamped last, over the
     whole compile (`_with_references`). The caller reports the sites.
 
@@ -967,12 +1092,16 @@ def _compile_tables(
             reconcile_at,
             reconstructed_at,
         )
+        duration_sites = _inexact_duration_sites(
+            resolution, sidecar, anchor, fork_path, config, election, reconcile_at
+        )
         compiled.append(
             _CompiledTable(
                 resolution,
                 spec,
                 wrap_site_counts(sites, wrap),
                 wrap_site_counts(uncastable_sites, wrap),
+                wrap_site_counts(duration_sites, wrap),
             )
         )
     return _with_references(compiled, election)

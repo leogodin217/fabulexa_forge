@@ -31,8 +31,8 @@ if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.reader.staging import StagedRelation
 
-from fabulexa_forge._sql import register_render_functions
-from fabulexa_forge.errors import ExportRuntimeError
+from fabulexa_forge._sql import DURATION_NOT_WHOLE_MARK, register_render_functions
+from fabulexa_forge.errors import DurationNotWhole, ExportRuntimeError
 from fabulexa_forge.reader.carriage import (
     CarriedBatches,
     CarriedTable,
@@ -69,6 +69,9 @@ _OUT_OF_MEMORY_SENTENCE = (
 _PYTHON_TRACE_RE = re.compile(r"\n\nAt:\n(?:  .+\(\d+\): .+\n)+\Z")
 """The trace DuckDB ends its message with when a registered Python function raises:
 `At:`, then one `<path>(<line>): <function>` line per frame."""
+
+_DURATION_NOT_WHOLE_PREFIX = f"Invalid Input Error: {DURATION_NOT_WHOLE_MARK}"
+"""How DuckDB's message of the error `render_duration_expr` raises starts."""
 
 # Per-process spill directories already scheduled for removal at exit.
 _REMOVE_AT_EXIT: set[Path] = set()
@@ -329,13 +332,17 @@ def _raise_if_memory_limit_refused(memory_limit: str, exc: Exception) -> None:
         ) from exc
 
 
-def run_database_error(prefix: str, exc: Exception) -> RunDatabaseError:
-    """Build the RunDatabaseError for a failed DuckDB statement or fetch.
+def run_database_error(
+    prefix: str, exc: Exception
+) -> RunDatabaseError | DurationNotWhole:
+    """Build the error for a failed DuckDB statement or fetch.
 
     The reader's one translation of a DuckDB failure: an out-of-memory error
     carries one appended sentence naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT, and
     an error raised in a registered Python function loses the trace of local
-    paths DuckDB appends to it (the chained `exc` still holds it). Public
+    paths DuckDB appends to it (the chained `exc` still holds it). The one error a
+    rendering raises to refuse a value, `render_duration_expr`'s, is the author's
+    `DurationNotWhole` in its own words, without the prefix. Public
     so a connection opened by `configured_connection` reports running out of memory
     exactly as the emit connection does.
 
@@ -348,6 +355,8 @@ def run_database_error(prefix: str, exc: Exception) -> RunDatabaseError:
     """
     import duckdb
 
+    if str(exc).startswith(_DURATION_NOT_WHOLE_PREFIX):
+        return DurationNotWhole(str(exc).removeprefix(_DURATION_NOT_WHOLE_PREFIX))
     message = f"{prefix}: {_PYTHON_TRACE_RE.sub('', str(exc))}"
     if isinstance(exc, duckdb.OutOfMemoryException):
         message = f"{message}\n{_OUT_OF_MEMORY_SENTENCE}"
@@ -540,6 +549,8 @@ class Emit:
 
     The single sanctioned path to run.duckdb and base.json. A context manager;
     closing releases the connection. Read-only — the reader never mutates the emit.
+    Every read reports a failed statement through `run_database_error`: a
+    RunDatabaseError, or the DurationNotWhole the statement itself raised.
     """
 
     def __init__(

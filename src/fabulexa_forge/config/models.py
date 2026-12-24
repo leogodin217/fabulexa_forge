@@ -28,6 +28,7 @@ from pydantic import (
 from typing_extensions import Self
 
 from fabulexa_forge._sql import (
+    DurationUnit,
     date_parse_denoted_type,
     is_recognized_sql_type,
     validate_date_parse_format,
@@ -183,6 +184,13 @@ class DecimalElection(StrictBaseModel):
         return self
 
 
+class DurationElection(StrictBaseModel):
+    """A length of time in nanoseconds, published as whole units."""
+
+    duration: DurationUnit
+    """The unit; the column renders the nanoseconds divided by it, exactly."""
+
+
 class InstantElection(StrictBaseModel):
     """Payload sim-instant declaration: BIGINT ns source, rendered via the anchor through the shared instant-election vocabulary."""  # noqa: E501
 
@@ -327,10 +335,16 @@ RenderElection = (
 """A render-map value: a bare temporal-election literal (structural instant
 shorthand) or one typed election object. Source identity -> RenderElection."""
 
-StreamRenderElection = DecimalElection | JsonKeysElection | InstantElection
+SourceRenderElection = RenderElection | DurationElection
+"""A source `render`-map value, of a table or an events source: every
+`RenderElection` form, and `duration`, which base does not take."""
+
+StreamRenderElection = (
+    DecimalElection | JsonKeysElection | InstantElection | DurationElection
+)
 """A stream `render`-map value: the typed elections a stream admits —
-`decimal`, `json_keys`, and the payload `instant` declaration (printed in the
-form the event's `ts` has). It holds no
+`decimal`, `json_keys`, `duration`, and the payload `instant` declaration
+(printed in the form the event's `ts` has). It holds no
 bare structural shorthand, which `KindStream.render` admits beside it for the
 creation instant alone (an event's own instant is `ts`'s separate contract),
 and no `date_parse` (design doc § Streaming attach)."""
@@ -761,6 +775,15 @@ class DecimalSpec(StrictBaseModel):
         return self
 
 
+class DurationSpec(StrictBaseModel):
+    """Dimensional derived spelling of the duration election."""
+
+    from_: str = Field(alias="from")
+    """The grain-surface source column (an integer payload column of nanoseconds)."""
+    unit: DurationUnit
+    """The unit; the column renders the nanoseconds divided by it, exactly."""
+
+
 class JsonKeysSpec(JsonKeys):
     """The dimensional `derived` form."""
 
@@ -827,7 +850,7 @@ class ElapsedSpec(StrictBaseModel):
 
 
 class DerivedSpec(StrictBaseModel):
-    """A computed column; exactly one of the eight derivation kinds is set."""
+    """A computed column; exactly one of the nine derivation kinds is set."""
 
     ordinal: OrdinalSpec | None = None
     """Assigns a ROW_NUMBER within a partition ordered by a named column."""
@@ -846,13 +869,18 @@ class DerivedSpec(StrictBaseModel):
     """Numeric precision rendering of a DOUBLE grain-surface column."""
     json_keys: JsonKeysSpec | None = None
     """Key selection and rounding of a VARCHAR JSON grain-surface column."""
+    duration: DurationSpec | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    """Whole-unit rendering of an integer grain-surface column of nanoseconds.
+    Absent = left out of the config's dump."""
 
     @model_validator(mode="after")
     def exactly_one_derived(self) -> Self:
         """A DerivedSpec sets exactly one derived kind.
 
         Exactly one of ordinal/value_map/timestamp/scd_window/elapsed/
-        date_parse/decimal/json_keys must be set.
+        date_parse/decimal/json_keys/duration must be set.
         """
         set_fields = [
             f
@@ -865,6 +893,7 @@ class DerivedSpec(StrictBaseModel):
                 ("date_parse", self.date_parse),
                 ("decimal", self.decimal),
                 ("json_keys", self.json_keys),
+                ("duration", self.duration),
             ]
             if v is not None
         ]
@@ -872,7 +901,7 @@ class DerivedSpec(StrictBaseModel):
             raise ValueError(
                 "DerivedSpec must set exactly one of"
                 " ordinal/value_map/timestamp/scd_window/elapsed/date_parse/"
-                "decimal/json_keys; "
+                "decimal/json_keys/duration; "
                 f"got {len(set_fields)}: {set_fields}"
             )
         return self
@@ -1690,7 +1719,7 @@ class SourceTableDecl(StrictBaseModel):
     form a set `state` is refused at parse: "`state` selects records; on a
     membership unit select with `where` over element fields" (doc § Validation
     Rules)."""
-    render: "dict[str, RenderElection] | None" = None
+    render: "dict[str, SourceRenderElection] | None" = None
     """Per-column rendering election, keyed by source identity (e.g.
     `created_sim_time`, `prop__error_rate`). A bare temporal literal elects a
     structural instant column (shorthand); a typed election object elects a
@@ -1746,7 +1775,7 @@ class SourceTableDecl(StrictBaseModel):
                 `description` is present and empty or whitespace-only.
                 (Value emptiness / duplication is carried by `PredicateValue`
                 per entry; each `render` entry's own shape is carried by its
-                `RenderElection` model.)
+                `SourceRenderElection` model.)
         """
         _require_nonempty_str(self.name, "SourceTableDecl.name")
         label = f"table {self.name!r}"
@@ -1799,7 +1828,7 @@ class SourceEventSourceDecl(StrictBaseModel):
     the source logs a record's events while it is selected, `create` on
     entering and `destroy` on leaving (state-selection.md). On the `membership` form a
     set `state` is refused at parse, as on SourceTableDecl."""
-    render: "dict[str, RenderElection] | None" = Field(
+    render: "dict[str, SourceRenderElection] | None" = Field(
         default=None, exclude_if=lambda value: value is None
     )
     """Per-property rendering election for this source's `changes` entries,
@@ -2893,8 +2922,8 @@ class KindStream(StrictBaseModel):
     name `created_sim_time`. Absent = not published."""
     render: "dict[str, StreamRenderElection | TemporalRender] | None" = None
     """Per-property value rendering election, keyed by bare property name
-    (a member of `properties`). `decimal` / `json_keys` / `instant` —
-    the text-only typed elections; `date_parse` does not attach (design doc
+    (a member of `properties`). `decimal` / `json_keys` / `instant` /
+    `duration`; `date_parse` does not attach (design doc
     § Streaming attach). With the `created_sim_time` field set, that key, and
     no other, takes a bare temporal rendering.
     Absent = default rendering (`timestamp` there)."""
@@ -3048,7 +3077,7 @@ class MembershipStream(StrictBaseModel):
     render: "dict[str, StreamRenderElection] | None" = None
     """Per-field value rendering election, keyed by bare element-schema
     field name (a member of `fields`). `decimal` / `json_keys` /
-    `instant` (the text-only typed elections); a reference field is outside
+    `instant` / `duration`; a reference field is outside
     the domain (reference identity is key election's surface). Absent =
     default rendering."""
 

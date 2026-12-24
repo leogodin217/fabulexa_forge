@@ -26,7 +26,11 @@ from fabulexa_forge._sql import (
     is_numeric_type,
     render_wire_instant_expr,
 )
-from fabulexa_forge.config.models import DecimalElection, InstantElection
+from fabulexa_forge.config.models import (
+    DecimalElection,
+    DurationElection,
+    InstantElection,
+)
 from fabulexa_forge.derivations.properties import printed_value_sql
 from fabulexa_forge.exporters.election import surface_type
 from fabulexa_forge.exporters.streaming.encoding import ExactNumber
@@ -121,21 +125,27 @@ def wire_type_for_declared(sql_type: str) -> WireType:
 
 def wire_type_for_election(
     election: "StreamRenderElection | TemporalRender",
+    declared_type: str,
 ) -> WireType:
-    """The wire type of an elected column: `decimal` exact; `instant`, the
-    creation instant's bare rendering and `json_keys` strings.
+    """The wire type of an elected column: `decimal` exact; `duration` an
+    integer; `instant`, the creation instant's bare rendering and `json_keys`
+    strings.
 
     `read_as` is the election's source type: what the column's text is read as
     before the election renders it.
 
     Args:
         election: The stream's render entry for the column.
+        declared_type: The column's declared type, which a `duration` is read
+            as: it takes any integer type, every other election one alone.
 
     Returns:
         The elected column's wire type.
     """
     if isinstance(election, DecimalElection):
         return WireType(json="exact", connect="float64", read_as="DOUBLE")
+    if isinstance(election, DurationElection):
+        return WireType(json="integer", connect="int64", read_as=declared_type)
     if isinstance(election, InstantElection):
         return WireType(json="string", connect="string", read_as="BIGINT")
     return STRING_WIRE
