@@ -34,8 +34,8 @@ checks) modules, the sibling
 `derivations.reference_resolution` (`column_target_kinds`, a referencing
 column's declared targets), config.models (the
 `SourceRenderElection` typed-election classes — `DateParseElection` /
-`InstantElection` / `DecimalElection` / `DurationElection` /
-`JsonKeysElection` — imported at
+`InstantElection` / `DecimalElection` / `JsonKeysElection` /
+`PartialElection` — imported at
 runtime for the render-map form dispatch; TYPE_CHECKING only otherwise,
 except `KeySurface`), and stdlib. Never imports exporters.dimensional.* or
 exporters.streaming.*.
@@ -71,9 +71,9 @@ if TYPE_CHECKING:
 from fabulexa_forge.config.models import (
     DateParseElection,
     DecimalElection,
-    DurationElection,
     InstantElection,
     JsonKeysElection,
+    PartialElection,
 )
 from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.derivations.reference_resolution import column_target_kinds
@@ -98,12 +98,13 @@ from fabulexa_forge.errors import (
     SourceWhereColumnUnresolved,
     SourceWhereNotConstant,
 )
-from fabulexa_forge.exporters.durations import (
-    check_duration_source_type,
-    duration_units,
-)
 from fabulexa_forge.exporters.election import rendered_reference_type
 from fabulexa_forge.exporters.json_keys import kept_keys_by_property
+from fabulexa_forge.exporters.partial_elections import (
+    check_partial_source_not_reference,
+    check_partial_source_type,
+    partial_elections,
+)
 from fabulexa_forge.exporters.populations import check_kind_declared
 from fabulexa_forge.exporters.query_spec import (
     KindValueEntry,
@@ -1138,8 +1139,8 @@ def _verify_date_parse_source_varchar(
 
 
 #: Per typed-election kind (excluding `date_parse`, whose message shape
-#: predates this map and stays its own function, and `duration`, which takes
-#: any integer type, `check_duration_source_type`): the required declared
+#: predates this map and stays its own function, and the partial
+#: elections, `check_partial_source_type`): the required declared
 #: source type, the error class its gate raises, and the full reason clause
 #: spliced into that error's message ahead of "(got <type>)".
 _TYPED_ELECTION_SOURCE_GATES: dict[str, tuple[str, type[ExportError], str]] = {
@@ -1210,7 +1211,8 @@ def _verify_render_election(
     Raises:
         RenderKeyResolves: `key` is outside `value`'s form domain.
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            DurationSourceIsInteger, JsonKeysSourceIsVarchar, DateParseSourceColumn:
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn:
             `key`'s declared type fails the election's source-type gate.
     """
     if isinstance(value, str):
@@ -1218,6 +1220,44 @@ def _verify_render_election(
         return
     _verify_render_key_is_payload(key, category, table_name)
     _verify_typed_election_gate(key, value, col_types, table_name)
+
+
+def _verify_state_render_election(
+    key: str,
+    value: "SourceRenderElection",
+    sidecar: "Sidecar",
+    kind: str,
+    col_types: dict[str, str],
+    table_name: str,
+) -> None:
+    """Enforce one `state` table `render` entry's rules: every table's
+    (`_verify_render_election`), and that no partial election reads a reference.
+
+    Args:
+        key: The `render` key, already confirmed a projected column source.
+        value: The parsed election value.
+        sidecar: The open emit's sidecar.
+        kind: The table's record kind.
+        col_types: Every real column of the kind's records table, name ->
+            declared DuckDB type.
+        table_name: The table's output name, for errors.
+
+    Raises:
+        RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: Propagated from
+            `_verify_render_election`; `BoolParseSourceIsVarchar` also when a
+            `bool_parse` names a reference.
+    """
+    _verify_render_election(key, value, "records", col_types, table_name)
+    if isinstance(value, PartialElection):
+        check_partial_source_not_reference(
+            f"render key '{key}' on '{table_name}'",
+            value,
+            sidecar,
+            f"{RECORDS_TABLE_PREFIX}{kind}",
+            key,
+        )
 
 
 def _verify_typed_election_gate(
@@ -1237,14 +1277,15 @@ def _verify_typed_election_gate(
 
     Raises:
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            DurationSourceIsInteger, JsonKeysSourceIsVarchar, DateParseSourceColumn:
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn:
             `key`'s declared type fails the election's source-type gate.
     """
     if isinstance(value, DecimalElection):
         _verify_typed_election_source_type(key, "decimal", col_types, table_name)
-    elif isinstance(value, DurationElection):
-        check_duration_source_type(
-            f"render key '{key}' on '{table_name}'", col_types.get(key)
+    elif isinstance(value, PartialElection):
+        check_partial_source_type(
+            f"render key '{key}' on '{table_name}'", value, col_types.get(key)
         )
     elif isinstance(value, InstantElection):
         _verify_typed_election_source_type(key, "instant", col_types, table_name)
@@ -1297,7 +1338,8 @@ def _resolve_temporal_key_map(
         SourceColumnUnresolved, SourceColumnNotAddressable, SourceSliceOnlyRead:
             Propagated from `check_name`.
         RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
-            DurationSourceIsInteger, JsonKeysSourceIsVarchar, DateParseSourceColumn:
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn:
             Propagated from `verify`.
     """
     if entries is None:
@@ -1347,7 +1389,8 @@ def _resolve_state_table_render(
     Raises:
         SourceColumnUnresolved, SourceColumnNotAddressable, SourceSliceOnlyRead,
             RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
-            DurationSourceIsInteger, JsonKeysSourceIsVarchar, DateParseSourceColumn:
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn:
             Propagated from `_resolve_temporal_key_map`.
     """
     sources = frozenset(src for src, _ in columns)
@@ -1364,8 +1407,8 @@ def _resolve_state_table_render(
             table_name,
             allow_identity=False,
         ),
-        lambda key, value: _verify_render_election(
-            key, value, "records", col_types, table_name
+        lambda key, value: _verify_state_render_election(
+            key, value, sidecar, kind, col_types, table_name
         ),
     )
 
@@ -1638,7 +1681,8 @@ def _resolve_junction_table_render(
     Raises:
         SourceColumnUnresolved, SourceColumnNotAddressable,
             RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
-            DurationSourceIsInteger, JsonKeysSourceIsVarchar, DateParseSourceColumn:
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn:
             Propagated from `_resolve_temporal_key_map`.
     """
     sources = frozenset(src for src, _ in columns)
@@ -2029,7 +2073,8 @@ def _build_state_table_plan(
             PredicateSelectsNothing, SourceWhereColumnUnresolved: `state`
             resolution fails (`_resolve_unit_state`).
         RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
-            DurationSourceIsInteger, JsonKeysSourceIsVarchar, DateParseSourceColumn:
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn:
             `render` resolution fails.
     """
     assert decl.kind is not None, "a records tables[] declaration carries kind"
@@ -2138,7 +2183,7 @@ def _build_state_table_plan(
             source_table,
             columns,
             kept_keys_by_property(render),
-            duration_units(render),
+            partial_elections(render),
         ),
         author_descriptions=author_descriptions,
         description=decl.description,
@@ -2184,7 +2229,8 @@ def _build_junction_table_plan(
             resolution fails (the constant-column gate, applied to the owner
             kind).
         RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
-            DurationSourceIsInteger, JsonKeysSourceIsVarchar, DateParseSourceColumn:
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn:
             `render` resolution fails.
     """
     assert decl.membership is not None, "a membership tables[] declaration carries it"
@@ -2268,7 +2314,7 @@ def _build_junction_table_plan(
             source_table,
             columns,
             kept_keys_by_property(render),
-            duration_units(render),
+            partial_elections(render),
         ),
         author_descriptions=author_descriptions,
         description=decl.description,
@@ -2479,7 +2525,8 @@ def _resolve_event_source_render(
         RenderKeyResolves: A key takes the bare shorthand, or names a
             reference or `join_index`.
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            DurationSourceIsInteger, JsonKeysSourceIsVarchar, DateParseSourceColumn: A
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: A
             key's declared type fails its election's gate.
     """
     if render is None:
@@ -2492,8 +2539,8 @@ def _resolve_event_source_render(
         if isinstance(value, str):
             raise RenderKeyResolves(
                 f"{owner}: render key '{key}' takes a typed election (instant,"
-                " decimal, duration, json_keys or date_parse); the log's own instant is"
-                " elected by the events block's render"
+                " decimal, duration, bool_parse, json_keys or date_parse); the log's"
+                " own instant is elected by the events block's render"
             )
         if key in unaddressable:
             raise RenderKeyResolves(
@@ -2766,7 +2813,8 @@ def _build_event_source_plan(
         SourceColumnUnresolved, SourceSliceOnlyRead: An `only` / `ignore` /
             `rename` / `render` entry is unresolved.
         RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
-            DurationSourceIsInteger, JsonKeysSourceIsVarchar, DateParseSourceColumn: A
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: A
             `render` entry fails its election's rules (`_resolve_event_source_render`).
         SourceNameCollision: Two audited properties (or an any-kind
             property's expanded `_kind` name, or a membership pair's
@@ -3611,7 +3659,8 @@ def _build_event_log_plan(
             `event_sim_time`, or a source's `render` entry is outside its
             domain (`_resolve_event_source_render`).
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            DurationSourceIsInteger, JsonKeysSourceIsVarchar, DateParseSourceColumn: A
+            DurationSourceIsInteger, BoolParseSourceIsVarchar,
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: A
             source's `render` entry fails its election's source-type gate.
         ElectionKindConflict: Two declaring parties of one `(kind,
             property)` membership — declared tables, electing sources —

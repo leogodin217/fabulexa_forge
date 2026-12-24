@@ -7,7 +7,7 @@ parent_branch: typed-values
 baseline_sha: 88e0c312372995e0c91a9e2d0653b1f5a3e013ba
 # The merge of main fa23e4fe (forge-perf-2, typed-history); the plan was cut from d2e8d682.
 started: 2026-12-23
-current_phase: 6b
+current_phase: 8
 tier: standard
 capabilities:
   - streaming: [typed-wire-values, typed-debezium-schema, instant-wire-form, envelope-entity, reference-pair-naming]
@@ -139,7 +139,7 @@ phases:
           - "tests/config/test_models.py"
           - "tests/config/test_base_config.py"
   6b:
-    status: pending
+    status: complete
     # Added by control, 2026-12-23 (names list row 3); numbered beside 6, whose attach points it shares.
     name: "A text of two values renders as a boolean"
     hours: 5

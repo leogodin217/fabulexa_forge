@@ -58,6 +58,7 @@ from _support.typed_places import stream_object
 from _support.typed_world import write_typed_emit
 
 from fabulexa_forge.config.models import (
+    BoolParseElection,
     DecimalElection,
     DurationElection,
     InstantElection,
@@ -478,13 +479,17 @@ def test_a_string_that_is_no_type_name_is_refused() -> None:
 
 def test_elections_name_their_rendering_type() -> None:
     """`decimal` is an exact number read from a DOUBLE; `duration` an integer read
-    as the column's own type; `instant`, the creation instant's bare rendering and
+    as the column's own type; `bool_parse` a boolean read from text; `instant`, the creation instant's bare rendering and
     `json_keys` are strings."""
     decimal = wire_type_for_election(DecimalElection(decimal=(10, 2)), "DOUBLE")
     instant = wire_type_for_election(InstantElection(instant="timestamp"), "BIGINT")
     duration = wire_type_for_election(DurationElection(duration="days"), "HUGEINT")
     json_keys = JsonKeysElection.model_validate({"json_keys": {"keep": ["a"]}})
 
+    flag = BoolParseElection.model_validate({"bool_parse": {"true": "y", "false": "n"}})
+    boolean = WireType(json="boolean", connect="boolean", read_as="VARCHAR")
+
+    assert wire_type_for_election(flag, "VARCHAR") == boolean
     assert duration == WireType(json="integer", connect="int64", read_as="HUGEINT")
     assert decimal == WireType(json="exact", connect="float64", read_as="DOUBLE")
     assert instant == WireType(json="string", connect="string", read_as="BIGINT")

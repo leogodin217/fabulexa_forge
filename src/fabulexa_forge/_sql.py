@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     import duckdb
     import pyarrow as pa
 
-    from fabulexa_forge.config.models import PredicateValue
+    from fabulexa_forge.config.models import BoolTexts, PredicateValue
 
 
 def quote_identifier(name: str) -> str:
@@ -1099,7 +1099,7 @@ def render_wire_instant_expr(typed_expr: str, sql_type: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Value rendering elections: decimal, duration + json_keys authorities
+# Value rendering elections: decimal, duration, bool_parse + json_keys authorities
 # ---------------------------------------------------------------------------
 
 
@@ -1214,6 +1214,60 @@ def render_duration_expr(
     return (
         f"CASE WHEN {duration_inexact_sql(ns_expr, unit)} THEN {inexact_value}"
         f" ELSE CAST({ns_expr} // {_NS_PER_UNIT[unit]} AS BIGINT) END"
+    )
+
+
+BOOL_TEXT_UNMATCHED_MARK: Final = "BoolTextUnmatched: "
+"""What the text of the SQL error `render_bool_parse_expr` raises starts with: the
+reader turns an error so marked into a `BoolTextUnmatched`."""
+
+
+def bool_text_unmatched_sql(text_expr: str, texts: "BoolTexts") -> str:
+    """The predicate that a text is neither of an election's two.
+
+    Args:
+        text_expr: SQL of the text (VARCHAR).
+        texts: The two texts, matched exactly.
+
+    Returns:
+        A boolean SQL expression, never NULL: FALSE for NULL.
+    """
+    either = f"{sql_literal(texts.true)}, {sql_literal(texts.false)}"
+    return f"COALESCE({text_expr} NOT IN ({either}), FALSE)"
+
+
+def render_bool_parse_expr(
+    text_expr: str,
+    texts: "BoolTexts",
+    on_unmatched: Literal["error", "null"],
+    table: str,
+    column: str,
+) -> str:
+    """A text of two values as a truth value: the one bool_parse authority
+    every mode compiles. Returns a bare expression (no alias).
+
+    Args:
+        text_expr: SQL of the text (VARCHAR).
+        texts: The two texts, matched exactly: no case folding, no trimming.
+        on_unmatched: "error" raises from SQL, naming table, column, value and
+            the two texts (an unmarked bundle); "null" yields NULL (a marked
+            bundle: a table counts it, a text place falls back to the text).
+        table: The output table or stream, for the message.
+        column: The output column, for the message.
+
+    Returns:
+        A BOOLEAN expression; NULL gives NULL.
+    """
+    unmatched_value = "NULL"
+    if on_unmatched == "error":
+        prefix = sql_literal(
+            f"{BOOL_TEXT_UNMATCHED_MARK}column '{column}' on '{table}': value '"
+        )
+        suffix = sql_literal(f"' is neither '{texts.true}' nor '{texts.false}'")
+        unmatched_value = f"CAST(error({prefix} || {text_expr} || {suffix}) AS BOOLEAN)"
+    return (
+        f"CASE WHEN {bool_text_unmatched_sql(text_expr, texts)} THEN {unmatched_value}"
+        f" ELSE {text_expr} = {sql_literal(texts.true)} END"
     )
 
 

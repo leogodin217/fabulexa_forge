@@ -29,9 +29,10 @@ form for something else -- a temporal/instant rendering turns a raw ns
 integer into a DATE/TIMESTAMPTZ value the unit no longer describes; every
 other declared unit rides its rendering (decimal, json_keys' `round`,
 cast-back) unchanged, since none of those change *what* the value counts. A
-column under a `duration` election (`ColumnProvenance.duration_unit`) has the
-elected unit in place of the source's, and no declared values: the source's are
-nanoseconds.
+column under a `duration` election (`ColumnProvenance.partial`) has the
+elected unit in place of the source's. Neither it nor a column under a
+`bool_parse` election has declared values: the source's are nanoseconds, or the
+texts the column publishes as TRUE and FALSE.
 
 **Kept-key columns.** A JSON column published under `json_keys.keep`
 (`ColumnProvenance.kept_keys`) inherits nothing: the source column's
@@ -77,6 +78,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING, Literal
 
+from fabulexa_forge.config.models import DurationElection
 from fabulexa_forge.exporters.date_dimension import is_calendar_key
 from fabulexa_forge.reader.documentation import (
     ColumnDoc,
@@ -487,10 +489,10 @@ def resolve_column_doc(
         if provenance is None
         else _resolve_source_doc(doc, provenance)
     )
-    if provenance is not None and provenance.duration_unit is not None:
+    if provenance is not None and isinstance(provenance.partial, DurationElection):
         column_doc = replace(
             column_doc or ColumnDoc(description=None, unit=None, origin="forge"),
-            unit=provenance.duration_unit,
+            unit=provenance.partial.duration,
         )
     if override is not None:
         unit = (
@@ -557,8 +559,9 @@ def resolve_column_enum_options(
         channel's carry: the channel's declared values,
         `provenance.channel.enum_options`); empty when the column carries no
         provenance, is published by key (`provenance.kept_keys`: the declared
-        options are whole payloads) or as a duration (`provenance.duration_unit`:
-        they are nanoseconds), its source table's sidecar entry is not
+        options are whole payloads) or under a `duration` or `bool_parse`
+        election (`provenance.partial`: they are nanoseconds, or the raw
+        texts), its source table's sidecar entry is not
         records-category (the kind is the entry's `record_kind`), or the
         source `(kind, property)` declares no closed domain. A value-mapped carry
         (`provenance.value_map` set) declares the values the column actually
@@ -570,7 +573,7 @@ def resolve_column_enum_options(
     if (
         provenance is None
         or provenance.kept_keys is not None
-        or provenance.duration_unit is not None
+        or provenance.partial is not None
     ):
         return ()
     if provenance.channel is not None:

@@ -27,6 +27,7 @@ from fabulexa_forge._sql import (
     render_wire_instant_expr,
 )
 from fabulexa_forge.config.models import (
+    BoolParseElection,
     DecimalElection,
     DurationElection,
     InstantElection,
@@ -128,8 +129,8 @@ def wire_type_for_election(
     declared_type: str,
 ) -> WireType:
     """The wire type of an elected column: `decimal` exact; `duration` an
-    integer; `instant`, the creation instant's bare rendering and `json_keys`
-    strings.
+    integer; `bool_parse` a boolean; `instant`, the creation instant's bare rendering
+    and `json_keys` strings.
 
     `read_as` is the election's source type: what the column's text is read as
     before the election renders it.
@@ -146,6 +147,8 @@ def wire_type_for_election(
         return WireType(json="exact", connect="float64", read_as="DOUBLE")
     if isinstance(election, DurationElection):
         return WireType(json="integer", connect="int64", read_as=declared_type)
+    if isinstance(election, BoolParseElection):
+        return WireType(json="boolean", connect="boolean", read_as="VARCHAR")
     if isinstance(election, InstantElection):
         return WireType(json="string", connect="string", read_as="BIGINT")
     return STRING_WIRE

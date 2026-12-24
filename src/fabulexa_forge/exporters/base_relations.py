@@ -19,13 +19,13 @@ from fabulexa_forge._sql import quote_identifier
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
-    from fabulexa_forge.exporters.durations import InexactDurationSite
     from fabulexa_forge.exporters.edge_render import UnrenderableSite
     from fabulexa_forge.exporters.history_notice import UncastableSite
+    from fabulexa_forge.exporters.partial_elections import UnpublishableSite
 
 __all__ = ["apply_base_relations", "shadow_base_relations", "wrap_site_counts"]
 
-_SiteT = TypeVar("_SiteT", "UnrenderableSite", "UncastableSite", "InexactDurationSite")
+_SiteT = TypeVar("_SiteT", "UnrenderableSite", "UncastableSite", "UnpublishableSite")
 
 
 def shadow_base_relations(sql: str, base_relations: "Mapping[str, str]") -> str:

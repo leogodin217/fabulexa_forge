@@ -20,6 +20,7 @@ if TYPE_CHECKING:
         DateRefSpec,
         DimensionalConfig,
         ElapsedSpec,
+        PartialElection,
         PredicateValue,
         SourceDecl,
         TableDecl,
@@ -33,7 +34,6 @@ from fabulexa_forge._sql import (
     date_parse_expr,
     render_date_parse_expr,
     render_decimal_expr,
-    render_duration_expr,
     render_expression_predicate,
     render_json_keys_expr,
     render_predicate_condition,
@@ -42,18 +42,23 @@ from fabulexa_forge._sql import (
 )
 from fabulexa_forge.anchor import anchor_temporal_expr, render_anchor_temporal_expr
 from fabulexa_forge.config.models import (
+    BoolParseElection,
+    DurationElection,
     scd_window_bound,
     scd_window_render,
     timestamp_render,
 )
 from fabulexa_forge.derivations.properties import read_history_value
 from fabulexa_forge.errors import ExportError
-from fabulexa_forge.exporters.durations import on_inexact_duration
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.json_keys import (
     JsonKeysRead,
     json_keys_read,
     named_json_keys,
+)
+from fabulexa_forge.exporters.partial_elections import (
+    on_unpublishable,
+    render_partial_expr,
 )
 from fabulexa_forge.exporters.query_spec import ColumnProvenance
 from fabulexa_forge.predicate_values import (
@@ -693,36 +698,57 @@ def build_decimal_expr(
     return f'{expr} AS "{col_decl.name}"'
 
 
-def build_duration_expr(
+def partial_derivation(
+    col_decl: "ColumnDecl",
+) -> "tuple[str, PartialElection] | None":
+    """A `derived: duration` or `bool_parse` column's source and election.
+
+    Args:
+        col_decl: The column declaration.
+
+    Returns:
+        (grain-surface source column, the election as a `render` map spells it),
+        or None for any other column.
+    """
+    derived = col_decl.derived
+    if derived is None:
+        return None
+    if derived.duration is not None:
+        return derived.duration.from_, DurationElection(duration=derived.duration.unit)
+    if derived.bool_parse is not None:
+        texts = derived.bool_parse.texts
+        return derived.bool_parse.from_, BoolParseElection(bool_parse=texts)
+    return None
+
+
+def build_partial_expr(
     col_decl: "ColumnDecl",
     source_expr: str,
     table_label: str,
     sidecar: "Sidecar",
 ) -> str:
-    """Build a SQL expression for a `derived: duration` column.
+    """Build a SQL expression for a `derived: duration` or `bool_parse` column.
 
-    Delegates to `render_duration_expr` — the one duration rendering
-    authority every mode shares — and aliases its bare expression. The
-    source gate (DurationSourceIsInteger) runs at plan time; this builder
-    assumes it already passed. A pure per-row value function of source_expr.
+    Delegates to `render_partial_expr` — the one rendering of either every mode
+    shares — and aliases its bare expression. The source gate
+    (DurationSourceIsInteger, BoolParseSourceIsVarchar) runs at plan time; this
+    builder assumes it already passed. A pure per-row value function of
+    source_expr.
 
     Args:
-        col_decl: A ColumnDecl with derived.duration set.
-        source_expr: SQL expression producing the integer nanoseconds.
-        table_label: The output table name interpolated into the error a
-            length that is not whole raises on an unmarked bundle.
-        sidecar: The open emit's sidecar (`on_inexact_duration`).
+        col_decl: A ColumnDecl with derived.duration or derived.bool_parse set.
+        source_expr: SQL expression producing the source value.
+        table_label: The output table name interpolated into the error a value
+            the election cannot publish raises on an unmarked bundle.
+        sidecar: The open emit's sidecar (`on_unpublishable`).
 
     Returns:
         A SQL expression fragment ending in `AS "<col_decl.name>"`.
     """
-    assert col_decl.derived is not None and col_decl.derived.duration is not None
-    expr = render_duration_expr(
-        source_expr,
-        col_decl.derived.duration.unit,
-        on_inexact_duration(sidecar),
-        table_label,
-        col_decl.name,
+    read = partial_derivation(col_decl)
+    assert read is not None, "a duration or bool_parse column"
+    expr = render_partial_expr(
+        source_expr, read[1], on_unpublishable(sidecar), table_label, col_decl.name
     )
     return f'{expr} AS "{col_decl.name}"'
 
@@ -977,12 +1003,13 @@ def build_column_expr(
             assert table_decl is not None, "table_decl required for decimal column"
             source_expr = f'"{grain_alias}"."{derived.decimal.from_}"'
             return build_decimal_expr(col_decl, source_expr, table_decl.name), []
-        if derived.duration is not None:
-            assert table_decl is not None, "table_decl required for duration column"
-            assert sidecar is not None, "sidecar required for duration column"
-            source_expr = f'"{grain_alias}"."{derived.duration.from_}"'
+        partial = partial_derivation(col_decl)
+        if partial is not None:
+            assert table_decl is not None, "table_decl required for partial column"
+            assert sidecar is not None, "sidecar required for partial column"
+            source_expr = f'"{grain_alias}"."{partial[0]}"'
             return (
-                build_duration_expr(col_decl, source_expr, table_decl.name, sidecar),
+                build_partial_expr(col_decl, source_expr, table_decl.name, sidecar),
                 [],
             )
         if derived.json_keys is not None:
@@ -1015,7 +1042,8 @@ def resolve_carried_source_column(col_decl: "ColumnDecl") -> str | None:
 
     Covers every source-bearing spelling: `from` -> from_; `correlation` ->
     correlation; the pure per-row value renderings `derived: decimal` /
-    `duration` / `json_keys` / `date_parse` / `value_map` -> the mode's own `from_`;
+    `duration` / `bool_parse` / `json_keys` / `date_parse` / `value_map` -> the
+    mode's own `from_`;
     `derived: timestamp` -> timestamp.source; `date_ref` -> its instant
     shape's `source` or its parse shape's `from_` (via `resolve_date_ref_source`;
     a bound-shape `date_ref` returns None — it reads no single source column,
@@ -1040,8 +1068,9 @@ def resolve_carried_source_column(col_decl: "ColumnDecl") -> str | None:
         derived = col_decl.derived
         if derived.decimal is not None:
             return derived.decimal.from_
-        if derived.duration is not None:
-            return derived.duration.from_
+        partial = partial_derivation(col_decl)
+        if partial is not None:
+            return partial[0]
         if derived.json_keys is not None:
             return derived.json_keys.from_
         if derived.date_parse is not None:
@@ -1092,8 +1121,8 @@ def build_column_provenance(
     (source value, rendered text) pairs in declaration order, so the
     documentation channel declares the post-map domain rather than the
     source property's. A `derived: json_keys` column under `keep` stamps its
-    published keys, and a `derived: duration` column its unit. A carry of a grain
-    channel (a key of `channels`) stamps the channel's documentation.
+    published keys, and a `derived: duration` or `bool_parse` column its election.
+    A carry of a grain channel (a key of `channels`) stamps the channel's documentation.
 
     Args:
         col_decl: The output column declaration.
@@ -1127,16 +1156,14 @@ def build_column_provenance(
     if col_decl.derived is not None and col_decl.derived.json_keys is not None:
         keep = col_decl.derived.json_keys.keep
         kept_keys = tuple(keep) if keep is not None else None
-    duration_unit = None
-    if col_decl.derived is not None and col_decl.derived.duration is not None:
-        duration_unit = col_decl.derived.duration.unit
+    partial = partial_derivation(col_decl)
     return ColumnProvenance(
         source_table=source_table_name,
         source_column=src,
         value_map=value_map,
         channel=channels.get(src),
         kept_keys=kept_keys,
-        duration_unit=duration_unit,
+        partial=partial[1] if partial is not None else None,
     )
 
 

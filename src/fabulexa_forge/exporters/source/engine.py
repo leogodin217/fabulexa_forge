@@ -55,10 +55,6 @@ from fabulexa_forge.exporters.companion import (
     validate_overlay_tables,
     write_companion_artifacts,
 )
-from fabulexa_forge.exporters.durations import (
-    InexactDurationSite,
-    report_inexact_durations,
-)
 from fabulexa_forge.exporters.edge_render import (
     UnrenderableSite,
     report_unrenderable_references,
@@ -77,6 +73,10 @@ from fabulexa_forge.exporters.json_keys import (
 from fabulexa_forge.exporters.output_target import (
     fresh_output_target,
     refuse_existing_outputs,
+)
+from fabulexa_forge.exporters.partial_elections import (
+    UnpublishableSite,
+    report_unpublishable_values,
 )
 from fabulexa_forge.exporters.query_spec import (
     QuerySpec,
@@ -111,7 +111,7 @@ from fabulexa_forge.exporters.source.renders import (
     build_state_render_sql,
     build_state_uncastable_sites,
     build_state_unrenderable_sites,
-    build_table_inexact_duration_sites,
+    build_table_unpublishable_sites,
 )
 from fabulexa_forge.exporters.source.shapes import source_shape
 from fabulexa_forge.reader.records_columns import PROP_PREFIX, RECORDS_TABLE_PREFIX
@@ -349,13 +349,13 @@ def _source_uncastable_sites(
     ]
 
 
-def _source_inexact_duration_sites(
+def _source_unpublishable_sites(
     plan: SourcePlan, tables: "Collection[str] | None"
-) -> list[InexactDurationSite]:
-    """Every column of the selected tables under a `duration` election, on a
-    marked bundle (`build_table_inexact_duration_sites`).
+) -> list[UnpublishableSite]:
+    """Every column of the selected tables under a `duration` or `bool_parse`
+    election, on a marked bundle (`build_table_unpublishable_sites`).
 
-    The event log shows the nanoseconds' own text, so it has no site.
+    The event log shows the value's own text, so it has no site.
 
     Args:
         plan: The resolved source plan.
@@ -368,9 +368,7 @@ def _source_inexact_duration_sites(
         site
         for unit in plan.tables
         if tables is None or unit.name in tables
-        for site in build_table_inexact_duration_sites(
-            plan.sidecar, plan.fork_path, unit
-        )
+        for site in build_table_unpublishable_sites(plan.sidecar, plan.fork_path, unit)
     ]
 
 
@@ -507,8 +505,9 @@ def build_source_horizon_specs(
     the shadow too (`_source_uncastable_sites`) and delivers one
     `history-value-uncastable` notice per column rendering an unreadable
     value (`report_uncastable_history_values`); then, on a marked bundle,
-    delivers one `duration-not-whole` notice per selected table column
-    rendering a length that is not whole NULL (`report_inexact_durations`);
+    delivers one `duration-not-whole` or `bool-text-unmatched` notice per
+    selected table column rendering NULL a value its election cannot publish
+    (`report_unpublishable_values`);
     then delivers one `json-key-unseen` notice per selected table, column and
     key a `json_keys` election names and no value of the whole emit has,
     whatever the position
@@ -533,7 +532,8 @@ def build_source_horizon_specs(
         notice_sink: Receiver for the plan notices, then the elected-key
             notices, then the `reference-unrenderable` notices, then the
             `history-value-uncastable` notices, then the `duration-not-whole`
-            notices, then the `json-key-unseen` notices, each once.
+            and `bool-text-unmatched` notices, then the `json-key-unseen` notices, each
+            once.
         tables: The output table names to return (set semantics), or None
             for every unit. Each must be an output table of the plan (both
             callers validate first); an unknown name fails an `assert`.
@@ -612,9 +612,9 @@ def build_source_horizon_specs(
             ),
             notice_sink,
         )
-    report_inexact_durations(
+    report_unpublishable_values(
         emit,
-        wrap_site_counts(_source_inexact_duration_sites(plan, tables), shadow),
+        wrap_site_counts(_source_unpublishable_sites(plan, tables), shadow),
         notice_sink,
     )
     emit_unseen_json_keys(
@@ -650,7 +650,8 @@ def build_windowed_source_query_specs(
         notice_sink: Receiver for the plan notices, then the elected-key
             notices, then the `reference-unrenderable` notices, then the
             `history-value-uncastable` notices, then the `duration-not-whole`
-            notices, then the `json-key-unseen` notices, each once.
+            and `bool-text-unmatched` notices, then the `json-key-unseen` notices, each
+            once.
         tables: The output table names to return, set semantics, or None
             for every unit. Every name must be an output table of the
             plan — the seam validates this before calling; an unknown name
@@ -701,10 +702,10 @@ def export_source(
     rendering NULL (`_source_unrenderable_sites`) and delivers one
     `reference-unrenderable` notice per such column
     (`report_unrenderable_references`), then, on a marked bundle, one
-    `duration-not-whole` notice per column rendering a length that is not whole
-    NULL (`report_inexact_durations`), then one `json-key-unseen` notice per
-    table, column and key a `json_keys` election names and no value has
-    (`emit_unseen_json_keys`). Dispatches to the writer selected by fmt
+    `duration-not-whole` or `bool-text-unmatched` notice per column rendering
+    NULL a value its election cannot publish (`report_unpublishable_values`), then one
+    `json-key-unseen` notice per table, column and key a `json_keys` election names and
+    no value has (`emit_unseen_json_keys`). Dispatches to the writer selected by fmt
     (mirroring export_dimensional's full-export path). When `config.source.declare_keys`
     is true and `fmt == 'csv'`, emits `keys_not_declarable_csv_notice()` to notice_sink
     once, before any data is written — CSV carries no constraint surface, so the
@@ -726,7 +727,7 @@ def export_source(
             raises.
         notice_sink: Receiver for plan notices (slice-only-column-omitted,
             elected-key-duplicate, reference-unrenderable, duration-not-whole,
-            json-key-unseen, keys-not-declarable-csv).
+            bool-text-unmatched, json-key-unseen, keys-not-declarable-csv).
         overlay: The parsed README overlay, or None.
 
     Returns:
@@ -765,8 +766,8 @@ def export_source(
     report_unrenderable_references(
         emit, _source_unrenderable_sites(plan, None, 0, cell_sites=True), notice_sink
     )
-    report_inexact_durations(
-        emit, _source_inexact_duration_sites(plan, None), notice_sink
+    report_unpublishable_values(
+        emit, _source_unpublishable_sites(plan, None), notice_sink
     )
     emit_unseen_json_keys(
         emit, _source_json_keys_reads(sidecar, plan, None), notice_sink

@@ -5,7 +5,7 @@ created `listed` and `sold` from `CHANGED_AT`, g2 stays `listed`. On an unmarked
 bundle a length that is not whole refuses the stream before its first event
 when an event or a seek snapshot can show it: when the record holds it while
 the selector selects the record. A length held only outside the selection
-streams nothing and refuses nothing.
+streams nothing and refuses nothing. A membership stream shows every interval's.
 """
 
 from __future__ import annotations
@@ -22,7 +22,9 @@ from _support.typed_world import (
     CHANGED_AT,
     DAY_NS,
     GADGET_IDS,
+    PAIRS_TABLE,
     TYPED_SLICE_AT,
+    write_typed_pairs_emit,
 )
 
 from fabulexa_forge.config.models import StreamConfig
@@ -235,3 +237,38 @@ def test_a_length_the_stream_never_shows_refuses_nothing(
         "events": held[case.state],
         "seeks": held[case.state],
     }
+
+
+def test_a_membership_streams_length_refuses_before_the_first_event(
+    tmp_path: Path,
+) -> None:
+    """Whole days in every pairing interval but the last to be joined: each way of
+    reading the stream raises at its first pull, naming the stream, field, value
+    and unit."""
+    bundle = write_typed_pairs_emit(tmp_path)
+    execute(
+        bundle,
+        f"UPDATE {PAIRS_TABLE} SET elem__stake = CASE WHEN joined_sim_time ="
+        f" (SELECT MAX(joined_sim_time) FROM {PAIRS_TABLE})"
+        f" THEN {INEXACT} ELSE {DAY_NS} END",
+    )
+    stream = {
+        "name": "pairs",
+        "membership": {"kind": "engine__pairing", "property": "pairs"},
+        "fields": ["stake"],
+        "render": {"stake": {"duration": "days"}},
+    }
+    config = StreamConfig.model_validate(
+        {"content": "membership-events", "streams": [stream]}
+    )
+    with open_emit(bundle) as emit:
+        head = open_stream_playback(emit, config, None, discard_notice_sink)
+        for pulled in (head.events(None, None), head.events(0, 1), head.seek(0)):
+            with pytest.raises(PlaybackRefused) as refused:
+                next(pulled)
+            cause = refused.value.__cause__
+            assert isinstance(cause, DurationNotWhole)
+            assert str(cause) == (
+                f"column 'stake' on 'pairs': value {INEXACT} ns is not a whole"
+                " number of days"
+            )

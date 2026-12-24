@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
 __all__ = [
+    "BOOL_TEXT_UNMATCHED",
     "COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE",
     "CONTRIBUTES_NO_UPDATE",
     "DURATION_NOT_WHOLE",
@@ -69,6 +70,10 @@ HISTORY_VALUE_UNCASTABLE: Final = "history-value-uncastable"
 DURATION_NOT_WHOLE: Final = "duration-not-whole"
 """The notice code for an output column of a marked bundle rendering NULL where a
 length of time is not a whole number of the elected unit."""
+
+BOOL_TEXT_UNMATCHED: Final = "bool-text-unmatched"
+"""The notice code for an output column of a marked bundle rendering NULL where a
+text is neither of the two a `bool_parse` election names."""
 
 STREAM_VALUE_SENT_AS_TEXT: Final = "stream-value-sent-as-text"
 """The notice code for a stream field some of whose events carry a value as the

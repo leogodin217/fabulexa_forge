@@ -28,7 +28,7 @@ records source's `item_id`), the mode-neutral edge render module
 `exporters.json_keys` (`kept_keys_by_property`) and
 `exporters.selection_spine` (`build_selection_spine_sql`, `WhereEntry` —
 the promoted row-selection device `_narrow_fold_by_spine_sql` composes),
-`exporters.durations` (`on_inexact_duration`),
+`exporters.partial_elections` (`on_unpublishable`, `render_partial_expr`),
 `fabulexa_forge.anchor`, `fabulexa_forge._sql` (including the
 typed-election rendering authorities and `date_parse_denoted_type` — the
 codec-seam dispatch, § doc Event-log and after-image reach), the sibling
@@ -39,7 +39,7 @@ authority, also the junction render's call site), `exporters.query_spec`
 `KindValueEntry`, `TableKeys`, TYPE_CHECKING only), config.models
 (`KeySurface`, `TemporalRender`, `SourceRenderElection`, TYPE_CHECKING only, except
 the typed-election classes — `DateParseElection` / `InstantElection` /
-`DecimalElection` / `DurationElection` / `JsonKeysElection` — imported at
+`DecimalElection` / `JsonKeysElection` / `PartialElection` — imported at
 runtime for the election-form dispatch), and stdlib. Never imports
 `exporters.dimensional.*` or `exporters.streaming.*`.
 """
@@ -78,7 +78,6 @@ from fabulexa_forge._sql import (
     pinned_temporal_text_sql,
     render_date_parse_expr,
     render_decimal_expr,
-    render_duration_expr,
     render_json_keys_expr,
     sql_literal,
 )
@@ -86,9 +85,9 @@ from fabulexa_forge.anchor import render_anchor_temporal_expr
 from fabulexa_forge.config.models import (
     DateParseElection,
     DecimalElection,
-    DurationElection,
     InstantElection,
     JsonKeysElection,
+    PartialElection,
 )
 from fabulexa_forge.derivations.membership_events import (
     JOIN_INDEX_COLUMN,
@@ -105,7 +104,6 @@ from fabulexa_forge.derivations.row_state_events import (
     build_row_state_events_sql,
 )
 from fabulexa_forge.exporters.base_relations import apply_base_relations
-from fabulexa_forge.exporters.durations import on_inexact_duration
 from fabulexa_forge.exporters.edge_render import (
     EdgeRender,
     UnrenderableSite,
@@ -113,6 +111,10 @@ from fabulexa_forge.exporters.edge_render import (
 )
 from fabulexa_forge.exporters.election import build_identity_translation_sql
 from fabulexa_forge.exporters.json_keys import kept_keys_by_property
+from fabulexa_forge.exporters.partial_elections import (
+    on_unpublishable,
+    render_partial_expr,
+)
 from fabulexa_forge.exporters.selection_spine import (
     WhereEntry,
     build_membership_row_selection_sql,
@@ -160,8 +162,9 @@ _ELECTION_SOURCE_TYPE: "dict[type, str]" = {
     JsonKeysElection: "VARCHAR",
     DateParseElection: "VARCHAR",
 }
-"""Every typed election's fixed required source type, but `duration`'s, which
-takes any integer type and reads its column's declared one — mode-definitional:
+"""Every typed election's fixed required source type, but the partial
+ones' (`duration` takes any integer type, `bool_parse` a VARCHAR; either reads its
+column's declared one) — mode-definitional:
 the table-render source-type gates (`DecimalSourceIsDouble` /
 `InstantSourceIsBigint` / `JsonKeysSourceIsVarchar` /
 `DateParseSourceColumn`) already enforce it at plan time on every declared
@@ -636,7 +639,7 @@ def _narrow_fold_by_spine_sql(
 # source type and apply the same rendering authorities every table render
 # composes, producing pinned in-JSON temporal text for the four elected
 # types (writers.md § Temporal text forms) or the decimal / duration /
-# json_keys text form directly.
+# bool_parse / json_keys text form directly.
 # ---------------------------------------------------------------------------
 
 
@@ -676,14 +679,14 @@ def _render_elected_changes_value_sql(
     """The elected VARCHAR text for one audited property's codec after-
     image, at the log's codec seam (doc § Event-log and after-image reach):
     reads the fold's codec VARCHAR back as the election's fixed required
-    source type (`_ELECTION_SOURCE_TYPE`; a `duration` its column's declared
-    integer type), then applies the same rendering authority every table render
-    composes — so the log's `changes` text is byte-identical to the
+    source type (`_ELECTION_SOURCE_TYPE`; a `duration` or `bool_parse` its
+    column's declared type), then applies the same rendering authority every table
+    render composes — so the log's `changes` text is byte-identical to the
     declaring table's own column. A text that type cannot hold
     (`decimal`, `instant`, `duration`) is shown itself, the log being a
     text place, where the table's column is NULL; so is, on a marked bundle, a
-    length that is not whole. NULL-preserving throughout (every composed authority
-    NULL-preserves).
+    value the election cannot publish. NULL-preserving throughout (every composed
+    authority NULL-preserves).
 
     Args:
         anchor: The resolved wallclock anchor (`instant` elections).
@@ -693,7 +696,7 @@ def _render_elected_changes_value_sql(
             output, or a join/leave field value) — not yet typed.
         declared_type: The property's declared type.
         sidecar: The open emit's sidecar, whose corruption marker decides what
-            a length that is not whole does (`on_inexact_duration`).
+            a value the election cannot publish does (`on_unpublishable`).
         column_label: The bare property name, for guard attribution.
         table_label: The log's own output name, for guard attribution — a
             log can fail loudly on a value no declared table selects.
@@ -701,15 +704,15 @@ def _render_elected_changes_value_sql(
     Returns:
         A bare VARCHAR SQL expression (no alias).
     """
-    if isinstance(election, DurationElection):
-        whole_units = render_duration_expr(
+    if isinstance(election, PartialElection):
+        published = render_partial_expr(
             read_history_value(codec_expr, declared_type).expr,
-            election.duration,
-            on_inexact_duration(sidecar),
+            election,
+            on_unpublishable(sidecar),
             table_label,
             column_label,
         )
-        return f"COALESCE(CAST({whole_units} AS VARCHAR), {codec_expr})"
+        return f"COALESCE(CAST({published} AS VARCHAR), {codec_expr})"
     source_type = _ELECTION_SOURCE_TYPE[type(election)]
     typed_expr = read_history_value(codec_expr, source_type).expr
     if isinstance(election, DecimalElection):

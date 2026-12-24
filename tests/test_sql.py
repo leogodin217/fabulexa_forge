@@ -15,7 +15,8 @@ TIMESTAMP denotation authority — and `render_date_parse_expr`, the one
 VARCHAR->{DATE,TIME,TIMESTAMP} parse renderer every mode (dimensional,
 source, base) shares (temporal-elections sprint Phase 4;
 scd2-derived-temporal-parse sprint Phase 1 widens the family beyond DATE).
-Also covers `render_decimal_expr`, `render_duration_expr` and the JSON cell functions
+Also covers `render_decimal_expr`, `render_duration_expr`, `render_bool_parse_expr` and the
+JSON cell functions
 (`published_json_text` / `kept_json_text`, the two expressions that call them
 and `register_render_functions`).
 Also covers `is_varchar_type`, the one VARCHAR predicate, `holds_zoned_instant`, the
@@ -51,6 +52,7 @@ import fabulexa_forge
 from fabulexa_forge import _sql
 from fabulexa_forge._sql import (
     DurationUnit,
+    bool_text_unmatched_sql,
     cast_predicate_element,
     cast_to_declared_type,
     date_key_expr,
@@ -68,6 +70,7 @@ from fabulexa_forge._sql import (
     published_json_text,
     quote_identifier,
     register_render_functions,
+    render_bool_parse_expr,
     render_date_parse_expr,
     render_decimal_expr,
     render_duration_expr,
@@ -75,7 +78,7 @@ from fabulexa_forge._sql import (
     render_predicate_condition,
     render_wire_instant_expr,
 )
-from fabulexa_forge.config.models import PredicateValue
+from fabulexa_forge.config.models import BoolTexts, PredicateValue
 from fabulexa_forge.reader.errors import SidecarStructureError
 
 if TYPE_CHECKING:
@@ -1358,6 +1361,51 @@ def test_duration_inexact_sql_is_never_null() -> None:
             f' (3, NULL)) AS "t"("id", "ns") ORDER BY "id"'
         ).fetchall()
     assert rows == [(False,), (True,), (False,)]
+
+
+# ---------------------------------------------------------------------------
+# render_bool_parse_expr: the one bool_parse rendering authority
+# ---------------------------------------------------------------------------
+
+
+def _flag(
+    text: str, texts: BoolTexts, on_unmatched: Literal["error", "null"]
+) -> tuple[object, ...]:
+    """The rendered value of one SQL expression of a text, its type, and whether
+    the predicate holds it unmatched."""
+    expr = render_bool_parse_expr('"text"', texts, on_unmatched, "orders", "it's")
+    predicate = bool_text_unmatched_sql('"text"', texts)
+    with duckdb.connect() as conn:
+        row = conn.execute(
+            f'SELECT {expr}, typeof({expr}), {predicate} FROM (SELECT {text} AS "text")'
+        ).fetchone()
+    assert row is not None
+    return row
+
+
+@pytest.mark.parametrize(
+    ("text", "truth"),
+    [("'yes'", True), ("'n''o'", False), ("CAST(NULL AS VARCHAR)", None)],
+)
+@pytest.mark.parametrize("on_unmatched", ["error", "null"])
+def test_render_bool_parse_expr_reads_the_two_texts(
+    text: str, truth: bool | None, on_unmatched: Literal["error", "null"]
+) -> None:
+    """Each text is its truth value as BOOLEAN on either rule, one holding a quote
+    too; NULL stays NULL and is not unmatched."""
+    texts = BoolTexts(true="yes", false="n'o")
+    assert _flag(text, texts, on_unmatched) == (truth, "BOOLEAN", False)
+
+
+@pytest.mark.parametrize("text", ["maybe", "YES", " yes", "yes ", "", "true"])
+def test_render_bool_parse_expr_other_text(text: str) -> None:
+    """Matching is exact: any other text is NULL, or an error naming the table, the
+    column, the value and the two texts."""
+    texts = BoolTexts(true="yes", false="n'o")
+    assert _flag(f"'{text}'", texts, "null") == (None, "BOOLEAN", True)
+    message = f"column 'it's' on 'orders': value '{text}' is neither 'yes' nor 'n'o'"
+    with pytest.raises(duckdb.InvalidInputException, match=re.escape(message)):
+        _flag(f"'{text}'", texts, "error")
 
 
 # ---------------------------------------------------------------------------

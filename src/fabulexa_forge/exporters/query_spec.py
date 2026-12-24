@@ -25,8 +25,7 @@ if TYPE_CHECKING:
 
     import pyarrow as pa
 
-    from fabulexa_forge._sql import DurationUnit
-    from fabulexa_forge.config.models import ExportConfig
+    from fabulexa_forge.config.models import ExportConfig, PartialElection
     from fabulexa_forge.exporters.date_dimension import CalendarSource
     from fabulexa_forge.exporters.supplements import SupplementSource
     from fabulexa_forge.reader.documentation import ColumnDoc, EnumOption
@@ -91,10 +90,10 @@ class ColumnProvenance:
     column's declared values nor its unit, since each speaks of the whole
     payload and may name a key the export leaves out; None everywhere else.
 
-    `duration_unit` is set only for a column under a `duration` election: the
-    elected unit. The dictionary resolvers give the column that unit in place of
-    the source column's, and none of its declared values, which are
-    nanoseconds; None everywhere else.
+    `partial` is set only for a column under a `duration` or `bool_parse`
+    election: the election. The dictionary resolvers give the column none of the
+    source column's declared values, which are nanoseconds or the raw texts, and
+    a `duration` its unit in place of the source column's; None everywhere else.
     """
 
     source_table: str
@@ -102,7 +101,7 @@ class ColumnProvenance:
     value_map: tuple[tuple[str, str], ...] | None = None
     channel: GrainChannelDoc | None = None
     kept_keys: tuple[str, ...] | None = None
-    duration_unit: "DurationUnit | None" = None
+    partial: "PartialElection | None" = None
 
 
 @dataclass(frozen=True)
@@ -185,7 +184,7 @@ def build_carried_provenance(
     source_table: str,
     columns: "Iterable[tuple[str, str]]",
     kept_keys: "Mapping[str, tuple[str, ...]]",
-    duration_units: "Mapping[str, DurationUnit]",
+    partials: "Mapping[str, PartialElection]",
 ) -> "dict[str, ColumnProvenance]":
     """Stamp provenance for a set of straight (source, output) column carries.
 
@@ -205,8 +204,8 @@ def build_carried_provenance(
         kept_keys: Source column -> the keys it is published by
             (`json_keys.keep`), stamped on that column's entry; no entry for
             a column published whole.
-        duration_units: Source column -> the unit a `duration` election
-            publishes it in, stamped likewise.
+        partials: Source column -> the `duration` or `bool_parse` election it
+            is published under, stamped likewise.
 
     Returns:
         Output column name -> ColumnProvenance, one entry per pair.
@@ -216,7 +215,7 @@ def build_carried_provenance(
             source_table=source_table,
             source_column=src,
             kept_keys=kept_keys.get(src),
-            duration_unit=duration_units.get(src),
+            partial=partials.get(src),
         )
         for src, out in columns
     }

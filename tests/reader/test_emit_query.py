@@ -7,8 +7,9 @@ from pathlib import Path
 import pytest
 from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 
-from fabulexa_forge._sql import render_duration_expr
-from fabulexa_forge.errors import DurationNotWhole
+from fabulexa_forge._sql import render_bool_parse_expr, render_duration_expr
+from fabulexa_forge.config.models import BoolTexts
+from fabulexa_forge.errors import BoolTextUnmatched, DurationNotWhole
 from fabulexa_forge.reader import RunDatabaseError, open_emit
 
 from ._emit_helpers import write_minimal_emit
@@ -156,6 +157,21 @@ def test_length_that_is_not_whole_raises_duration_not_whole(tmp_path: Path) -> N
         with pytest.raises(DurationNotWhole) as typed:
             emit.query_typed(f"SELECT {expr}", ())
     assert (str(rows.value), str(typed.value)) == (message, message)
+
+
+def test_text_that_is_neither_raises_bool_text_unmatched(tmp_path: Path) -> None:
+    """The error `render_bool_parse_expr` raises surfaces as BoolTextUnmatched, its
+    message the refusal alone, the text's own line breaks kept."""
+    write_minimal_emit(tmp_path)
+    texts = BoolTexts(true="yes", false="no")
+    value = "'may' || chr(10) || 'be'"
+    expr = render_bool_parse_expr(f"({value})", texts, "error", "orders", "paid")
+    with open_emit(tmp_path) as emit:
+        with pytest.raises(BoolTextUnmatched) as refused:
+            emit.query(f"SELECT {expr}", ())
+    assert str(refused.value) == (
+        "column 'paid' on 'orders': value 'may\nbe' is neither 'yes' nor 'no'"
+    )
 
 
 # ---------------------------------------------------------------------------

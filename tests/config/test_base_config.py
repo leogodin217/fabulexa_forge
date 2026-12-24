@@ -470,3 +470,12 @@ def test_duration_election_refused() -> None:
         BaseRenderDecl.model_validate(
             {"table": "records__order", "render": {"prop__terms": {"duration": "days"}}}
         )
+
+
+def test_bool_parse_election_refused() -> None:
+    """`{bool_parse: ...}` is no base rendering either."""
+    entry = {"bool_parse": {"true": "yes", "false": "no"}}
+    with pytest.raises(ValidationError, match=r"(?m)^render\.prop__flag"):
+        BaseRenderDecl.model_validate(
+            {"table": "records__order", "render": {"prop__flag": entry}}
+        )

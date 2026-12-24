@@ -38,7 +38,6 @@ from typing import TYPE_CHECKING, Literal
 
 from fabulexa_forge._sql import (
     cast_to_declared_type,
-    duration_inexact_sql,
     kept_json_text_expr,
 )
 from fabulexa_forge.anchor import render_anchor_temporal_expr
@@ -61,15 +60,17 @@ from fabulexa_forge.derivations.versioned_intervals import (
 from fabulexa_forge.exporters.dimensional.columns import (
     build_date_parse_expr,
     build_decimal_expr,
-    build_duration_expr,
     build_json_keys_expr,
+    build_partial_expr,
     build_timestamp_expr,
     build_value_map_expr,
+    partial_derivation,
     render_date_ref_expr,
     resolve_carried_source_column,
     resolve_source_column_type,
 )
 from fabulexa_forge.exporters.dimensional.populations import state_selected_sql
+from fabulexa_forge.exporters.partial_elections import unpublishable_sql
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -77,7 +78,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import (
         ColumnDecl,
-        DurationSpec,
+        PartialElection,
         PredicateValue,
         TableDecl,
     )
@@ -373,10 +374,10 @@ def build_scd2_column_expr_flag(
       declared-type cast, untracked per record, the source-class-blind
       posture the other value renderings have.
     - A pure per-row value rendering (`derived: timestamp` / `date_parse` /
-      `value_map` / `decimal` / `duration` / `json_keys`) compiles through the same
-      per-column builder every records-grain column uses
+      `value_map` / `decimal` / `duration` / `bool_parse` / `json_keys`) compiles
+      through the same per-column builder every records-grain column uses
       (build_timestamp_expr / build_date_parse_expr / build_value_map_expr /
-      build_decimal_expr / build_duration_expr / build_json_keys_expr),
+      build_decimal_expr / build_partial_expr / build_json_keys_expr),
       handed a source
       expression per the source class: tracked ->
       `"<version_alias>"."prop__<p>"` read as the sidecar declared type
@@ -469,8 +470,8 @@ def build_scd2_column_expr_flag(
     if col_decl.derived is not None and col_decl.derived.decimal is not None:
         return build_decimal_expr(col_decl, source_expr, table_label)
 
-    if col_decl.derived is not None and col_decl.derived.duration is not None:
-        return build_duration_expr(col_decl, source_expr, table_label, sidecar)
+    if partial_derivation(col_decl) is not None:
+        return build_partial_expr(col_decl, source_expr, table_label, sidecar)
 
     if col_decl.derived is not None and col_decl.derived.json_keys is not None:
         return build_json_keys_expr(col_decl, source_expr, table_label)
@@ -665,24 +666,26 @@ def build_scd2_unreadable_count_sql(
     return f"{with_sql} SELECT COUNT(*) {from_sql} WHERE {unreadable}"
 
 
-def build_scd2_inexact_duration_count_sql(
+def build_scd2_unpublishable_count_sql(
     table_decl: "TableDecl",
     source_table_name: str,
     sidecar: "Sidecar",
     fork_path: str,
-    duration: "DurationSpec",
+    source_column: str,
+    election: "PartialElection",
     *,
     reconcile_at: int | None,
 ) -> str:
-    """Count a type-2 table's version rows whose own length is not a whole number
-    of a `derived: duration` column's unit.
+    """Count a type-2 table's version rows whose own value a `derived: duration`
+    or `bool_parse` column cannot publish.
 
     Args:
         table_decl: The output table declaration (scd: type2, grain: records).
         source_table_name: The resolved records__<kind> DuckDB table name.
         sidecar: The open emit's sidecar.
         fork_path: The sole branch fork_path.
-        duration: The column's election.
+        source_column: The column's source.
+        election: Its election.
         reconcile_at: As `build_scd2_sql`.
 
     Returns:
@@ -698,13 +701,13 @@ def build_scd2_inexact_duration_count_sql(
     source_expr = _scd2_source_expr(
         sidecar,
         source_table_name,
-        duration.from_,
+        source_column,
         tracked_props,
         _VERSIONS_ALIAS,
         _RECORDS_ALIAS,
     )
-    inexact = duration_inexact_sql(source_expr, duration.unit)
-    return f"{with_sql} SELECT COUNT(*) {from_sql} WHERE {inexact}"
+    unpublishable = unpublishable_sql(source_expr, election)
+    return f"{with_sql} SELECT COUNT(*) {from_sql} WHERE {unpublishable}"
 
 
 def build_scd2_sql(

@@ -191,6 +191,84 @@ class DurationElection(StrictBaseModel):
     """The unit; the column renders the nanoseconds divided by it, exactly."""
 
 
+class BoolTexts(StrictBaseModel):
+    """A column's two texts by truth value, matched exactly: case and spaces count."""
+
+    true: str
+    """The text that means TRUE, quoted: YAML reads a bare yes as a boolean.
+    An empty text is a text too."""
+    false: str
+    """The text that means FALSE, quoted, and not the text of TRUE."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def boolean_keys_as_names(cls, data: object) -> object:
+        """Read the keys `true` and `false` as the fields they name.
+
+        YAML gives a bare one as a boolean and a quoted one as a string.
+
+        Args:
+            data: The raw block.
+
+        Returns:
+            The block with every boolean key as its field's name; anything but a
+            mapping unchanged.
+
+        Raises:
+            ValueError: A key is written both bare and quoted.
+        """
+        if not isinstance(data, Mapping):
+            return data
+        named: dict[object, object] = {}
+        for key, value in data.items():
+            name = str(key).lower() if isinstance(key, bool) else key
+            if name in named:
+                raise ValueError(f"names {name} twice, bare and quoted")
+            named[name] = value
+        return named
+
+    @field_validator("true", "false", mode="before")
+    @classmethod
+    def text_is_quoted(cls, value: object, info: ValidationInfo) -> object:
+        """Refuse a text YAML did not read as one.
+
+        Args:
+            value: The field's raw value.
+            info: The validation context, which names the field.
+
+        Returns:
+            The value unchanged.
+
+        Raises:
+            ValueError: The value is no string.
+        """
+        if not isinstance(value, str):
+            raise ValueError(
+                f"the text for {info.field_name} is read as {value!r}, not as a"
+                " text: quote it (YAML reads a bare yes or no as a boolean)"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def texts_differ(self) -> Self:
+        """The two texts are not the same one.
+
+        Raises:
+            ValueError: They are equal.
+        """
+        if self.true == self.false:
+            raise ValueError(f"true and false name the same text {self.true!r}")
+        return self
+
+
+class BoolParseElection(StrictBaseModel):
+    """A text of two values, published as BOOLEAN."""
+
+    bool_parse: BoolTexts
+    """The text of TRUE and the text of FALSE; any other text is refused. A
+    reference is refused too: its values are ids."""
+
+
 class InstantElection(StrictBaseModel):
     """Payload sim-instant declaration: BIGINT ns source, rendered via the anchor through the shared instant-election vocabulary."""  # noqa: E501
 
@@ -335,16 +413,20 @@ RenderElection = (
 """A render-map value: a bare temporal-election literal (structural instant
 shorthand) or one typed election object. Source identity -> RenderElection."""
 
-SourceRenderElection = RenderElection | DurationElection
+PartialElection = DurationElection | BoolParseElection
+"""An election whose source type can hold a value it cannot publish: a length
+that is not a whole number of the unit, a text that is neither of the two."""
+
+SourceRenderElection = RenderElection | PartialElection
 """A source `render`-map value, of a table or an events source: every
-`RenderElection` form, and `duration`, which base does not take."""
+`RenderElection` form, and `duration` and `bool_parse`, which base does not take."""
 
 StreamRenderElection = (
-    DecimalElection | JsonKeysElection | InstantElection | DurationElection
+    DecimalElection | JsonKeysElection | InstantElection | PartialElection
 )
 """A stream `render`-map value: the typed elections a stream admits —
-`decimal`, `json_keys`, `duration`, and the payload `instant` declaration
-(printed in the form the event's `ts` has). It holds no
+`decimal`, `json_keys`, `duration`, `bool_parse`, and the payload `instant`
+declaration (printed in the form the event's `ts` has). It holds no
 bare structural shorthand, which `KindStream.render` admits beside it for the
 creation instant alone (an event's own instant is `ts`'s separate contract),
 and no `date_parse` (design doc § Streaming attach)."""
@@ -784,6 +866,15 @@ class DurationSpec(StrictBaseModel):
     """The unit; the column renders the nanoseconds divided by it, exactly."""
 
 
+class BoolParseSpec(StrictBaseModel):
+    """Dimensional derived spelling of the bool_parse election."""
+
+    from_: str = Field(alias="from")
+    """The grain-surface source column (a VARCHAR payload column of two texts)."""
+    texts: BoolTexts
+    """The text of TRUE and the text of FALSE; any other text is refused."""
+
+
 class JsonKeysSpec(JsonKeys):
     """The dimensional `derived` form."""
 
@@ -850,7 +941,7 @@ class ElapsedSpec(StrictBaseModel):
 
 
 class DerivedSpec(StrictBaseModel):
-    """A computed column; exactly one of the nine derivation kinds is set."""
+    """A computed column; exactly one of the ten derivation kinds is set."""
 
     ordinal: OrdinalSpec | None = None
     """Assigns a ROW_NUMBER within a partition ordered by a named column."""
@@ -874,13 +965,18 @@ class DerivedSpec(StrictBaseModel):
     )
     """Whole-unit rendering of an integer grain-surface column of nanoseconds.
     Absent = left out of the config's dump."""
+    bool_parse: BoolParseSpec | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    """BOOLEAN rendering of a VARCHAR grain-surface column of two texts.
+    Absent = left out of the config's dump."""
 
     @model_validator(mode="after")
     def exactly_one_derived(self) -> Self:
         """A DerivedSpec sets exactly one derived kind.
 
         Exactly one of ordinal/value_map/timestamp/scd_window/elapsed/
-        date_parse/decimal/json_keys/duration must be set.
+        date_parse/decimal/json_keys/duration/bool_parse must be set.
         """
         set_fields = [
             f
@@ -894,6 +990,7 @@ class DerivedSpec(StrictBaseModel):
                 ("decimal", self.decimal),
                 ("json_keys", self.json_keys),
                 ("duration", self.duration),
+                ("bool_parse", self.bool_parse),
             ]
             if v is not None
         ]
@@ -901,7 +998,7 @@ class DerivedSpec(StrictBaseModel):
             raise ValueError(
                 "DerivedSpec must set exactly one of"
                 " ordinal/value_map/timestamp/scd_window/elapsed/date_parse/"
-                "decimal/json_keys/duration; "
+                "decimal/json_keys/duration/bool_parse; "
                 f"got {len(set_fields)}: {set_fields}"
             )
         return self
@@ -2923,7 +3020,7 @@ class KindStream(StrictBaseModel):
     render: "dict[str, StreamRenderElection | TemporalRender] | None" = None
     """Per-property value rendering election, keyed by bare property name
     (a member of `properties`). `decimal` / `json_keys` / `instant` /
-    `duration`; `date_parse` does not attach (design doc
+    `duration` / `bool_parse`; `date_parse` does not attach (design doc
     § Streaming attach). With the `created_sim_time` field set, that key, and
     no other, takes a bare temporal rendering.
     Absent = default rendering (`timestamp` there)."""
@@ -3077,7 +3174,7 @@ class MembershipStream(StrictBaseModel):
     render: "dict[str, StreamRenderElection] | None" = None
     """Per-field value rendering election, keyed by bare element-schema
     field name (a member of `fields`). `decimal` / `json_keys` /
-    `instant` / `duration`; a reference field is outside
+    `instant` / `duration` / `bool_parse`; a reference field is outside
     the domain (reference identity is key election's surface). Absent =
     default rendering."""
 

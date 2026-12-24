@@ -42,8 +42,8 @@ column whose rendering can reach NULL that way is an `UnrenderableSite`
 (`build_state_unrenderable_sites` / `build_junction_unrenderable_sites`).
 Each typed tracked column a horizon compile reconstructs is an
 `UncastableSite` (`build_state_uncastable_sites`). On a marked bundle each
-column under a `duration` election is an `InexactDurationSite`
-(`build_table_inexact_duration_sites`).
+column under a `duration` or `bool_parse` election is an `UnpublishableSite`
+(`build_table_unpublishable_sites`).
 A table with every surface at its default `record_id` composes
 byte-identical SQL — no join, no CASE. A projected
 `last_mutation_sim_time` joins the recorded trail
@@ -55,15 +55,16 @@ via `build_recorded_trail_end_sql` / `RECORDED_TRAIL_COLUMNS` (the
 `state` selection) and `typed_tracked_columns`, fabulexa_forge.anchor,
 fabulexa_forge._sql
 (`render_predicate_condition` composes a `where` entry's condition;
-`render_date_parse_expr` / `render_decimal_expr` / `render_duration_expr` /
-`render_json_keys_expr` are the typed-election authorities
-`_render_elected_column` dispatches to — the one dispatch every render
+`render_date_parse_expr` / `render_decimal_expr` / `render_json_keys_expr`,
+and `exporters.partial_elections`' `render_partial_expr`, are the typed-election
+authorities `_render_elected_column` dispatches to — the one dispatch every render
 composes), the mode-neutral
 `exporters.selection_spine` (`build_selection_spine_sql` — the promoted
 row-selection device), the mode-neutral `exporters.edge_render`
 (`build_edge_render`, `EdgeRender`, `UnrenderableSite`) and
 `exporters.history_notice` (`UncastableSite`, `unreadable_at_condition`) and
-`exporters.durations` (`InexactDurationSite`, `on_inexact_duration`),
+`exporters.partial_elections` (`UnpublishableSite`, `on_unpublishable`,
+`render_partial_expr`, `unpublishable_sql`),
 the reader's `REF_INDEX_PREFIX`, source.columns (`_PROP_PREFIX`, and the one labeling
 authority `build_kind_label_expr` the junction render's
 `member__<f>__kind` and the state render's `ref_kind__<p>` columns render
@@ -72,8 +73,8 @@ through) and source.plan modules (the
 constants at runtime; `SourceEdgeSurface` / `SourceStateTablePlan` /
 `SourceJunctionTablePlan` TYPE_CHECKING only), config.models (the
 `SourceRenderElection` typed-election classes — `DateParseElection` /
-`InstantElection` / `DecimalElection` / `DurationElection` /
-`JsonKeysElection` — imported
+`InstantElection` / `DecimalElection` / `JsonKeysElection` /
+`PartialElection` — imported
 at runtime for the render-map form dispatch; TYPE_CHECKING only otherwise),
 and stdlib. Never imports exporters.dimensional.* or exporters.streaming.*.
 """
@@ -94,11 +95,9 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge._sql import (
-    duration_inexact_sql,
     records_render_order_by_sql,
     render_date_parse_expr,
     render_decimal_expr,
-    render_duration_expr,
     render_json_keys_expr,
     render_predicate_condition,
 )
@@ -106,9 +105,9 @@ from fabulexa_forge.anchor import render_anchor_temporal_expr
 from fabulexa_forge.config.models import (
     DateParseElection,
     DecimalElection,
-    DurationElection,
     InstantElection,
     JsonKeysElection,
+    PartialElection,
 )
 from fabulexa_forge.derivations.recorded_trail import (
     RECORDED_TRAIL_COLUMNS,
@@ -116,11 +115,6 @@ from fabulexa_forge.derivations.recorded_trail import (
 )
 from fabulexa_forge.derivations.state_selection import build_state_selected_at_sql
 from fabulexa_forge.derivations.unreadable_history import typed_tracked_columns
-from fabulexa_forge.exporters.durations import (
-    InexactDurationSite,
-    duration_units,
-    on_inexact_duration,
-)
 from fabulexa_forge.exporters.edge_render import (
     EdgeRender,
     UnrenderableSite,
@@ -129,6 +123,13 @@ from fabulexa_forge.exporters.edge_render import (
 from fabulexa_forge.exporters.history_notice import (
     UncastableSite,
     unreadable_at_condition,
+)
+from fabulexa_forge.exporters.partial_elections import (
+    UnpublishableSite,
+    on_unpublishable,
+    partial_elections,
+    render_partial_expr,
+    unpublishable_sql,
 )
 from fabulexa_forge.exporters.selection_spine import (
     build_selection_spine_sql,
@@ -273,7 +274,7 @@ def _render_elected_column(
         anchor: The resolved wallclock anchor.
         table_name: The output table name, for guard attribution.
         sidecar: The plan's sidecar, whose corruption marker decides what a
-            length that is not whole does (`on_inexact_duration`).
+            value the election cannot publish does (`on_unpublishable`).
 
     Returns:
         A SQL SELECT-list expression fragment ending in `AS "<out>"`.
@@ -288,11 +289,11 @@ def _render_elected_column(
         precision, scale = value.decimal
         expr = render_decimal_expr(qualified_source, precision, scale, src, table_name)
         return f'{expr} AS "{out}"'
-    if isinstance(value, DurationElection):
-        expr = render_duration_expr(
+    if isinstance(value, PartialElection):
+        expr = render_partial_expr(
             qualified_source,
-            value.duration,
-            on_inexact_duration(sidecar),
+            value,
+            on_unpublishable(sidecar),
             table_name,
             out,
         )
@@ -781,12 +782,13 @@ def build_junction_unrenderable_sites(
     )
 
 
-def build_table_inexact_duration_sites(
+def build_table_unpublishable_sites(
     sidecar: "Sidecar",
     fork_path: str,
     table: "SourceStateTablePlan | SourceJunctionTablePlan",
-) -> tuple[InexactDurationSite, ...]:
-    """The table's columns under a `duration` election, on a marked bundle.
+) -> tuple[UnpublishableSite, ...]:
+    """The table's columns under a `duration` or `bool_parse` election, on a marked
+    bundle.
 
     Args:
         sidecar: The plan's sidecar.
@@ -795,15 +797,14 @@ def build_table_inexact_duration_sites(
 
     Returns:
         The sites, output column order, each counting the table's rows (its row
-        selection applied) whose length is not a whole number of the unit; none
-        on an unmarked bundle, which refuses such a value, nor under
-        `table.where_matches_no_row`.
+        selection applied) whose value the election cannot publish; none on an unmarked
+        bundle, which refuses such a value, nor under `table.where_matches_no_row`.
     """
-    units = duration_units(table.render)
+    partials = partial_elections(table.render)
     if (
-        not units
+        not partials
         or table.where_matches_no_row
-        or on_inexact_duration(sidecar) == "error"
+        or on_unpublishable(sidecar) == "error"
     ):
         return ()
     if isinstance(table, SourceStateTablePlan):
@@ -813,18 +814,18 @@ def build_table_inexact_duration_sites(
         alias, prefix = _JUNCTION_ALIAS, _ELEM_PREFIX
         owner = f"{table.owner_kind}.{table.property}"
         from_sql, conditions = _junction_from_and_conditions(sidecar, fork_path, table)
-    sites: list[InexactDurationSite] = []
+    sites: list[UnpublishableSite] = []
     for src, out in table.columns:
-        if src not in units:
+        if src not in partials:
             continue
-        inexact = duration_inexact_sql(f'"{alias}"."{src}"', units[src])
-        where = " AND ".join([*conditions, inexact])
+        unpublishable = unpublishable_sql(f'"{alias}"."{src}"', partials[src])
+        where = " AND ".join([*conditions, unpublishable])
         sites.append(
-            InexactDurationSite(
+            UnpublishableSite(
                 table=table.name,
                 column=out,
                 source=f"{owner}.{src.removeprefix(prefix)}",
-                unit=units[src],
+                election=partials[src],
                 count_parts=(f"SELECT COUNT(*) FROM {from_sql} WHERE {where}",),
             )
         )

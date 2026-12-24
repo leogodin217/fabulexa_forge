@@ -454,7 +454,7 @@ class RenderKeyResolves(ExportError):
     an instant-carrying structural column of the table's category (per the
     reader's `structural_instant_columns`); a typed election
     (`date_parse` / `instant` / `decimal` / `json_keys`, and source's
-    `duration`) requires a
+    `duration` / `bool_parse`) requires a
     payload column of the table's kind (`elem__<f>` element columns on a
     junction; the member pair columns are outside the domain) — a typed
     election naming a structural column is refused, so no rendering ever has
@@ -462,7 +462,8 @@ class RenderKeyResolves(ExportError):
     (mode-definitional); any other key is refused the same way. A stream's
     `render` key must likewise resolve to a declared property or
     element-schema field of that stream's own projection (`decimal` /
-    `json_keys` / `instant` / `duration`; the bare shorthand and `date_parse` are
+    `json_keys` / `instant` / `duration` / `bool_parse`; the bare shorthand and
+    `date_parse` are
     unrepresentable there, and a membership stream's reference-field pair is
     outside the domain)."""
 
@@ -500,6 +501,22 @@ class DurationNotWhole(ExportError):
     cause); a stream's before the first event. Message: `"column
     '{column}' on '{table}': value {ns} ns is not a whole number of {unit}"`,
     `{table}` an output table or a stream."""
+
+
+class BoolParseSourceIsVarchar(ExportError):
+    """A `bool_parse` election's source is not a payload column of the declared
+    type VARCHAR: any other type's values are no texts to match, and a
+    structural column is an id or an instant, not a truth value. In a source
+    table and a kind stream a reference property is refused too: its values are
+    ids, which render in the target's elected key."""
+
+
+class BoolTextUnmatched(ExportError):
+    """On an unmarked bundle, a value under a `bool_parse` election is neither of
+    its two texts. Raised where `DurationNotWhole` is: a table's by the query
+    that renders the value, a stream's before the first event. Message:
+    `"column '{column}' on '{table}': value '{text}' is neither '{true}' nor
+    '{false}'"`, `{table}` an output table or a stream."""
 
 
 class InstantSourceIsBigint(ExportError):
