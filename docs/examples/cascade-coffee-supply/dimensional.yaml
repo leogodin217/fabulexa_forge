@@ -332,7 +332,8 @@ dimensional:
           from: prop__line_amount
           description: >-
             Quantity times price, in cents.
-        - {name: back_ordered, from: prop__back_ordered}
+        - name: back_ordered
+          derived: {bool_parse: {from: prop__back_ordered, texts: {true: "yes", false: "no"}}}
 
 
     # ---- Level 2: the sales floor ------------------------------------------------------------------
@@ -678,52 +679,43 @@ dimensional:
         - {name: cleaning_index, from: prop__cleaning_index}
         - {name: smallwares_index, from: prop__smallwares_index}
         - {name: service_plans_index, from: prop__service_plans_index}
-        - name: independent_terms_ns
-          from: prop__independent_terms
+        - name: independent_terms_days
+          derived: {duration: {from: prop__independent_terms, unit: days}}
           description: >-
-            How long an independent account has to pay an invoice, in nanoseconds: a day
-            is 86,400,000,000,000 and an hour 3,600,000,000,000.
-        - name: partner_terms_ns
-          from: prop__partner_terms
+            How long an independent account has to pay an invoice, in days.
+        - name: partner_terms_days
+          derived: {duration: {from: prop__partner_terms, unit: days}}
           description: >-
-            How long a partner account has to pay an invoice, in nanoseconds: a day is
-            86,400,000,000,000 and an hour 3,600,000,000,000.
-        - name: key_terms_ns
-          from: prop__key_terms
+            How long a partner account has to pay an invoice, in days.
+        - name: key_terms_days
+          derived: {duration: {from: prop__key_terms, unit: days}}
           description: >-
-            How long a key account has to pay an invoice, in nanoseconds: a day is
-            86,400,000,000,000 and an hour 3,600,000,000,000.
+            How long a key account has to pay an invoice, in days.
         - {name: hold_after_days, from: prop__hold_after_days}
-        - name: low_first_response_ns
-          from: prop__low_first_response
+        - name: low_first_response_hours
+          derived: {duration: {from: prop__low_first_response, unit: hours}}
           description: >-
-            Target time to the first response on a low-priority case, in nanoseconds: a
-            day is 86,400,000,000,000 and an hour 3,600,000,000,000.
-        - name: normal_first_response_ns
-          from: prop__normal_first_response
+            Target time to the first response on a low-priority case, in hours.
+        - name: normal_first_response_hours
+          derived: {duration: {from: prop__normal_first_response, unit: hours}}
           description: >-
-            Target time to the first response on a normal-priority case, in nanoseconds:
-            a day is 86,400,000,000,000 and an hour 3,600,000,000,000.
-        - name: priority_first_response_ns
-          from: prop__priority_first_response
+            Target time to the first response on a normal-priority case, in hours.
+        - name: priority_first_response_hours
+          derived: {duration: {from: prop__priority_first_response, unit: hours}}
           description: >-
-            Target time to the first response on a priority case, in nanoseconds: a day
-            is 86,400,000,000,000 and an hour 3,600,000,000,000.
-        - name: low_resolution_ns
-          from: prop__low_resolution
+            Target time to the first response on a priority case, in hours.
+        - name: low_resolution_days
+          derived: {duration: {from: prop__low_resolution, unit: days}}
           description: >-
-            Target time to resolve a low-priority case, in nanoseconds: a day is
-            86,400,000,000,000 and an hour 3,600,000,000,000.
-        - name: normal_resolution_ns
-          from: prop__normal_resolution
+            Target time to resolve a low-priority case, in days.
+        - name: normal_resolution_days
+          derived: {duration: {from: prop__normal_resolution, unit: days}}
           description: >-
-            Target time to resolve a normal-priority case, in nanoseconds: a day is
-            86,400,000,000,000 and an hour 3,600,000,000,000.
-        - name: priority_resolution_ns
-          from: prop__priority_resolution
+            Target time to resolve a normal-priority case, in days.
+        - name: priority_resolution_days
+          derived: {duration: {from: prop__priority_resolution, unit: days}}
           description: >-
-            Target time to resolve a priority case, in nanoseconds: a day is
-            86,400,000,000,000 and an hour 3,600,000,000,000.
+            Target time to resolve a priority case, in days.
         - name: free_delivery_minimum_cents
           from: prop__free_delivery_minimum
           description: >-
@@ -732,26 +724,22 @@ dimensional:
           from: prop__delivery_charge
           description: >-
             What the delivery of a smaller order costs the customer, in cents.
-        - name: quote_validity_ns
-          from: prop__quote_validity
+        - name: quote_validity_days
+          derived: {duration: {from: prop__quote_validity, unit: days}}
           description: >-
-            How long a quote stays open, in nanoseconds: a day is 86,400,000,000,000 and
-            an hour 3,600,000,000,000.
-        - name: low_arrival_window_ns
-          from: prop__low_arrival_window
+            How long a quote stays open, in days.
+        - name: low_arrival_window_days
+          derived: {duration: {from: prop__low_arrival_window, unit: days}}
           description: >-
-            How soon a technician is promised on a low-priority job, in nanoseconds: a
-            day is 86,400,000,000,000 and an hour 3,600,000,000,000.
-        - name: normal_arrival_window_ns
-          from: prop__normal_arrival_window
+            How soon a technician is promised on a low-priority job, in days.
+        - name: normal_arrival_window_days
+          derived: {duration: {from: prop__normal_arrival_window, unit: days}}
           description: >-
-            How soon a technician is promised on a normal-priority job, in nanoseconds:
-            a day is 86,400,000,000,000 and an hour 3,600,000,000,000.
-        - name: priority_arrival_window_ns
-          from: prop__priority_arrival_window
+            How soon a technician is promised on a normal-priority job, in days.
+        - name: priority_arrival_window_days
+          derived: {duration: {from: prop__priority_arrival_window, unit: days}}
           description: >-
-            How soon a technician is promised on a priority job, in nanoseconds: a day
-            is 86,400,000,000,000 and an hour 3,600,000,000,000.
+            How soon a technician is promised on a priority job, in days.
         - {name: field_shift_hours, from: prop__field_shift_hours}
         - name: valid_from
           derived: {scd_window: valid_from}

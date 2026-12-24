@@ -186,8 +186,8 @@ SELECT count(*) FILTER (WHERE apart <> 0), count(*), max(abs(apart)) = 3600,
   bool_or(apart = -3600 AND terms = 30 AND issued_at BETWEEN '2026-10-01' AND '2026-11-01')
     AND bool_and(apart = -3600) FILTER (WHERE terms = 30 AND issued_at < '2026-03-01'
       AND issued_at::DATE <= '2025-11-01' AND due_at::DATE > '2025-11-02')
-FROM (SELECT b.*, i.terms_ns / 86400000000000 AS terms,
-    epoch(b.due_at - b.issued_at) - i.terms_ns / 1e9 AS apart
+FROM (SELECT b.*, i.terms_days AS terms,
+    epoch(b.due_at - b.issued_at) - i.terms_days * 86400 AS apart
   FROM dimensional.dim_invoice b JOIN source.invoices i ON i.id = b.invoice_id);
 
 -- @ README-overlay.md
@@ -201,7 +201,7 @@ FROM (SELECT order_id, count(*) AS steps, epoch(max(s.began_at) - min(s.began_at
 
 -- @ README-overlay.md
 -- > Here is one that went in {} boxes, {because part of it was out of stock}
-SELECT count(*), (SELECT bool_or(back_ordered = 'yes') AND bool_or(back_ordered = 'no')
+SELECT count(*), (SELECT bool_or(back_ordered) AND bool_or(NOT back_ordered)
   FROM dimensional.fact_order_line WHERE order_id = 'SO-222767')
 FROM dimensional.fact_shipment WHERE order_id = 'SO-222767';
 
@@ -505,28 +505,10 @@ WITH days AS (
 SELECT list(day ORDER BY day)[1], list(day ORDER BY day)[2], list(day ORDER BY day)[3]
 FROM days WHERE seconds <> 86400;
 
--- The credit policy's terms are whole days of this many nanoseconds: 30, 45 and 60.
--- @ README-overlay.md
--- > An hour is {} and a day {}, so {} days of terms are `independent_terms_ns / 86400000000000`
-SELECT any_value(i.terms_ns / (epoch(i.due_at - i.issued_at) / 3600)),
-  any_value(i.terms_ns / (epoch(i.due_at - i.issued_at) / 86400)),
-  (SELECT max(independent_terms_ns) / 86400000000000 FROM dimensional.dim_policy)
-FROM source.invoices i WHERE i.issued_at BETWEEN '2026-04-01' AND '2026-08-01';
-
--- @ README-overview.md
--- > are nanoseconds: a day is {}
-SELECT any_value(terms_ns / (epoch(due_at - issued_at) / 86400))
-FROM source.invoices WHERE issued_at BETWEEN '2026-04-01' AND '2026-08-01';
-
--- @ *.yaml
+-- @ base.yaml
 -- > in nanoseconds: a day is {}
 SELECT any_value(terms_ns / (epoch(due_at - issued_at) / 86400))
-FROM source.invoices WHERE issued_at BETWEEN '2026-04-01' AND '2026-08-01';
-
--- @ dimensional.yaml
--- > and an hour {}.
-SELECT any_value(terms_ns / (epoch(due_at - issued_at) / 3600))
-FROM source.invoices WHERE issued_at BETWEEN '2026-04-01' AND '2026-08-01';
+FROM base.invoices WHERE issued_at BETWEEN '2026-04-01' AND '2026-08-01';
 
 -- @ README-overlay.md
 -- > A job with a single row in `fact_visit` {may have ended with the machine beyond repair}, or
@@ -631,7 +613,7 @@ FROM source.versions WHERE item_type = 'quote';
 -- > When it runs out: {the time the sales policy gives from its sending}. {The quote stays open to
 --   the end of that evening}. {2025-10-01 00:00} while it is being written.
 SELECT
-  (SELECT bool_and(abs(epoch(q.valid_until - q.sent_at) - p.quote_validity_ns / 1e9) <= 3600)
+  (SELECT bool_and(abs(epoch(q.valid_until - q.sent_at) - p.quote_validity_days * 86400) <= 3600)
     FROM source.quotes q JOIN dimensional.dim_policy p ON p.name = 'Sales policy'
       AND p.valid_from <= q.sent_at AND (q.sent_at < p.valid_to OR p.valid_to IS NULL)),
   (SELECT bool_and(e.occurred_at = date_trunc('day', q.valid_until) + INTERVAL 23 HOUR)
@@ -973,10 +955,10 @@ SELECT bool_and(o.sales_rep_id IS NULL) FROM nobody n JOIN dimensional.dim_order
 -- @ dimensional.yaml
 -- > {} policies share the table, so {a column is empty on the policies it does not belong to}.
 SELECT count(DISTINCT policy_id),
-  bool_and((independent_terms_ns IS NOT NULL) = (name = 'Credit policy')
+  bool_and((independent_terms_days IS NOT NULL) = (name = 'Credit policy')
     AND (parts_index IS NOT NULL) = (name = 'Price book')
-    AND (low_resolution_ns IS NOT NULL) = (name = 'Support policy')
-    AND (quote_validity_ns IS NOT NULL) = (name = 'Sales policy')
+    AND (low_resolution_days IS NOT NULL) = (name = 'Support policy')
+    AND (quote_validity_days IS NOT NULL) = (name = 'Sales policy')
     AND (field_shift_hours IS NOT NULL) = (name = 'Dispatch policy'))
 FROM dimensional.dim_policy;
 
@@ -1030,7 +1012,7 @@ SELECT
     FROM dimensional.fact_shipment JOIN dimensional.dim_order o USING (order_id)
     WHERE o.status <> 'awaiting_stock' AND order_id IN (SELECT order_id
       FROM dimensional.fact_order_line GROUP BY 1
-      HAVING bool_or(back_ordered = 'yes') AND bool_or(back_ordered = 'no'))
+      HAVING bool_or(back_ordered) AND bool_or(NOT back_ordered))
     GROUP BY 1)),
   (SELECT bool_and(EXISTS (FROM dimensional.fact_shipment n
     WHERE n.order_id = b.order_id AND n.shipment_number > b.shipment_number))
@@ -1294,10 +1276,10 @@ JOIN dimensional.dim_work_order w ON w.work_order_id::VARCHAR = e.item_id;
 WITH first AS (
   SELECT w.priority, c.drive_time_band = 'over_the_mountains' AS far,
     round(epoch(e.promise - w.logged_at) / 86400) AS days,
-    CASE WHEN w.priority = 'priority' THEN p.priority_arrival_window_ns
+    CASE WHEN w.priority = 'priority' THEN p.priority_arrival_window_days
       WHEN w.priority = 'normal' AND c.drive_time_band <> 'over_the_mountains'
-        THEN p.normal_arrival_window_ns
-      ELSE p.low_arrival_window_ns END / 86400000000000 AS window_days
+        THEN p.normal_arrival_window_days
+      ELSE p.low_arrival_window_days END AS window_days
   FROM (SELECT item_id, arg_min(new::TIMESTAMP, occurred_at) AS promise FROM edits
     WHERE item_type = 'work_order' AND key = 'promised_by' GROUP BY 1) e
   JOIN dimensional.dim_work_order w ON w.work_order_id::VARCHAR = e.item_id

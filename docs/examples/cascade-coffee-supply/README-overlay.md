@@ -136,8 +136,8 @@ Questions to try, two for each level. None of the answers is on this page.
   when a change of the clock falls between: for 3,676 of the 18,392 bills,
   `dim_invoice.due_at` less `issued_at` is an hour more or less than the
   customer's terms (30 days reads 29 days 23 hours across November's change).
-  `_date_key` joins `dim_date.date_key`. `_ns` is a length of time in
-  nanoseconds.
+  `_date_key` joins `dim_date.date_key`. A length of time ends in its unit,
+  `_days` or `_hours`.
 
 ### Reading a process
 
@@ -574,9 +574,6 @@ most of them apart, and the list of planted mistakes the rest.
 - **Clocks change.** Times are Portland's, and the clock goes back an hour on
   2025-11-02 and 2026-11-01 and forward on 2026-03-08. A stretch across one of those
   nights comes out an hour short or long.
-- **Lengths of time in `dim_policy` are nanoseconds.** An hour is 3,600,000,000,000
-  and a day 86,400,000,000,000, so 30 days of terms are
-  `independent_terms_ns / 86400000000000`.
 - **One visit is not always a finished job.** A job with a single row in
   `fact_visit` may have ended with the machine beyond repair, or may still wait for a
   part. `fact_visit.outcome` says which.

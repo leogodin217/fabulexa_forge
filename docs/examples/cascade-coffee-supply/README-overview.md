@@ -89,8 +89,8 @@ Result:
   dates say when they came. Nor are `absences`, `overtime`, `conversations`,
   `conversation_members`, `places`, `rosters`, `roster_places` and `shifts`, which do
   change: `updated_at` says when a row last did.
-- **Amounts are whole cents**, in columns ending in `_cents`. Lengths of time end in
-  `_ns` and are nanoseconds: a day is 86,400,000,000,000. Times are Portland's
+- **Amounts are whole cents**, in columns ending in `_cents`. A length of time ends in
+  its unit, `_days` or `_hours`. Times are Portland's
   own, and the clock changes on 2025-11-02, 2026-03-08 and 2026-11-01.
 - **`shifts` holds the finance calendar too**: the paydays, the sending of reminders and the month
   ends are rows of it, under the `shift_patterns` that have no `shift_type`.
