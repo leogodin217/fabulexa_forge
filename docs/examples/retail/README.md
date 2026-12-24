@@ -140,7 +140,7 @@ Result:
 | healthy | 2,521 | 1,973 | 78.3 |
 
 No deal visit falls in an incident, so both kinds of visit are counted here.
-`dim_storefront` also versions `dim_storefront.deal_day`, true from midnight
+`dim_storefront` also versions `dim_storefront.is_deal_day`, true from midnight
 to midnight on each Black Friday: 6 of its 125 versions are the deals
 starting and stopping, not the host's health. In the shop database the same
 timeline is the `versions` rows whose `item_type` is `storefront_host`;

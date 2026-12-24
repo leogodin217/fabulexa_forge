@@ -44,7 +44,7 @@ JOIN dimensional.dim_storefront
 WHERE action_type = 'begin_checkout';
 
 CREATE VIEW black_fridays AS
-SELECT valid_from::DATE AS day FROM dimensional.dim_storefront WHERE deal_day;
+SELECT valid_from::DATE AS day FROM dimensional.dim_storefront WHERE is_deal_day;
 
 CREATE VIEW defects AS
 SELECT defect ->> 'rule' AS rule, defect ->> 'class' AS class,
@@ -358,16 +358,16 @@ SELECT count(*) = 0 FROM dimensional.fact_customer_action JOIN incidents
 WHERE visit_type = 'deal_visit';
 
 -- @ README.md
--- > `dim_storefront.deal_day`, {true from midnight to midnight on each Black Friday}: {} of its
+-- > `dim_storefront.is_deal_day`, {true from midnight to midnight on each Black Friday}: {} of its
 --   {} versions are the deals starting and stopping, not the host's health.
 -- Black Friday is the day after the fourth Thursday of November.
 SELECT
   (SELECT list(valid_from ORDER BY valid_from) = ['2022-11-25', '2023-11-24', '2024-11-29']::TIMESTAMP[]
       AND bool_and(valid_to = valid_from + INTERVAL 1 DAY AND dayname(valid_from) = 'Friday'
         AND day(valid_from) BETWEEN 23 AND 29)
-    FROM dimensional.dim_storefront WHERE deal_day),
-  count(*) FILTER (WHERE deal_day <> was), count(*)
-FROM (SELECT deal_day, lag(deal_day) OVER (ORDER BY valid_from) AS was
+    FROM dimensional.dim_storefront WHERE is_deal_day),
+  count(*) FILTER (WHERE is_deal_day <> was), count(*)
+FROM (SELECT is_deal_day, lag(is_deal_day) OVER (ORDER BY valid_from) AS was
   FROM dimensional.dim_storefront);
 
 -- @ README.md
@@ -531,7 +531,7 @@ SELECT
   (SELECT count(product_id) = 0 FROM dimensional.fact_customer_action
     WHERE action_type = 'product_comparison'),
   (SELECT count(*) / count(DISTINCT action_id) FROM dimensional.fact_product_comparison),
-  (SELECT count(*) = count(DISTINCT (action_id, pick_index))
+  (SELECT count(*) = count(DISTINCT (action_id, position))
       AND count(DISTINCT action_id) = (SELECT count(*) FROM dimensional.fact_customer_action
         WHERE action_type = 'product_comparison')
     FROM dimensional.fact_product_comparison);
@@ -610,9 +610,9 @@ SELECT bool_and(created_at = first_visit) FROM source.customers JOIN (
 -- > {The weight with which shoppers view, compare, cart and buy the product}.
 -- The more popular a product, the more often a day on sale brings each of the four.
 SELECT count(*) = 4 AND min(r) > 0.7 FROM (
-  SELECT action_type, corr(n / days_on_sale, popularity) AS r
+  SELECT action_type, corr(n / days_on_sale, popularity_weight) AS r
   FROM (
-    SELECT a.action_type, p.id, p.popularity, count(*) AS n,
+    SELECT a.action_type, p.id, p.popularity_weight, count(*) AS n,
       1 + date_diff('day', p.added_at, coalesce(p.retired_at, TIMESTAMP '2025-01-01')) AS days_on_sale
     FROM source.customer_action_products x JOIN source.customer_actions a ON a.id = x.action_id
     JOIN source.products p ON p.id = x.product_id GROUP BY ALL
@@ -643,9 +643,9 @@ FROM dimensional.dim_storefront;
 -- @ dimensional.yaml
 -- > {True while the store runs its Black Friday deals (each Black Friday, from midnight to
 --   midnight), false otherwise}.
-SELECT count(*) FILTER (WHERE deal_day) = 3 AND count(deal_day) = count(*)
+SELECT count(*) FILTER (WHERE is_deal_day) = 3 AND count(is_deal_day) = count(*)
   AND bool_and(valid_to = valid_from + INTERVAL 1 DAY AND dayname(valid_from) = 'Friday'
-    AND month(valid_from) = 11 AND day(valid_from) BETWEEN 23 AND 29) FILTER (WHERE deal_day)
+    AND month(valid_from) = 11 AND day(valid_from) BETWEEN 23 AND 29) FILTER (WHERE is_deal_day)
 FROM dimensional.dim_storefront;
 
 -- @ dimensional.yaml
@@ -763,7 +763,7 @@ SELECT max(n) FROM (
 
 -- @ dimensional.yaml
 -- > Which side of the comparison: {} or {}.
-SELECT min(pick_index), max(pick_index) FROM dimensional.fact_product_comparison;
+SELECT min(position), max(position) FROM dimensional.fact_product_comparison;
 
 -- @ source.yaml
 -- > {Each increment is a versions row}.
@@ -786,11 +786,11 @@ FROM (
 -- @ source.yaml
 -- > Whether the Black Friday deals are running at the end of the data ({false}); {its changes in
 --   versions mark each Black Friday, midnight to midnight}.
-SELECT (SELECT NOT deal_day FROM source.storefront_hosts),
+SELECT (SELECT NOT is_deal_day FROM source.storefront_hosts),
   list(occurred_at ORDER BY occurred_at) = ['2022-11-25', '2022-11-26', '2023-11-24', '2023-11-25',
     '2024-11-29', '2024-11-30']::TIMESTAMP[]
 FROM source.versions
-WHERE item_type = 'storefront_host' AND event = 'update' AND json_exists(changes, '$.deal_day');
+WHERE item_type = 'storefront_host' AND event = 'update' AND json_exists(changes, '$.is_deal_day');
 
 -- @ source.yaml
 -- > One product an action touched: {the product viewed, carted or bought, or one of the two
@@ -868,7 +868,7 @@ SELECT bool_and(status IN ('healthy', 'degraded')) FROM base.storefront_hosts;
 
 -- @ base.yaml
 -- > Whether the Black Friday deals are running at the end of the data ({false}).
-SELECT NOT deal_day FROM base.storefront_hosts;
+SELECT NOT is_deal_day FROM base.storefront_hosts;
 
 -- @ base.yaml
 -- > The kind of record that acted ({customer on every row}).

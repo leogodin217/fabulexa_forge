@@ -67,7 +67,7 @@
 #            integers, one in readable ids.
 #   RENAME   columns lose the prop__ prefix and take source.yaml's column
 #            words where it renames one (loyalty_tier, price_segment,
-#            household_income, city, region, storefront_host_id, added_at,
+#            household_income_usd, city, region, storefront_host_id, added_at,
 #            retired_at, brand, margin_pct, occurred_at, customer_id,
 #            visit_type, session_number, action_type, details); created_sim_time is the
 #            row's creation instant under the table's own word; each table's
@@ -130,7 +130,7 @@ base:
         prop__acquisition_source: acquisition_source
         prop__tier: loyalty_tier
         prop__segment: price_segment
-        prop__income: household_income
+        prop__income: household_income_usd
         prop__age: age_at_signup
         prop__country: country
         prop__store: storefront_host_id
@@ -187,7 +187,7 @@ base:
         deactivated_at: retired_at
         prop__category: category
         prop__price_cents: price_cents
-        prop__popularity: popularity
+        prop__popularity: popularity_weight
         prop__margin: margin_pct
         prop__identity_brand: brand
         prop__identity_line: product_line
@@ -220,7 +220,7 @@ base:
         prop__run__storefront_health: health_run
         prop__status: status
         prop__error_rate: error_rate
-        prop__deal_day: deal_day
+        prop__deal_day: is_deal_day
         prop__primary_ip: primary_ip
         prop__domain: domain
       descriptions:

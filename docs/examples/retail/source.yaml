@@ -65,7 +65,7 @@
 #
 # - customers: one account per shopper: contact details, home place, birth
 #   date (a DATE), the commercial attributes (acquisition_source,
-#   loyalty_tier, price_segment, household_income), purchase_session_count
+#   loyalty_tier, price_segment, household_income_usd), purchase_session_count
 #   (its value at the horizon: 1,696 customers bought, 1,998 purchasing visits)
 #   and storefront_host_id (INFRA_0001 on every row: the one host).
 #   Not shipped: the state and run of the three visit and deals-list
@@ -78,7 +78,7 @@
 #   designator (inputs to how the product name was minted).
 # - storefront_hosts: the one host: its domain and IP address (a reserved
 #   documentation name and address, techmart.example.com and 203.0.113.10),
-#   status and error_rate at the horizon, and deal_day (true only on Black
+#   status and error_rate at the horizon, and is_deal_day (true only on Black
 #   Friday). The health lifecycle's state and run do not
 #   ship: the state equals status at all 119 changes, and the run is 1.
 # - customer_actions: the clickstream, one row per action: visit 32,184,
@@ -104,7 +104,7 @@
 # - versions: the audit log of tracked changes, create and update rows:
 #   customer 13,445 (11,447 creates; 1,998 purchase_session_count increments),
 #   product 211 (199 creates, 12 retirements), storefront_host 125 (1 create,
-#   118 status and error_rate changes, 6 deal_day changes; item_type names it
+#   118 status and error_rate changes, 6 is_deal_day changes; item_type names it
 #   storefront_host, not the type's word infrastructure). The ignored state
 #   and run of shopping_session, deal_emails and deal_visit, and the host's
 #   lifecycle state and run, suppress their update rows: without them the
@@ -165,7 +165,7 @@ source:
         prop__acquisition_source: acquisition_source
         prop__tier: loyalty_tier
         prop__segment: price_segment
-        prop__income: household_income
+        prop__income: household_income_usd
         prop__total_purchases: purchase_session_count
         prop__store: storefront_host_id
       render:
@@ -205,7 +205,7 @@ source:
         prop__identity_line: product_line
         prop__identity_tier: market_tier
         prop__price_cents: price_cents
-        prop__popularity: popularity
+        prop__popularity: popularity_weight
         prop__margin: margin_pct
       description: One catalogue product, retired ones included.
       descriptions:
@@ -230,7 +230,7 @@ source:
         prop__primary_ip: primary_ip
         prop__status: status
         prop__error_rate: error_rate
-        prop__deal_day: deal_day
+        prop__deal_day: is_deal_day
       description: The host that serves the storefront, with its health now.
       descriptions:
         presentation_id: >-
@@ -317,7 +317,7 @@ source:
           total_purchases: purchase_session_count
           tier: loyalty_tier
           segment: price_segment
-          income: household_income
+          income: household_income_usd
           place_city: city
           place_subdivision: region
           place_postal_code: postal_code
@@ -330,7 +330,9 @@ source:
           identity_brand: brand
           identity_line: product_line
           identity_tier: market_tier
+          popularity: popularity_weight
           margin: margin_pct
       - kind: infrastructure
         item_type: storefront_host
         ignore: [state__storefront_health, run__storefront_health]
+        rename: {deal_day: is_deal_day}
