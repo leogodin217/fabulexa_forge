@@ -271,6 +271,62 @@ FROM dimensional.dim_rate_tier JOIN dimensional.dim_sku USING (sku_id)
 WHERE name = 'Analytics' AND ordinal = (SELECT ordinal FROM dimensional.dim_rate_tier
   WHERE rate_tier_id = 'RT-005');
 
+-- Analytics sessions in the month the price changed, and those whose own instant and month end
+-- find different rows of the ladder.
+-- @ README-overlay.md
+-- > {Here they give the same one}: {this price changed at 00:00 on the 1st}
+WITH changed AS (
+  SELECT sku_id, effective_from AS changed_at FROM dimensional.dim_rate_tier WHERE rate_tier_id = 'RT-010'
+)
+SELECT count(*) FILTER (WHERE date_trunc('month', occurred_at) = date_trunc('month', changed_at)) > 0
+    AND count(*) FILTER (WHERE (occurred_at >= changed_at)
+      <> (date_trunc('month', occurred_at) + INTERVAL 1 MONTH > changed_at)) = 0,
+  bool_and(changed_at = date_trunc('month', changed_at))
+FROM sessions JOIN changed USING (sku_id);
+
+-- @ README-overlay.md
+-- > here they never do: {all} {} {promotions are on Analytics and the allowance nets only Core}.
+SELECT count(*) = count(*) FILTER (WHERE k.name = 'Analytics'), count(*),
+  bool_and(sku_id <> 'SKU-001')
+FROM dimensional.dim_promotion p JOIN dimensional.dim_sku k USING (sku_id);
+
+-- The allowance of a month is the seats active in it, by day, times the included units. Netted
+-- first, it is spent in the order of use, on trial volume too.
+-- @ README-overlay.md
+-- > The free trial, whose volume the same stage removes, does reach Core: {} companies use it
+--   during their trial, and {netting the allowance first overbills some of them}.
+WITH core AS (
+  SELECT s.account_id, date_trunc('month', s.occurred_at) AS month, s.occurred_at, s.volume,
+    s.occurred_at < a.created_at + to_days(p.trial_days::INT) AS free,
+    coalesce(t.included_units_per_seat_override, p.included_units_per_seat) AS included
+  FROM sessions s JOIN dimensional.dim_account a USING (account_id)
+  JOIN dimensional.dim_plan_terms p USING (plan)
+  JOIN terms t ON t.account_id = s.account_id AND t.version = 1
+  WHERE s.sku_id = 'SKU-001'
+), trial_months AS (
+  SELECT DISTINCT account_id, month FROM core WHERE free
+), billable AS (
+  SELECT m.account_id, m.month, sum(greatest(0, date_diff('day',
+    greatest(s.valid_from, m.month),
+    least(coalesce(s.valid_to, m.month + INTERVAL 1 MONTH), m.month + INTERVAL 1 MONTH)
+  )) / day(last_day(m.month))) AS seats
+  FROM trial_months m JOIN seats s ON s.account_id = m.account_id AND s.status = 'active'
+  GROUP BY ALL
+), running AS (
+  SELECT core.*, coalesce(b.seats, 0) * included AS allowance,
+    sum(volume) OVER (PARTITION BY core.account_id, core.month ORDER BY occurred_at) AS used
+  FROM core JOIN trial_months USING (account_id, month)
+  LEFT JOIN billable b USING (account_id, month)
+), billed AS (
+  SELECT account_id,
+    greatest(coalesce(sum(volume) FILTER (WHERE NOT free), 0) - any_value(allowance), 0) AS trial_first,
+    coalesce(sum(least(volume, greatest(used - allowance, 0))) FILTER (WHERE NOT free), 0)
+      AS allowance_first
+  FROM running GROUP BY account_id, month
+)
+SELECT count(DISTINCT account_id), count(*) FILTER (WHERE allowance_first > trial_first + 1) > 0
+FROM billed;
+
 -- @ README-overlay.md
 -- > read off `committed_spend_usd` version boundaries ({} changes after the {} opening values) or off
 --   the review cadence itself
@@ -278,14 +334,28 @@ SELECT count(*) FILTER (WHERE version > 1 AND committed_spend_usd <> commit_befo
   count(*) FILTER (WHERE version = 1)
 FROM terms;
 
--- The reviews that leave the commit unchanged are all of companies that have no commit: every
--- enterprise review changes it.
 -- @ README-overlay.md
 -- > (`fact_company_status_history` rows in state `reviewed`, {} of them); {the two disagree whenever
 --   a review leaves the commit unchanged}.
 SELECT count(*), count(*) FILTER (WHERE t.account_id IS NULL) > 0
 FROM reviews r LEFT JOIN terms t ON t.account_id = r.company_id AND t.valid_from = r.started_at
   AND t.committed_spend_usd <> t.commit_before;
+
+-- @ README-overlay.md
+-- > Here {that happens only to companies without a commit (every starter and professional company)};
+--   {each review of an enterprise company changes its commit}, so for the companies that have one
+--   {both readings give the same terms}.
+SELECT
+  bool_and(now.committed_spend_usd = 0 AND now.plan IN ('starter', 'professional'))
+    FILTER (WHERE new.account_id IS NULL)
+    AND (SELECT bool_and((committed_spend_usd = 0) = (plan IN ('starter', 'professional'))) FROM terms),
+  bool_and(new.account_id IS NOT NULL) FILTER (WHERE now.plan = 'enterprise'),
+  count(new.account_id) = (SELECT count(*) FROM terms WHERE committed_spend_usd <> commit_before)
+FROM reviews r
+JOIN terms now ON now.account_id = r.company_id AND r.started_at >= now.valid_from
+  AND (now.valid_to IS NULL OR r.started_at < now.valid_to)
+LEFT JOIN terms new ON new.account_id = r.company_id AND new.valid_from = r.started_at
+  AND new.committed_spend_usd <> new.commit_before;
 
 -- ---- known traps ------------------------------------------------------------
 
@@ -509,6 +579,31 @@ SELECT avg((coalesce(n, 0) < split_part(replace(size_band, '+', '-'), '-', 1)::I
 FROM dimensional.dim_account LEFT JOIN (
   SELECT account_id, count(*) AS n FROM dimensional.dim_user GROUP BY 1
 ) USING (account_id);
+
+-- Rank correlations of band and seats: over all companies, and inside each plan.
+-- @ README-overlay.md
+-- > {Across all companies seats do follow the band} ({} per company on average in `1-50`, {} in
+--   `5000+`), {because larger customers are more often on the larger plans}; {within one plan the
+--   band says next to nothing about seats}.
+WITH companies AS (
+  SELECT plan, size_band, coalesce(n, 0) AS seats,
+    split_part(replace(size_band, '+', '-'), '-', 1)::INT AS band,
+    CASE plan WHEN 'starter' THEN 1 WHEN 'professional' THEN 2 ELSE 3 END AS plan_size
+  FROM dimensional.dim_account LEFT JOIN (
+    SELECT account_id, count(*) AS n FROM dimensional.dim_user GROUP BY 1
+  ) USING (account_id)
+), ranked AS (
+  SELECT *, rank() OVER (ORDER BY band) AS band_rank, rank() OVER (ORDER BY seats) AS seat_rank,
+    rank() OVER (PARTITION BY plan ORDER BY band) AS band_in_plan,
+    rank() OVER (PARTITION BY plan ORDER BY seats) AS seats_in_plan
+  FROM companies
+)
+SELECT corr(band_rank, seat_rank) > 0.25,
+  avg(seats) FILTER (WHERE size_band = '1-50'), avg(seats) FILTER (WHERE size_band = '5000+'),
+  corr(band_rank, plan_size) > 0.5,
+  (SELECT max(abs(c)) < 0.1 FROM (
+    SELECT corr(band_in_plan, seats_in_plan) AS c FROM ranked GROUP BY plan))
+FROM ranked;
 
 -- @ README-overlay.md
 -- > `(company_id, valid_from)` is **not unique** on `dim_company` ({} repeated days), nor `(user_id,

@@ -46,6 +46,23 @@ SELECT date_diff('day', min(occurred_at), max(occurred_at) + INTERVAL 1 SECOND),
   min(occurred_at)::DATE
 FROM source.security_events;
 
+-- "Inside normal traffic": every ordinary host has a session larger than the intrusion's largest.
+-- @ README-evaluate.md
+-- > The {} sessions it opens {lie inside normal traffic}: they transfer between {} and {} bytes, and
+--   {} of the {} ordinary sessions transfer more than the largest of them.
+WITH opened AS (
+  SELECT src_host_id, intrusion, (details ->> 'bytes_transferred')::DOUBLE AS bytes
+  FROM logged WHERE event_type = 'session_established'
+), attack AS (
+  SELECT count(*) AS sessions, min(bytes) AS least, max(bytes) AS most FROM opened WHERE intrusion
+)
+SELECT any_value(sessions),
+  min(bytes) < any_value(least) AND (SELECT min(largest) FROM (
+    SELECT max(bytes) AS largest FROM opened WHERE NOT intrusion GROUP BY src_host_id
+  )) > any_value(most),
+  any_value(least), any_value(most), count(*) FILTER (WHERE bytes > most), count(*)
+FROM opened, attack WHERE NOT intrusion;
+
 -- @ README-hunt.md
 -- > It is what a SIEM's backing store holds after {} days on a segmented corporate network
 SELECT date_diff('day', min(occurred_at), max(occurred_at) + INTERVAL 1 SECOND)

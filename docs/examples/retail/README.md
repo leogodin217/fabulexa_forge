@@ -217,6 +217,13 @@ exercise.
   against 43 to 58 on each of the five days before it, but 379 of them are deal
   visits and ordinary traffic that day is 125. Filter on
   `fact_customer_action.visit_type` before reading Black Friday or a funnel.
+- A low month is a clue, not proof. Of the ordinary visits that reach the
+  checkout, the share that buys is lowest in three incident months, but the
+  fourth lowest, June 2023 (32 of 49 checkouts, 65.3%), has no incident, and
+  October 2022, which has one, does not stand out: 69.2%, against 69.1% the
+  month before. A month holds few checkouts, and only 9 of October's 39 came
+  while the host was degraded. Check a drop against the host's health in
+  `dim_storefront`.
 - `fact_customer_action.session_number` counts a customer's visits of one
   `visit_type`: a first deal visit is 1 again. Count a customer's visits as
   distinct `session_key`, not the largest `session_number`.

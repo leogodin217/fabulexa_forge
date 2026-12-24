@@ -306,8 +306,13 @@ variant query should be able to say which one it implements.
   `fact_admitted_care` (a median 49 minutes later: admission triage and any wait for a bed);
   decision-to-admit vs
   arrival-on-ward is a real NHS definitional argument.
-- **Census instant** — midnight head-count vs bed-days-over-days ratio;
-  they differ for same-day stays.
+- **Census instant** — midnight head-count vs bed-days-over-days ratio: over
+  the extract, 25.9% of the beds against 25.4%. They differ here because of
+  the hour patients leave. About three quarters of the stays that end do so
+  between 08:00 and 09:00, and the beds fill again through the day and the
+  night, so midnight finds more of them taken than the average hour does. A
+  stay that starts and ends on one day would also set them apart, since no
+  midnight counts it; there is none in this extract.
 - **Winter** — grouping by calendar year splits each winter across two
   rows; a winter season (Nov–Mar) belongs to the year it starts
   (`CASE WHEN month >= 11 THEN year ELSE year - 1 END`).
@@ -452,10 +457,9 @@ average on the admission waits, 0 on the others.
   GROUP BY ALL
   HAVING count(*) > 1;
   ```
-- **A restart is a new row, even in the same state.** A row ends when the
-  state changes or when the pathway starts again: the next pass's first
-  row opens with `fact_pathway_state.pathway_number` one higher, even when
-  its state value equals the one held. Group a journey by
+- **A restart is a new row.** A row ends when the state changes or when the
+  pathway starts again: the next pass's first row opens with
+  `fact_pathway_state.pathway_number` one higher. Group a journey by
   `(patient_id, pathway_type, pathway_number)`, never by `state` alone.
 - **A terminal state's interval is not a clinical duration.** A
   `discharged_home` or `admitted` row of the ed_attendance journey stays
