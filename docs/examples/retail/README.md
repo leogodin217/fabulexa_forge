@@ -238,9 +238,8 @@ exercise.
 - `fact_customer_action.session_key` only names the visit: group by it, do
   not parse it.
 - On the live feed, `retail.customer_action` names its customer in
-  `customer_id` beside `customer_id_kind` (always `customer`) and its
-  `visit_type`, and a `retail.customer` update is a
-  `purchase_session_count` increment, nothing else.
+  `customer_id` and carries its `visit_type`, and a `retail.customer` update is
+  a `purchase_session_count` increment, nothing else.
 
 ## Pointers
 

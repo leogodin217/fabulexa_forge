@@ -36,9 +36,8 @@
 #                                    deal_day changes on the Black Fridays)
 #
 # - retail.customer_action: the customer_actions row: customer_id (the
-#   customer who acted, with customer_id_kind beside it: the action's subject
-#   is an any-kind reference, so its kind rides along; customer on every
-#   event), session_key, visit_type (shopping_session or deal_visit),
+#   customer who acted: the action's subject is always a customer, so no kind
+#   field rides beside it), session_key, visit_type (shopping_session or deal_visit),
 #   session_number (the customer's visits of that type), action_type and
 #   details. The event
 #   time is the action's occurred_at. customer_id is the key of a
@@ -90,7 +89,7 @@ streams:
     properties: [subject, session_key, lifecycle, run, decision_type, context]
     rename:
       presentation_id: action_id
-      subject: customer_id
+      subject: {id: customer_id, kind: false}
       lifecycle: visit_type
       run: session_number
       decision_type: action_type

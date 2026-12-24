@@ -549,9 +549,9 @@ FROM dimensional.dim_customer LEFT JOIN (
 ) USING (customer_id);
 
 -- @ README.md
--- > `customer_id_kind` ({always `customer`}) and its `visit_type`
-SELECT bool_and((after ->> 'customer_id_kind') = 'customer')
-FROM stream."retail.customer_action";
+-- > `retail.customer_action` {names its customer in `customer_id` and carries its `visit_type`}
+SELECT bool_and(c.id IS NOT NULL AND json_exists(after, '$.visit_type'))
+FROM stream."retail.customer_action" LEFT JOIN source.customers c ON c.id = (after ->> 'customer_id');
 
 -- @ README.md
 -- > and {a `retail.customer` update is a `purchase_session_count` increment, nothing else}.
