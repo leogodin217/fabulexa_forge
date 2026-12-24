@@ -214,9 +214,9 @@ HAVING count(deactivated_at) = count(*) AND count(DISTINCT deactivated_at) = 1;
 SELECT count(owner_host_id) = count(*) FROM dimensional.dim_account;
 
 -- @ dimensional.yaml
--- > {NULL when the owner is a managed host, not one of the fleet}.
+-- > {NULL when the owner is not one of the fleet}.
 SELECT bool_and((a.owner_fleet_host_id IS NULL) = (m.id IS NOT NULL))
-FROM dimensional.dim_account a LEFT JOIN source.managed_hosts m ON m.id = a.owner_host_id;
+FROM dimensional.dim_account a LEFT JOIN source.named_hosts m ON m.id = a.owner_host_id;
 
 -- @ dimensional.yaml
 -- > The event's number, from {}; {the same number as security_events.id in the source database
@@ -298,7 +298,7 @@ SELECT min(sequence_number) FROM source.event_entities;
 -- > the gap between two events is long
 
 -- @ dimensional.yaml
--- > the {} machines that are not managed by hand. The {} that are ({} workstations, the service
+-- > the {} machines set up in bulk. The {} that are not ({} workstations, the service
 --   boxes and the external hosts) are in dim_host alone.
 SELECT
   (SELECT count(*) FROM dimensional.dim_fleet_host),

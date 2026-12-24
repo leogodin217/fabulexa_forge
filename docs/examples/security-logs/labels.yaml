@@ -36,7 +36,7 @@
 # (records__host.prop__host_role, 4 rows). It collides with a legitimate value
 # of three shipped columns: the network zone the source tier keeps
 # (records__host.prop__zone and prop__subnet are 'external' on the same 4
-# hosts, managed_hosts.zone / subnet) and the firewall rule source zone
+# hosts, named_hosts.zone / subnet) and the firewall rule source zone
 # (records__fw_rule.prop__src_zone, 2 of 9 rules, firewall_rules.src_zone).
 # Where a host sits on the network is what a SIEM sees, not the answer; the
 # host_role column itself is dropped by source.yaml and never streamed.
@@ -207,7 +207,7 @@ tokens:
 # Phrases the unlabeled tier's README and manifest must not carry. Judged
 # against the hunt handout's own prose (README-hunt.md): `intrusion` and
 # `attack` are its subject ("an intrusion step", "attack signal") and stay
-# legal; `external` is an observable zone (managed_hosts.zone) and stays legal
+# legal; `external` is an observable zone (named_hosts.zone) and stays legal
 # alone. What may not be said is that the generated hosts approach, or how many
 # attack.
 prose_tokens:

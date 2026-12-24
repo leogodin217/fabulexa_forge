@@ -24,7 +24,7 @@
 #
 #   SPLIT    host has two origin entries: `listed` (17 hand-authored hosts:
 #            ws01-ws10, dmz01-dmz03, ext01-ext04) and `generated` (104
-#            bulk-provisioned workstations, ws11 up). managed_hosts and
+#            bulk-provisioned workstations, ws11 up). named_hosts and
 #            fleet_hosts split the type by `origin`, and the events block
 #            splits the host audit the same way into two disjoint sources.
 #            The split reads origin and ships it nowhere; hostname is each table's
@@ -101,7 +101,7 @@
 #
 # KEYS: every kind elects record_index, so each table's id is a compact
 # BIGINT and every reference column renders its target's index:
-# accounts.owner_host_id joins managed_hosts.id or fleet_hosts.id, and
+# accounts.owner_host_id joins named_hosts.id or fleet_hosts.id, and
 # security_events.src_host_id the same. event_entities.entity_id is BIGINT
 # too: every declared member target (server, account, fw_rule) elects
 # record_index, so the polymorphic id carries one type; entity_type says
@@ -129,7 +129,7 @@ source:
 
   tables:
     # --- inventory: the hand-authored hosts (origin listed) ---
-    - name: managed_hosts
+    - name: named_hosts
       kind: host
       where: {origin: listed}
       columns: [created_sim_time, active, deactivated_at, last_mutation_sim_time,
@@ -137,8 +137,8 @@ source:
       rename:
         prop__name: hostname
       description: >-
-        One hand-managed machine that originates connections: a named
-        workstation, a DMZ service box, or an external host.
+        One machine that originates connections and is listed by name, not set up in
+        bulk: a workstation, a DMZ service box, or an external host.
       descriptions:
         record_index: >-
           Surrogate key for the host; join target of accounts.owner_host_id
@@ -167,6 +167,8 @@ source:
       rename:
         prop__owner: owner_host_id
         prop__owner_host: owner_hostname
+        prop__owner_first: owner_first_name
+        prop__owner_last: owner_last_name
       description: >-
         One credential principal owned by one host.
       descriptions:
@@ -175,7 +177,7 @@ source:
           event_entities.entity_id where entity_type is
           'account'.
         prop__owner: >-
-          Host this account belongs to; join to managed_hosts.id or
+          Host this account belongs to; join to named_hosts.id or
           fleet_hosts.id.
         prop__owner_host: >-
           Hostname of the owning host, kept as a readable label; join on
@@ -226,7 +228,7 @@ source:
           Surrogate key for the event; join target of event_entities.event_id.
         created_sim_time: Time the event was logged.
         prop__subject: >-
-          Host that originated the event; join to managed_hosts.id or
+          Host that originated the event; join to named_hosts.id or
           fleet_hosts.id.
         prop__decision_type: >-
           Event category, in the collector's raw vocabulary:
@@ -270,11 +272,11 @@ source:
     sources:
       - kind: host
         where: {origin: listed}
-        item_type: managed_host
+        item_type: named_host
         only: &host_audit_only [name, ip_address, zone, subnet]
         rename: &host_audit_rename {name: hostname}
         description: >-
-          A hand-managed machine of the inventory (a named workstation, a DMZ
+          A machine listed by name, not set up in bulk (a workstation, a DMZ
           service box, or a host in the external zone), as provisioning
           recorded it: hostname, address, zone and subnet.
       - kind: host
