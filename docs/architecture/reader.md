@@ -833,7 +833,11 @@ that removes those still open at exit; the emit connection spills into the proce
 spill directory itself. Two configured connections therefore never share spill files,
 and two processes sharing one user-set directory never remove each other's. A database
 that cannot be created or opened raises `ExportRuntimeError` reading `failed to open
-DuckDB database at <path>: ...`. `run_database_error` is the reader's one translation
+DuckDB database at <path>: ...`. A file the process already holds open under DuckDB's
+defaults, a notebook reading the warehouse between two windows, is opened beside that
+connection: DuckDB shares one instance per file, so forge's connection runs under the
+resources the caller's opened it with and changes none of them. One the caller holds open
+read-only or with a configuration of its own is refused. `run_database_error` is the reader's one translation
 of a DuckDB failure into `RunDatabaseError`, the out-of-memory sentence included. It drops
 the trace of local paths (`At: <path>(<line>)`) DuckDB appends to an error raised in a
 registered Python function; the chained exception keeps it. It is public so a configured connection reports running out of memory exactly as the
