@@ -13,6 +13,9 @@ Covers:
   (i) other_where over history's `value` → compared as the property's type,
       refused at load outside the property's declared values or bounds
   (j) a bound of no numeric type → refused at load with its config path
+  (k) correlate_on history's `value` → matched as the property's type on rows
+      of the grain's type, by their text on others; an unreadable value
+      matches none
 """
 
 from __future__ import annotations
@@ -677,12 +680,17 @@ def typed_bundle(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def _seconds_rows(
-    bundle: Path, kind: str, property_name: str, other_where: dict[str, object]
+    bundle: Path,
+    kind: str,
+    property_name: str,
+    other_where: dict[str, object],
+    grain: str = "history_point",
+    correlate_on: str = "record_id",
 ) -> list[dict[str, object]]:
     """The rows of a fact over one property's history: `id`, `at`, and the
     `seconds` from the `history` row `other_where` names."""
     elapsed = {
-        "correlate_on": "record_id",
+        "correlate_on": correlate_on,
         "other_where": other_where,
         "start_source": "sim_time",
         "end_source": "sim_time",
@@ -691,7 +699,7 @@ def _seconds_rows(
     fact = {
         "name": "fact",
         "role": "fact",
-        "source": {"grain": "history_point", "kind": kind, "property": property_name},
+        "source": {"grain": grain, "kind": kind, "property": property_name},
         "key": ["id", "at"],
         "columns": [
             {"name": "id", "from": "record_id"},
@@ -1312,3 +1320,104 @@ def test_dropped_property_leaves_value_as_text_unless_another_is_named(
     (row,) = _seconds_rows(marked, "patient", "dose", other_where)
 
     assert row["seconds"] == 0.0
+
+
+# ---------------------------------------------------------------------------
+# correlate_on `history`'s `value`
+# ---------------------------------------------------------------------------
+
+_FIRST_VALUES = {(gadget, at): 0.0 for gadget in GADGET_IDS for at in (0, CHANGED_AT)}
+"""The seconds of every `qty` row whose value no earlier row has."""
+
+
+def _write_correlated_emit(dest: Path) -> Path:
+    """The typed world with one `qty` no BIGINT, one another spelling of an
+    earlier one, and `price` and `due` texts that name some `qty`."""
+    return write_typed_emit(
+        dest,
+        presentation_id_type=None,
+        history_texts={
+            ("g1", "qty", 0): "five",
+            ("g2", "qty", CHANGED_AT): "05",
+            ("g2", "price", 0): "7.0",
+            ("g3", "price", 0): "5.4",
+            ("g3", "due", 0): "8",
+        },
+    )
+
+
+_CORRELATED = pytest.mark.nonconformant_emit(
+    checks={"C6"},
+    reason="the texts a corrupt run writes: `five` is no BIGINT, `05` is not its "
+    "record's `qty`",
+)
+"""The marker of a test over `_write_correlated_emit`."""
+
+
+@_CORRELATED
+@pytest.mark.parametrize("grain", ["history_point", "history_interval"])
+@pytest.mark.parametrize(
+    ("other_where", "seconds"),
+    [
+        pytest.param(
+            {"property": "qty"},
+            {
+                **_FIRST_VALUES,
+                ("g1", 0): None,
+                ("g2", CHANGED_AT): CHANGED_AT / 10**9,
+            },
+            id="same-type-by-value",
+        ),
+        pytest.param(
+            {"property": "price"},
+            {**dict.fromkeys(_FIRST_VALUES), ("g2", 0): 0.0},
+            id="other-number-by-value",
+        ),
+        pytest.param(
+            {"property": "due"},
+            {**dict.fromkeys(_FIRST_VALUES), ("g3", 0): 0.0},
+            id="other-type-by-text",
+        ),
+        pytest.param(
+            {"kind": "gadget"},
+            {**_FIRST_VALUES, ("g1", 0): None},
+            id="several-properties-by-text",
+        ),
+    ],
+)
+def test_correlation_on_a_history_value(
+    tmp_path: Path,
+    grain: str,
+    other_where: dict[str, object],
+    seconds: dict[tuple[str, int], float | None],
+) -> None:
+    """The seconds since a row `other_where` names first had the grain's value.
+
+    `five` is no BIGINT, so it is NULL and matches no row, itself included.
+    g2's later `05` is g0's 5 among the `qty` rows. Among the `price` rows 7.0
+    is a 7 and 5.4 is no 5; the `due` row holding `8` matches by its text."""
+    bundle = _write_correlated_emit(tmp_path)
+
+    rows = _seconds_rows(
+        bundle, "gadget", "qty", other_where, grain=grain, correlate_on="value"
+    )
+
+    assert {(row["id"], row["at"]): row["seconds"] for row in rows} == seconds
+    assert len(rows) == len(seconds)
+
+
+@_CORRELATED
+def test_correlation_of_a_double_on_an_integer(tmp_path: Path) -> None:
+    """A DOUBLE's 7.0 is the `qty` 7, and `5` and `05` are one match, so no
+    fact row is doubled."""
+    bundle = _write_correlated_emit(tmp_path)
+
+    rows = _seconds_rows(
+        bundle, "gadget", "price", {"property": "qty"}, correlate_on="value"
+    )
+
+    assert len(rows) == 2 * len(GADGET_IDS)
+    assert {(row["id"], row["at"]) for row in rows if row["seconds"] == 0.0} == {
+        ("g2", 0)
+    }
+    assert sum(row["seconds"] is None for row in rows) == len(rows) - 1

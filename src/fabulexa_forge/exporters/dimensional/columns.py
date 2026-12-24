@@ -9,7 +9,7 @@ All functions are module-level for independent testability.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -33,6 +33,8 @@ if TYPE_CHECKING:
 from fabulexa_forge._sql import (
     date_key_expr,
     date_parse_expr,
+    is_integer_type,
+    is_numeric_type,
     render_date_parse_expr,
     render_decimal_expr,
     render_expression_predicate,
@@ -360,6 +362,13 @@ _ELAPSED_DIVISORS: dict[str, int] = {
 }
 
 
+HISTORY_TEXT_COLUMN: Final[str] = "value_text"
+"""A history grain's `history` text behind its typed `value`, never an output
+column: the `history-value-uncastable` count reads it to tell an unreadable
+text from a NULL one, and an `elapsed` correlated on `value` to match rows of
+another type."""
+
+
 def history_value_type(sidecar: "Sidecar", kind: str, property_name: str) -> str:
     """The type the `history` values of one property are read in.
 
@@ -499,13 +508,14 @@ def untyped_value_read(
     not whole is `duration-not-whole`'s.
 
     Args:
-        col_decl: A column whose source, or `elapsed` end bound, is `value`.
+        col_decl: A column whose source, or `elapsed` end bound or
+            correlation, is `value`.
         text_expr: SQL of the `history` text (VARCHAR).
 
     Returns:
         The read; None for a column that takes any text: a plain carry, a
-        `value_map` and a `bool_parse` (a text of neither value is
-        `bool-text-unmatched`'s).
+        `value_map`, a `bool_parse` (a text of neither value is
+        `bool-text-unmatched`'s) and an `elapsed` only correlated on `value`.
     """
     derived = col_decl.derived
     date_ref = col_decl.date_ref
@@ -514,7 +524,10 @@ def untyped_value_read(
         double = read_history_value(text_expr, "DOUBLE").expr
         read_as = f"DECIMAL({precision},{scale})"
         rendered = render_decimal_expr(double, precision, scale, "", "", "null")
-    elif derived is not None and (derived.duration or derived.elapsed) is not None:
+    elif derived is not None and (
+        derived.duration is not None
+        or (derived.elapsed is not None and derived.elapsed.end_source == "value")
+    ):
         read_as = "BIGINT"
         rendered = read_history_value(text_expr, "BIGINT").expr
     elif derived is not None and derived.json_keys is not None:
@@ -652,6 +665,49 @@ def _elapsed_instant_sql(qualified: str, history_type: str | None) -> str:
     return f"CAST({qualified} AS BIGINT)"
 
 
+def _elapsed_correlation_sql(
+    correlate_on: str,
+    grain_type: str | None,
+    counterpart_type: str | None,
+    grain_alias: str,
+) -> tuple[str, str]:
+    """The two sides an `elapsed` matches its rows on.
+
+    A history grain's `value` is typed and the counterpart rows hold `history`
+    text. Rows of the grain's own type match by typed value, and so do those of
+    another numeric type, each side read in its own: read as the grain's type, a
+    DOUBLE's `5.4` would be a BIGINT's 5. Any others match by text. A grain
+    value its type cannot read is NULL and matches no row either way. The
+    counterpart side is grouped as it is compared, so a grain row meets one
+    group at most.
+
+    Args:
+        correlate_on: The column both sides are matched on.
+        grain_type: The type the grain's `correlate_on` was read in from
+            `history`; None for any other column.
+        counterpart_type: The declared type of the one property the
+            counterpart rows are of; None for rows of no one property.
+        grain_alias: SQL alias for the grain table.
+
+    Returns:
+        (counterpart, grain): the SQL of each side, the grain's qualified.
+    """
+    counterpart = f'"{correlate_on}"'
+    grain = f'"{grain_alias}"."{correlate_on}"'
+    if grain_type is None:
+        return counterpart, grain
+    if counterpart_type is not None:
+        typed = read_history_value(counterpart, counterpart_type).expr
+        if counterpart_type == grain_type or (
+            is_integer_type(counterpart_type) and is_integer_type(grain_type)
+        ):
+            return typed, grain
+        if is_numeric_type(counterpart_type) and is_numeric_type(grain_type):
+            return f"CAST({typed} AS DOUBLE)", f"CAST({grain} AS DOUBLE)"
+    text = f'"{grain_alias}"."{HISTORY_TEXT_COLUMN}"'
+    return counterpart, f"CASE WHEN {grain} IS NOT NULL THEN {text} END"
+
+
 def build_elapsed_expr(
     col_decl: "ColumnDecl",
     source_table_name: str,
@@ -679,7 +735,8 @@ def build_elapsed_expr(
     declared type: a bound over them is refused at load
     (`check_elapsed_bounds_are_numeric`), the condition compares the text. An
     unreadable end renders NULL; an unreadable start is skipped by the MIN;
-    an unreadable value is NULL in the condition.
+    an unreadable value is NULL in the condition. A correlation on `value`
+    matches a value, never an unreadable one (`_elapsed_correlation_sql`).
 
     Args:
         col_decl: A ColumnDecl with derived.elapsed set.
@@ -742,15 +799,21 @@ def build_elapsed_expr(
     )
     start_sql = _elapsed_instant_sql(f'"{el.start_source}"', start_type)
     end_sql = _elapsed_instant_sql(f'"{grain_alias}"."{el.end_source}"', end_type)
+    corr_sql, grain_corr_sql = _elapsed_correlation_sql(
+        el.correlate_on,
+        history_grain_value_type(source, sidecar, el.correlate_on),
+        value_type,
+        grain_alias,
+    )
     join_clause = (
         f"LEFT JOIN ("
-        f'SELECT "{el.correlate_on}" AS corr,'
+        f"SELECT {corr_sql} AS corr,"
         f" MIN({start_sql}) AS start_ns"
         f' FROM "{source_table_name}"'
         f" WHERE {where_sql}"
-        f' GROUP BY "{el.correlate_on}"'
+        f" GROUP BY {corr_sql}"
         f') AS "{subquery_alias}"'
-        f' ON "{subquery_alias}".corr = "{grain_alias}"."{el.correlate_on}"'
+        f' ON "{subquery_alias}".corr = {grain_corr_sql}'
     )
 
     delta_ns = f'({end_sql} - "{subquery_alias}".start_ns)'

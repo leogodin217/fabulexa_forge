@@ -10,7 +10,7 @@ All functions are module-level for independent testability.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
@@ -35,6 +35,7 @@ from fabulexa_forge.derivations.versioned_intervals import (
     build_versioned_intervals_sql,
 )
 from fabulexa_forge.exporters.dimensional.columns import (
+    HISTORY_TEXT_COLUMN,
     build_column_expr,
     build_table_provenance,
     history_value_condition,
@@ -59,11 +60,6 @@ from fabulexa_forge.reader.relations import (
     build_history_relation_sql,
     build_membership_relation_sql,
 )
-
-HISTORY_TEXT_COLUMN: Final[str] = "value_text"
-"""A history grain's `history` text behind its typed `value`, never an output
-column: the `history-value-uncastable` count reads it to tell an unreadable
-text from a NULL one."""
 
 
 def _collect_column_exprs_and_joins(

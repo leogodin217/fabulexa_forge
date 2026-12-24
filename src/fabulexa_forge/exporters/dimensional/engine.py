@@ -76,6 +76,7 @@ from fabulexa_forge.exporters.date_dimension import (
     stage_guarded_specs,
 )
 from fabulexa_forge.exporters.dimensional.columns import (
+    HISTORY_TEXT_COLUMN,
     election_source,
     is_untyped_history_value,
     json_keys_reads,
@@ -88,7 +89,6 @@ from fabulexa_forge.exporters.dimensional.fk import (
     check_fk_target_is_dim,
 )
 from fabulexa_forge.exporters.dimensional.grains import (
-    HISTORY_TEXT_COLUMN,
     build_grain_count_sql,
     build_grain_sql,
 )
@@ -295,7 +295,8 @@ def _history_backed_column(
         On the records grain, the column's own source: the one it carries
         (`resolve_carried_source_column`) or an `elapsed` end bound. On a
         history grain, its property's column for a column that carries
-        `value` or an `elapsed` whose end bound is `value`. None otherwise.
+        `value` or an `elapsed` whose end bound or correlation is `value`.
+        None otherwise.
     """
     source = table_decl.source
     elapsed = None if col_decl.derived is None else col_decl.derived.elapsed
@@ -306,9 +307,10 @@ def _history_backed_column(
     )
     if source.grain == "records":
         return read
-    if source.grain not in ("history_point", "history_interval") or read != "value":
+    if source.grain not in ("history_point", "history_interval"):
         return None
-    return f"prop__{source.property}"
+    correlated = elapsed is not None and elapsed.correlate_on == "value"
+    return f"prop__{source.property}" if read == "value" or correlated else None
 
 
 def _uncastable_sites(
@@ -328,8 +330,8 @@ def _uncastable_sites(
     type-2 table's version rows (`build_scd2_unreadable_count_sql`); a
     history grain's rows, by the `history` text behind `value`
     (`HISTORY_TEXT_COLUMN`), for a column carrying `value` or an `elapsed`
-    whose end bound is `value`, by what the column's election reads where a
-    corrupt run dropped the property (`untyped_value_read`); and,
+    whose end bound or correlation is `value`, by what the column's election
+    reads where a corrupt run dropped the property (`untyped_value_read`); and,
     when the records cells are themselves reconstructed
     (`reconstructed_at`), a records table's rows by the record's value at
     that instant. A table narrowed to no row gives none.
