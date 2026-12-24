@@ -202,7 +202,7 @@ Each mode reads the same emit and writes a different target shape.
   per interval a record holds one state of one run, with the lifecycle and the run as
   columns, so a fact spans every pathway and joins the decisions of the same episode.
   Published: nhs's `fact_pathway_state`, nine pathways in 187,301 rows; the export peaks
-  at 0.41 GiB in 6.9 s (THP `madvise`). **Past references join:** `fk: {via: value}` on a
+  at 0.39 GiB in 4.3 s (forge `ed6a2f8f`, emit `65e40fad5`, THP `madvise`). **Past references join:** `fk: {via: value}` on a
   history grain follows the reference a row's own value names, so a driver's zone over
   time joins `dim_zone`. Published: ride-sharing-marketplace's `fact_driver_zone`, 5,777
   stays. **SCD-2 version boundaries over projected
@@ -878,8 +878,11 @@ operations in one config. See [`architecture/corrupters.md`](architecture/corrup
   every published world (zero reconciling rows on all nine). The defect × mode table is
   the grader's answer map. Real-emit check on nhs and security-logs (emit `4a284c048`,
   THP `madvise`): 0 missing over 133,693 declared defects of the every-operation and
-  packed runs in every mode, every orphan key exact, byte-identical reruns, every
-  export under 1.37 GiB and the whole-tape tier-1 play under 3.26 GiB. A chained
+  packed runs in every mode, every orphan key exact, byte-identical reruns, and the
+  whole-tape tier-1 play under 3.26 GiB. On forge `ed6a2f8f` (emit `65e40fad5`) every
+  export of the nhs and security-logs bundles corrupted by their shipped and
+  every-operation configs peaks at most 1.22 GiB and every stream at most
+  1.25 GiB. A chained
   `shift_sim_time` collide, which then declared 211 `tick_collision` defects on a tick
   holding one row, is now skipped; the security-logs re-check finds 0 missing and no
   one-row collision. See
@@ -895,9 +898,12 @@ operations in one config. See [`architecture/corrupters.md`](architecture/corrup
   properties and fields too); an unmarked bundle raises as always.
 - ✓ **Corrupt at scale** — every DuckDB instance runs under the reader's thread cap,
   memory limit and spill directory; impact resolves in a fixed number of statements per
-  operation. On security-logs, all thirteen kinds at about 1 % (57,409 defects) take 41.9 s
-  at a 3.29 GiB peak, a 1 % `drop_events` 8.45 s at 2.24 GiB; on nhs the shipped
-  `corrupt.yaml` (2,499 defects) 8.9 s at 1.78 GiB on emit `4a284c048` (THP `madvise`).
+  operation. On forge `ed6a2f8f` and emit `65e40fad5` (THP `madvise`): on security-logs,
+  all thirteen kinds at about 1 % (57,409 defects) take 44.2 s at a 2.42 GiB peak; on nhs
+  the shipped `corrupt.yaml` (2,499 defects) 7.8 s at 1.15 GiB; on Cascade, the largest
+  published emit, the every-operation config (29,507 defects) 58.4 s at 4.84 GiB, over the
+  4 GiB bound (an open finding). A 1 % `drop_events` on security-logs took 8.45 s at
+  2.24 GiB when measured by 2026-12-07.
 - ✓ **Bed-world corrupt recipes** — 29 recipes on the bed world, each with its lesson,
   what `validate` reports and what `defects.json` declares. See
   [`recipes/README.md`](recipes/README.md) § Corrupters.

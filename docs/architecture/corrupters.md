@@ -739,7 +739,7 @@ on that **output connection**, holding no sorted Arrow copy.
 
 | Holder | Size |
 |---|---|
-| Arrow, the working set | every table's current content (391 MB on security-logs, the largest published emit) |
+| Arrow, the working set | every table's current content (391 MB on security-logs) |
 | Arrow, operation-start snapshots | the operation-start content of each table one operation replaces, released once that operation's impact is resolved |
 | DuckDB, the working and output connections | sort and join state of the current statement (an operation's on the working connection, the writer's canonical sort on the output connection), under the memory limit, spilled past it |
 | Python, per operation | the drawn units and their drafts, O(selected units); one float per pooled unit for a weighted draw (the RNG contract) |
@@ -757,20 +757,29 @@ with the config is `schema_drift`'s cast, one per `retype_to` column.
 **The time bound.** Each corrupt run finishes within 120 seconds of wall time on the
 largest published emit at the default thread cap. An author iterating with the
 `corrupt-config` skill reruns `corrupt` until `defects.json` says what they meant; two
-minutes keeps that loop usable. Measured on composite's published emits (security-logs and
-nhs), at the default thread cap and the 3 GiB memory-limit default, THP `madvise`:
+minutes keeps that loop usable. Cascade (cascade-coffee-supply) is the largest published
+emit; its 58.4 s holds the bound. Measured on composite's published emits at the default
+thread cap and the 3 GiB memory-limit default, THP `madvise`; the rows measured on `ed6a2f8f`
+ran one process per run under an exclusive gate (medians of 3 where marked):
 
-| Run | Wall | Peak RSS |
-|---|---|---|
-| security-logs, the shipped [`docs/examples/security-logs/corrupt.yaml`](../examples/security-logs/corrupt.yaml), all thirteen kinds at about 1 % (57,409 defects) | 41.9 s | 3.29 GiB |
-| security-logs, `mistype_reference` `typo` at 1 % of the decisions' subjects (4,384 cells, thousands of distinct orphans) | 8.8 s | 2.03 GiB |
-| security-logs, `drop_events` at `rate: 0.01` on `history` | 8.45 s | 2.24 GiB |
-| security-logs, engine-written columns renamed and dropped, an author column dropped | 7.6 s | 2.054 GiB |
-| nhs, an earlier operation set at about 1 % (2,013 defects), not the shipped `corrupt.yaml` | 8.2 s | 1.80 GiB |
-| nhs, the shipped [`docs/examples/nhs/corrupt.yaml`](../examples/nhs/corrupt.yaml) (2,499 defects, emit `4a284c048`) | 8.9 s | 1.78 GiB |
+| Run | Wall | Peak RSS | Measured on |
+|---|---|---|---|
+| cascade-coffee-supply, [`tools/every_operation.py`](../../tools/every_operation.py)'s config (29,507 defects; Cascade publishes no `corrupt.yaml`), median of 3 | 58.4 s | 4.84 GiB | forge `ed6a2f8f`, emit `65e40fad5` |
+| security-logs, the shipped [`docs/examples/security-logs/corrupt.yaml`](../examples/security-logs/corrupt.yaml), all thirteen kinds at about 1 % (57,409 defects), median of 3 | 44.2 s | 2.42 GiB | forge `ed6a2f8f`, emit `65e40fad5` |
+| security-logs, `tools/every_operation.py`'s config (17,854 defects) | 34.0 s | 2.05 GiB | forge `ed6a2f8f`, emit `65e40fad5` |
+| security-logs, `mistype_reference` `typo` at 1 % of the decisions' subjects (4,384 cells, thousands of distinct orphans) | 8.8 s | 2.03 GiB | forge `5f176bb4`, emit `4a284c048` |
+| security-logs, `drop_events` at `rate: 0.01` on `history` | 8.45 s | 2.24 GiB | by 2026-12-07; forge and emit not recorded |
+| security-logs, engine-written columns renamed and dropped, an author column dropped | 7.6 s | 2.054 GiB | by 2026-12-07; forge and emit not recorded |
+| nhs, an earlier operation set at about 1 % (2,013 defects), not the shipped `corrupt.yaml` | 8.2 s | 1.80 GiB | by 2026-12-08; forge and emit not recorded |
+| nhs, the shipped [`docs/examples/nhs/corrupt.yaml`](../examples/nhs/corrupt.yaml) (2,499 defects) | 7.8 s | 1.15 GiB | forge `ed6a2f8f`, emit `65e40fad5` |
+| nhs, `tools/every_operation.py`'s config (6,407 defects) | 16.1 s | 1.57 GiB | forge `ed6a2f8f`, emit `65e40fad5` |
 
-Every run of that check (corrupt, `validate`, `init`, export, stream over the corrupted
-outputs) peaks under 4 GiB, the highest at 3.33 GiB. The synthetic guard is a ratio test:
+Cascade's run peaks over the 4 GiB published-export bound: two sorted copies of `history`,
+in `freeze_series` and `shift_sim_time`, are an open finding. On forge `ed6a2f8f`, every
+export of the nhs and security-logs bundles corrupted by their shipped and every-operation
+configs (base, source, dimensional) peaks at most 1.22 GiB and every stream at most
+1.25 GiB. In the check of 2026-12-15, every run (corrupt, `validate`, `init`, export, stream
+over the corrupted outputs) peaked under 4 GiB, the highest at 3.33 GiB. The synthetic guard is a ratio test:
 on a 50,000-row `history`, `drop_events` at `count: 1000` takes less than four times the
 wall time of `count: 10` ([`tests/corrupters/test_scale.py`](../../tests/corrupters/test_scale.py)).
 
@@ -2443,8 +2452,8 @@ Two rules run on the run itself, each raising through the CLI's funnel to exit 1
   through a config naming the vanished column, which the marked-bundle rule handles
   (§ The marked bundle).
 - **The working set is Arrow, and every DuckDB instance is capped.** A DuckDB-held working
-  set would bound memory by DuckDB's limit at any emit size, but the largest published
-  emit's Arrow working set is 391 MB, a tenth of the bound, and moving thirteen operations'
+  set would bound memory by DuckDB's limit at any emit size, but security-logs' Arrow
+  working set is 391 MB, a tenth of the bound, and moving thirteen operations'
   rewrites into SQL would put each at risk for no measured gain. An uncapped DuckDB
   instance takes the machine's core count and most of its memory, so a run's peak would be
   a property of the host, not of the run — the defect the reader's settings exist to
@@ -2777,14 +2786,14 @@ Two rules run on the run itself, each raising through the CLI's funnel to exit 1
 ## Forward constraints
 
 - **The working set is Arrow.** The corrupter holds every table in memory as Arrow (391 MB
-  on security-logs, the largest published emit; § The working set, the working
+  on security-logs; § The working set, the working
   connection, and scale). *Retirement trigger:* a published emit whose Arrow working set
   passes 1.5 GiB, or a real-emit check whose peak the working set dominates — either
   reopens a DuckDB-held working set (§ Rationale).
 
 The constraint this subsystem raises in another subsystem's doc is stated there: the export
-writers opening DuckDB outside the reader's settings ([`writers.md`](writers.md) § Forward
-constraints).
+instances still opening DuckDB outside the reader's settings, the CSV writer's nested-cell
+renderer and `compare` ([`writers.md`](writers.md) § Forward constraints).
 
 ## Boundaries
 

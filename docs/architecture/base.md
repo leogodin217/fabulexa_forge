@@ -379,14 +379,14 @@ connection runs, capped at 4 by default, and DuckDB's own share is bounded by th
 reader's memory limit, 3 GiB by default, past which it spills —
 `FABULEXA_FORGE_DUCKDB_THREADS` and `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT` are the
 levers on a memory-constrained host ([`reader.md`](reader.md) § DuckDB resources).
-Measured at the defaults (THP `madvise`, 2026-12-13), a base export at the tape's end
-peaks at 1.11 GiB on the security-logs emit and 0.41 GiB on nhs, clean or corrupted;
-an earlier measurement put each window of a drip near its one-shot (at most 1.13 GiB
-and 0.86 GiB). The total copy order costs memory on the widest records kinds: the
-security-logs median peak is 0.97 GiB against 0.75 GiB without it (open finding
-`s5-sprint-4-s-total-copy-order-raised-base-records-exports-peak-memory-security-logs-base-0-75-to-0-97-gib-29-retail-base-about-20`,
-for the performance round). Reading the tape's end from the cells, with no `history`
-join, puts nhs's peak at 0.42 GiB against 0.54 GiB through the join.
+Measured at the defaults (THP `madvise`, forge `ed6a2f8f`, emit `65e40fad5`), a base
+export at the tape's end peaks at 0.60 GiB on the security-logs emit and 0.37 GiB on nhs,
+and at most 0.80 GiB and 0.44 GiB on their bundles corrupted by the shipped and
+every-operation configs. The column tail of the copy order runs only on a records table
+that repeats a `record_id`, so a clean emit's base export carries none of it. Earlier
+measurements (2026-12-13 and before) put each window of a drip near its one-shot (at most
+1.13 GiB and 0.86 GiB), and reading the tape's end from the cells, with no `history`
+join, put nhs's peak at 0.42 GiB against 0.54 GiB through the join.
 
 **Render elections.** A per-table entry in `base.render` — `{table, render}`,
 keyed on `table`, disjoint across entries, the same posture the mode's

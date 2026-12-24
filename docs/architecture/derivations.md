@@ -1310,8 +1310,21 @@ compile indirection in [`playback.md`](playback.md), binding rules).
 `open_truncated_tape(sidecar, fork_path, at_sim_time)` composes the surface:
 it returns a `TruncatedTape` — the truncated sidecar view, the `base_relations`
 mapping (one replacing relation per base table the physical sidecar declares,
-so any compiled read of any base table resolves truncated), the position, and
-`tape_end` — pure data, no connection. `tape_end` is the sole branch's `slice_at`
+so any compiled read of any base table resolves truncated), the `staged`
+relations those entries name, the position, and
+`tape_end` — pure data, no connection. Each replacing relation is a **staged
+relation** ([`reader.md`](reader.md) § Three read surfaces): `base_relations` maps the
+table to a reference to it, and `staged` carries one per base table, built by the
+presenter above and keyed to the horizon T, so a horizon's truncated tables are derived
+once on the emit's connection however many statements read them, and the same
+`(sidecar, fork_path, T)` names the same relations. The holder registers `staged` on
+the emit before any statement of a compile against the tape runs, and every spec
+compiled there carries the relations it reads (`QuerySpec.staged`), so a spec run later
+registers them again. A part the date-range guard probes is staged once more, as a
+single-read relation over the compiled part (`stage_guarded_specs`,
+[`date-dimension.md`](date-dimension.md)): the guard aggregates it without consuming it,
+and the write or the ask that delivers it reads it once and drops it, so the
+part's query over the tape runs once. `tape_end` is the sole branch's `slice_at`
 when the position is at or past it (the identity presentation: a compile under it
 renders cell sites and reconciles at the tape's end) and `None` below it (the
 presented cells derive from `history`, so the two statements agree by construction

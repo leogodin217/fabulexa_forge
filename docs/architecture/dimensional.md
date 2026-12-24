@@ -38,7 +38,7 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
           FK   → labeled-edge pathfind { reference | membership | value }, closed over the destination's population
           col  → projection | dim FK | correlation key | derived | NULL-pad
                      │
-                     ▼  writers (CSV | DuckDB — both via Emit.query_typed)
+                     ▼  writers (CSV via Emit.query_typed_batches | DuckDB via Emit.query_typed)
               dim_* + fact_*  (typed columns, SCD-2)
 ```
 
@@ -62,7 +62,7 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
 | [`exporters/dimensional/validation.py`](../../src/fabulexa_forge/exporters/dimensional/validation.py) | The business rules run against the sidecar before any SQL is emitted |
 | [`exporters/dimensional/windowing.py`](../../src/fabulexa_forge/exporters/dimensional/windowing.py) | The one horizon-variance reading `KeyColumnsStable` and the delivery classifier share |
 | [`exporters/dimensional/init.py`](../../src/fabulexa_forge/exporters/dimensional/init.py) | `generate_init_config` — the candidate-config proposer over the type, lifecycle and engine-kind registries |
-| [`writers/duckdb.py`](../../src/fabulexa_forge/writers/duckdb.py), [`writers/csv.py`](../../src/fabulexa_forge/writers/csv.py) | The two output adapters; both read input through `Emit.query_typed` |
+| [`writers/duckdb.py`](../../src/fabulexa_forge/writers/duckdb.py), [`writers/csv.py`](../../src/fabulexa_forge/writers/csv.py) | The two output adapters; the DuckDB writer reads input through `Emit.query_typed`, the CSV writer through its batched form `Emit.query_typed_batches` ([`writers.md`](writers.md)) |
 | [`errors.py`](../../src/fabulexa_forge/errors.py) | The export-pipeline error hierarchy (`ExporterError` → `ConfigError` / `ExportError` / `ExportRuntimeError`) |
 
 ## Boundary
@@ -100,7 +100,7 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
   through `Emit`. The engine **names no base table in SQL it authors** — it composes
   the reader's faithful-read builders and the derivations layer's interpretive
   relations (§ Composition) and applies a representation step over them. The writers
-  materialize each `QuerySpec` through `Emit.query_typed` — never a raw connection —
+  read each `QuerySpec` through `Emit.query_typed` or `Emit.query_typed_batches` — never a raw connection —
   and own only their *output* target.
 - **Forbidden imports.** No dependency on the bundle's producer; the vendored
   `contract/` is the only coupling.
@@ -1200,7 +1200,8 @@ time and appends: the writers, the incremental driver and its window delta, shap
 playback, the `reference-unrenderable` count, the date-range guard. One query over all
 the parts makes DuckDB hold every lifecycle's interval operators at once: on a fixture,
 nine lifecycles in one query peaked at about six times one lifecycle's. Run in parts, the
-nhs dimensional export peaks at 0.41 GiB in 6.9 s (THP `madvise`).
+nhs dimensional export peaks at 0.39 GiB in 4.3 s (forge `ed6a2f8f`, emit `65e40fad5`,
+THP `madvise`).
 
 A membership grain row's identity is `(record_id, join_index)` — the contract's row
 key on the sole branch. `join_index` numbers each owning record's rows densely in join
@@ -1695,7 +1696,7 @@ a non-zero exit.
    corrupter recorded in `base.json`, never a key the export invents.
 3. **Reader-first.** Every table and column fact flows from the `Sidecar`; the engine
    hard-codes no column list, opens `run.duckdb` only through `Emit`, and the writers
-   read input only through `Emit.query_typed`.
+   read input only through `Emit.query_typed` and `Emit.query_typed_batches`.
 4. **Every declared table is emitted.** A grain that resolves to zero rows yields an
    empty *typed* table (DuckDB) or a header-only file (CSV), never a dropped table —
    so the declared star schema is always present downstream. Both writers obey this
@@ -2064,8 +2065,8 @@ always receives a validated `Literal["csv","duckdb"]`.
   (DuckDB) or header-only file (CSV), uniform across both writers. "Skip empties" would
   make the two writers' table sets diverge for the same config and would surprise an
   author whose `where` names a declared value the run did not produce; the
-  uniform rule falls out for free because a zero-row `Emit.query_typed` result still
-  carries its typed schema.
+  uniform rule falls out for free because a zero-row typed read (`Emit.query_typed`,
+  `Emit.query_typed_batches`) still carries its typed schema.
 - **`lookup` projects an attribute *value*; `fk` projects a *key*.** A history- or
   membership-grain fact carries the changed or owner record's `record_id` but none of
   its other scalar properties, and `from:` reads only the grain's own surface. `fk:`

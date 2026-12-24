@@ -7,7 +7,8 @@
 `write_duckdb`.
 
 The output adapters. A writer takes a table's ordered parts — one `SELECT` for almost
-every table — materializes each through `Emit.query_typed`, never a raw connection, and
+every table — reads each through the emit (`Emit.query_typed`, or its batched form
+`Emit.query_typed_batches` for CSV), never a raw connection, and
 serializes the results in order to one output target, each column in the type its query gives
 it ([`declared-types.md`](declared-types.md) § Carriage). Writers are generic: they carry no mode or schema knowledge
 and own only their output. CSV and DuckDB serve every mode that materializes a
@@ -29,8 +30,10 @@ owned here, since they serve every mode with an elected rendering
 - **Output.** One `<name>.csv` file or one typed table in a `.duckdb` file. Each
   writer returns the row count written; a zero-row result still emits the file /
   table.
-- **Materialization.** Every writer runs its query through `Emit.query_typed`; none
-  opens `run.duckdb` directly.
+- **Materialization.** The DuckDB writer runs each part through `Emit.query_typed`, the
+  CSV writer through `Emit.query_typed_batches`; none opens `run.duckdb` directly. Both
+  run the part on the emit's own connection, so a part that reads staged relations
+  ([`reader.md`](reader.md) § Three read surfaces) reads them under the staging rules.
 - **Planned paths, callable.** `csv_output_paths(out, table_names, window_label)`
   names every data file a CSV write lands — `<out>/<table>.csv`, or
   `<out>/<window_label>/<table>.csv` under `--next` — the writer's placement
@@ -40,9 +43,9 @@ owned here, since they serve every mode with an elected rendering
 
 ## Semantics
 
-A writer materializes each part through `Emit.query_typed`, serializes the typed
-Arrow result to one target, and returns the row count written, summed over the parts; a
-zero-row relation still emits the file or table. Writers hold no schema or mode knowledge. The
+A writer reads each part as typed Arrow, serializes it to one target, and returns the
+row count written, summed over the parts; a zero-row relation still emits the file or
+table. Writers hold no schema or mode knowledge. The
 non-temporal CSV and DuckDB serialization contracts — column typing, newline
 handling, and the windowed DuckDB append path used by incremental export — are
 documented with their first consumer in [`dimensional.md`](dimensional.md).
@@ -50,8 +53,9 @@ documented with their first consumer in [`dimensional.md`](dimensional.md).
 ### Ordered parts
 
 A table's rows are the concatenation of its parts' rows, in part order, and each part
-carries its own total `ORDER BY`. A writer runs the parts one at a time and holds one
-part's result at a time. The first part supplies the header or the table's columns;
+carries its own total `ORDER BY`. A writer runs the parts one at a time: the DuckDB
+writer holds one part's result at a time, the CSV writer one batch of one part (§ The
+CSV writer streams). The first part supplies the header or the table's columns;
 every later one is appended. On the windowed DuckDB path `replace` writes the first part
 as the whole table and appends the rest, `append` appends each, and `upsert` reconciles
 each by key in turn, which is sound because the compile admits an upsert only where the
@@ -60,11 +64,32 @@ grain's, one per lifecycle ([`dimensional.md`](dimensional.md) § Determinism an
 ordering); the split exists so that DuckDB never plans two lifecycles' interval operators
 in one query.
 
+### The CSV writer streams
+
+`write_csv` reads each part through `Emit.query_typed_batches` in record batches of
+65,536 rows and writes each batch to the file as it is rendered: neither a part's whole
+result nor the table's whole text is held. A single-read staged relation a part reads
+(the date-range guard's staged part, [`date-dimension.md`](date-dimension.md)) is
+dropped once the part's read ends, on a failed fetch too. A failing query, or a fetch
+failing mid-part, is an `ExportRuntimeError` naming the table, from the reader's
+`RunDatabaseError`.
+
+A batch renders column by column. Five common types render in Arrow compute: a string,
+an integer, a boolean (`True` / `False`), a `DATE` and a µs `TIMESTAMPTZ` in a
+fixed-offset zone, the last two only where every value of the column in the batch has a
+four-digit year (1000 to 9999). Every other column — any other type, a zone with
+transitions, a year outside that range — renders through the Python path, value by value
+in the pinned forms below. Either way the bytes are those `csv.writer` (minimal quoting,
+`,` between fields, `\r\n` after each row) writes over the Python forms: a field holding
+`,`, `"`, `\r` or `\n` is quoted with its `"` doubled, a NULL is the empty field, and a
+row of one empty field is `""`. The Arrow rendering is a speed path, never a second text
+form ([`tests/writers/test_csv_rendering_parity.py`](../../tests/writers/test_csv_rendering_parity.py)).
+
 ### Pinned text forms
 
 DuckDB output stores every elected type as a native value — no text
-form arises there. CSV values are serialized Python-side from the
-materialized Arrow values; the reader's session-zone pin
+form arises there. CSV values are serialized from the materialized Arrow values, in
+the forms the Python path renders (§ The CSV writer streams); the reader's session-zone pin
 ([`reader.md`](reader.md) § The session-zone pin) arrives as value-attached
 zone metadata, so the writer stays generic (type-driven — no mode, schema,
 or anchor knowledge) while its serialization carries explicit, pinned
@@ -155,6 +180,6 @@ the caller's decision, never the writer's ([`declared-keys.md`](declared-keys.md
 | [`declared-keys.md`](declared-keys.md) | The `declare_keys` capability that feeds the DuckDB keyed creation path. |
 | [`supplements.md`](supplements.md) | The supplement type vocabulary bounded by the pinned text forms; the source-is-output gate that reads `csv_output_paths`. |
 | [`declared-types.md`](declared-types.md) | How a column's type survives the trip through Arrow. |
-| [`reader.md`](reader.md) | `Emit.query_typed` — the one materialization path every writer uses — and the session-zone pin that makes temporal serialization machine-independent. |
+| [`reader.md`](reader.md) | `Emit.query_typed` and `Emit.query_typed_batches` — the writers' read paths — `configured_connection`, which the DuckDB writer opens its output through, and the session-zone pin that makes temporal serialization machine-independent. |
 | [`README.md`](README.md) | Design index, package layout, staged roadmap. |
 | [`../../CLAUDE.md`](../../CLAUDE.md) | Principles, the isolation boundary, vocabulary. |

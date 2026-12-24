@@ -32,12 +32,13 @@ open_emit(emit_dir)
 
 | Module | Owns |
 |---|---|
-| [`emit.py`](../../src/fabulexa_forge/reader/emit.py) | `open_emit`, the `Emit` handle (`query` row-tuples, `query_batches` batched on a per-answer cursor, `query_typed` columnar, `close`, context manager), the read-only DuckDB open under the thread cap, memory limit and spill directory; `configured_connection`, any other DuckDB database opened under the same three settings; `run_database_error`, the one translation of a DuckDB failure (§ DuckDB resources) |
+| [`emit.py`](../../src/fabulexa_forge/reader/emit.py) | `open_emit`, the `Emit` handle (`query` row-tuples and `probe`, its non-consuming form; `query_batches` batched on a per-answer cursor; `query_typed` columnar and `query_typed_batches`, its batched form on the emit's connection; `register_staged`; `close`, context manager), the read-only DuckDB open under the thread cap, memory limit and spill directory; `configured_connection`, any other DuckDB database opened under the same three settings; `run_database_error`, the one translation of a DuckDB failure (§ DuckDB resources) |
 | [`sidecar.py`](../../src/fabulexa_forge/reader/sidecar.py) | `Sidecar` and its frozen descriptors `ColumnSpec` / `TableSpec` / `BranchEntry` / `RuntimeAnchor`; the three registry views — `Sidecar.types()` (`TypeEntry` / `OriginEntry` / `CapacitySpec` / `QueueSpec`), `Sidecar.lifecycles()` (`LifecycleEntry` / `StateEntry`), `Sidecar.engine_kinds()` (`EngineKindEntry`) — and `Sidecar.role_of()`, the one narrowing point for a kind's `Role`; the typed `PresentationKeys` view (`KeyClaim` / `KeySpace`) + `Sidecar.presentation_keys()`; the advisory row census (`BranchCensus` / `SeriesCensus`); the corruption marks (`CorruptionMark`, `Sidecar.forge_corruption`) and the orphan keys they record (`OrphanKey`, `Sidecar.orphan_keys`); the per-column temporal pair — the `history_tracked` flag + `history_tracked_available()`, the `TemporalClass` literal, and the `Sidecar.temporal_class()` accessor (the single narrowing point); the version gate + structural floor (`Sidecar.from_raw`), registries included |
 | [`records_columns.py`](../../src/fabulexa_forge/reader/records_columns.py) | The records-column taxonomy — `records_column_role`, `ref_index_sibling`, `REF_INDEX_PREFIX`, `REF_KIND_PREFIX`: the one classifier every records-column consumer reads through (§ The records-column taxonomy); the one presentation-type lookup, `presentation_id_type` (§ The records-column taxonomy). The structural-temporal surface — `StructuralInstant`, `structural_instant_columns`, `records_structural_column_is_mutable`: the one answer to which structural columns carry a sim-time instant and which may change after creation (§ The structural-temporal surface) |
 | [`slice_only.py`](../../src/fabulexa_forge/reader/slice_only.py) | `is_slice_only` — the declared-class predicate every mode's `slice_only` policy reads ([`slice-only.md`](slice-only.md)) |
 | [`relations.py`](../../src/fabulexa_forge/reader/relations.py) | The faithful-read SQL builders (`build_records_relation_sql`, `build_history_relation_sql`, `build_membership_relation_sql`) — the reader's compose-time surface, the sole faithful namer of base tables; `build_orphan_key_relation_sql`, a kind's recorded orphan keys as a relation (§ The corruption marks) |
-| [`carriage.py`](../../src/fabulexa_forge/reader/carriage.py) | The one place a column's type leaves DuckDB: `carry_query` / `CarriedTable`, `survives_arrow`, `typed_relation` ([`declared-types.md`](declared-types.md) § Carriage) |
+| [`carriage.py`](../../src/fabulexa_forge/reader/carriage.py) | The one place a column's type leaves DuckDB: `carry_query` / `CarriedTable`, its batched form `carry_query_batches` / `CarriedBatches`, `survives_arrow`, `typed_relation` ([`declared-types.md`](declared-types.md) § Carriage) |
+| [`staging.py`](../../src/fabulexa_forge/reader/staging.py) | Staged relations — `StagedRelation`, `staged_relation`, `staged_reference` and the per-connection `StagingStore` every statement on the emit's connection runs under (§ Three read surfaces) |
 | [`documentation.py`](../../src/fabulexa_forge/reader/documentation.py) | The documentation view — `Documentation` / `ColumnDoc` / `EnumOption`, the contract-pinned structural-column strings, `Sidecar.documentation()` construction (§ The documentation view) |
 | [`errors.py`](../../src/fabulexa_forge/reader/errors.py) | The reader error hierarchy — operational/structural failures only |
 
@@ -563,6 +564,32 @@ untyped object column. The dimensional writers materialize each output table thr
 `query_typed` — registering a typed Arrow table on a fresh output DB sidesteps the
 all-null-object-column `register` failure class.
 
+`Emit.query_typed_batches(sql, parameters, batch_rows)` is the columnar surface a batch
+at a time, a context manager: the same columns, types and rows in the same order as
+`query_typed`, as typed Arrow record batches of at most `batch_rows` rows, one held at a
+time. Unlike `query_batches` it runs on the emit's own connection, which stays busy
+until the block exits — no other statement may run on the emit inside it. A statement
+that fails, at entry or at any fetch, raises `RunDatabaseError` (from the pull that
+failed). The CSV writer reads every part through it ([`writers.md`](writers.md)).
+
+**Staged relations.** A compiled spec may read relations forge materializes on the
+emit's own connection: temporary tables, each built from its recipe the first time a
+statement reads it, so later statements read the table rather than re-derive the recipe
+(a horizon's truncated tables, [`derivations.md`](derivations.md) § The truncated-tape
+surface; a range-guarded part, [`date-dimension.md`](date-dimension.md)). The caller
+registers them first (`Emit.register_staged`; a spec carries its own, `QuerySpec.staged`),
+and `query`, `probe`, `query_typed` and `query_typed_batches` run under the connection's
+`StagingStore`, which builds what a statement reads and refuses, before it runs, a
+statement naming a relation not registered. The store holds the two most recently used
+horizons; a registration evicts beyond them, and an evicted horizon's tables and
+registrations are forgotten. A **single-read** relation is dropped once the first
+statement that consumes it completes — on `query_typed_batches`, when the block exits.
+`Emit.probe` is `query` without consuming: it builds a single-read relation and keeps
+it for the statement that reads it. So what the store holds is bounded by the held
+horizons, never by the number of asks or windows. No staging changes what a statement
+returns. `query_batches` reads on its own cursor, which cannot see the temporary
+tables, and refuses a statement that names one.
+
 `Emit.query_batches(sql, parameters, batch_rows)` is the **batched** surface: the rows
 `query` returns for the same statement, in the statement's result order, as an iterator
 of non-empty batches of at most `batch_rows` tuples. Each call reads from its own
@@ -810,8 +837,9 @@ DuckDB database at <path>: ...`. `run_database_error` is the reader's one transl
 of a DuckDB failure into `RunDatabaseError`, the out-of-memory sentence included. It drops
 the trace of local paths (`At: <path>(<line>)`) DuckDB appends to an error raised in a
 registered Python function; the chained exception keeps it. It is public so a configured connection reports running out of memory exactly as the
-emit connection does. The corrupter opens its working connection and its output
-`run.duckdb` this way ([`corrupters.md`](corrupters.md)).
+emit connection does. The DuckDB writer's output file and the incremental cursor's read
+of it ([`writers.md`](writers.md)), and the corrupter's working connection and its output
+`run.duckdb` ([`corrupters.md`](corrupters.md)), open this way.
 
 The default limit is measured, not derived. Under `3GiB`, every measured run on the
 security-logs and nhs emits of composite `5f64ab82` — every export mode one-shot and
@@ -977,6 +1005,11 @@ answers a value the routing surface dropped.
   A batched read streams — in a synthetic probe, an unordered three-million-row read
   peaked at 108 MB against 3.7 GB through `fetchall`; an ordered read keeps DuckDB's own sort state,
   which the memory limit bounds.
+- **The batched columnar read runs on the emit's connection, not a cursor.** A writer's
+  part may read staged relations, temporary tables only the emit's connection sees; a
+  cursor of its own could not read them. The writer runs one part at a time and nothing
+  else on the emit meanwhile, so holding the connection for the length of the read costs
+  it nothing the per-answer cursor would give back.
 - **The zone is copied per cursor, not pinned globally.** One statement at the first
   pull keeps the zone a property of the invocation. A `SET GLOBAL` pin would reach every
   other connection the process holds on the same database.

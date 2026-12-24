@@ -106,7 +106,10 @@ and never queried. The one exception is an object a check *requires*: C9 needs
 `records__<type>` to exist for every pinned type (a pin names a type), so its absence
 is a C9 *failure*, not a skip. So a missing-but-declared table or column never
 reaches a `SELECT`, and a sidecar↔catalog disagreement surfaces as a C2 failure plus
-skips, never a raised error. `CheckResult.passed` is the authoritative verdict;
+skips, never a raised error. The catalog is read once per `validate` or `run_check` — its
+table names and every table's columns, one query each — and every check's catalog probe
+is served from that snapshot, released when the run returns; the connection is
+read-only, so the catalog cannot change under the checks. `CheckResult.passed` is the authoritative verdict;
 `messages` and `skips` are diagnostics and never decide pass/fail.
 
 A clause that ranges over the rows of a table the emit does not carry — C18's
@@ -133,8 +136,10 @@ DuckDB 1.3.2 can answer a NULL test on a stored column wrongly: on a run-length-
 `IS NOT NULL` finds all of them, when the test is pushed down as a plain filter.
 Equality and range filters, and the values read, stay right. Every check that tests a
 stored column for NULL therefore runs with `disabled_optimizers = 'filter_pushdown'`;
-C6 and C13 test none and keep pushdown on, because they filter `history` once per
-property and the setting would cost them most. `validate` and `run_check` restore the
+C6 and C13 keep pushdown on, because they filter `history` once per property and the
+setting would cost them most: C13 tests no stored column for NULL, and C6's NULL tests
+sit in the filter above its outer join of `history` to the records table, where DuckDB
+pushes none into a scan. `validate` and `run_check` restore the
 setting they found, on an error too. `corrupt` cannot write such a file — its writer
 creates every table fresh, and a fresh all-NULL column reads right — so the fault is
 one of bundles edited by hand.
@@ -176,7 +181,22 @@ text against the raw `history.value` (always `VARCHAR`). This is a deliberate,
 text checks the same byte-symmetry property while needing only the encode half of the
 codec — a decoder would have no in-package consumer. So C6 always compares raw
 `history.value` text against `to_csv_text(records cell)`, never the reverse, and never
-decodes either side. The producer codec is never imported; an independent copy that
+decodes either side.
+
+C6 sends the codec only the rows SQL cannot prove agree. Where SQL renders a cell as the
+codec does — a `BIGINT` (`CAST(… AS VARCHAR)`), a `BOOLEAN` (`'true'` / `'false'`), a
+`VARCHAR` (identity) — and `history.value` is `VARCHAR` in the catalog, the query keeps
+only the series with no records row, with exactly one side NULL, or whose two texts
+differ, compared as bytes (a `VARCHAR` comparison would honour a column collation the
+catalog's `data_type` does not show); the codec then judges each kept row. A `DOUBLE`
+(whose text only the codec's `repr` gives), or a `history.value` of another type, sends
+every row to the codec. So every message is the codec's, and a verdict never depends
+on the SQL filter. C17 does the same: only the reference rows resolving to other than one
+target row, or whose target's `record_index` differs from `ref_index__<n>`, leave DuckDB
+for the comparison in Python — every row where the column has that sibling and the
+target's `record_index` is not `BIGINT`.
+
+The producer codec is never imported; an independent copy that
 must *agree* is stronger than a shared import that cannot disagree (see Rationale). The
 decode direction is documented as the reader's contract — see [`reader.md`](reader.md)
 § Typed `prop__` columns.
@@ -202,7 +222,9 @@ out-of-enum registry value (`role`, an origin `form`, a capacity `form`,
 missing conditional member surfaces — the reader carries those values verbatim
 precisely so C1 can see them ([`reader.md`](reader.md) § Opening is light). An
 engine kind off the contract's list fails C1, and so does a `key` member on a `types`
-or `lifecycles` entry: the published entry is closed.
+or `lifecycles` entry: the published entry is closed. The validator is built, and the
+vendored schema checked against its metaschema, once per process; a schema that fails
+that check is a C1 failure on every run, never cached.
 
 C1's schema check carries a `category` enum clause that no emit reaches: a table
 `category` outside `{fixed, records, membership}` refuses at the reader's structural
@@ -332,12 +354,12 @@ reads no data and never skips.
   its states; state names are distinct; `deactivates_record` is present exactly on
   terminal states; `enum_domains[subject]["state__<L>"]` lists exactly the state
   names, in order; each role's `kind` is a kind.
-- **Per engine kind.** No table of the kind and no column of those tables carries
-  `engine_written`.
+- **Per engine kind.** Its `role` is null exactly when it is `machinery`; no table of
+  the kind and no column of those tables carries `engine_written`.
 
-The contract's "`role` null iff `machinery`" clause is not run: the floor refuses a
-non-string `role` at open, and C1 and C15 hold `machinery` to `false`, so the
-clause has no input it could fail.
+The floor refuses a non-string `role` at open, so the role clause fails exactly on a kind
+declaring `machinery: true`. Such a kind fails C1, C12 and C15 together, as the
+contract's C12 states and the producer's checker fails it.
 
 ### C13 — temporal-class consistency
 
