@@ -55,7 +55,7 @@
 
 ### dim_company
 
-- valid_to (DATE): 32.8 %
+- valid_to (TIMESTAMP): 32.8 %
 - valid_to_date_key (INTEGER): 32.8 %
 
 ### dim_rate_tier
@@ -70,5 +70,5 @@
 
 ### dim_user_status
 
-- valid_to (DATE): 42.2 %
+- valid_to (TIMESTAMP): 42.2 %
 - valid_to_date_key (INTEGER): 42.2 %

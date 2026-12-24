@@ -29,6 +29,15 @@ consumes the previous stage's output.
 
 1. **Billable seats** — seats whose `dim_user_status` interval overlaps the
    month in the `active` state, prorated by seat-days over the month's days.
+   A seat-day is a calendar day: count from the day of `valid_from` up to, but
+   not including, the day of `valid_to`, whatever the time of day. With
+   `month_start` and `next_month_start` the first days of the month and of the
+   one after, the seat-days are `date_diff('day', greatest(valid_from,
+   month_start), least(coalesce(valid_to, next_month_start),
+   next_month_start))`. Do not subtract the columns: they are times, and
+   `valid_to - valid_from` gives days and hours. A seat active from 15:18 on
+   one day to 00:00 two days later has 2 seat-days, and the subtraction holds
+   1 whole day.
    `provisioned` and `offboarded` days are not billed. A seat inside a usage
    session stays `active` in this table (that is `using` on
    `fact_user_status_history`), and so does every active seat of a `cancelling`
@@ -133,9 +142,9 @@ of the inherited query should be able to say which one it implements.
   on every plan, the other three only on enterprise companies.
 - There is no cancellation column on the account or its terms. A
   cancellation is two `dim_company` versions, one hop away through
-  `dim_account.company_id`: `status` = `cancelling` from the day the company
+  `dim_account.company_id`: `status` = `cancelling` from the moment the company
   cancels, then `cancelled` from 00:00 on the 1st of the next month. The
-  `cancelled` version's `valid_from` is the day billing stops; a query that
+  `cancelled` version's `valid_from` is the moment billing stops; a query that
   looks only for `cancelled` misses the 10 companies still `cancelling` at
   the end of the data.
 - Cancelling does not stop billing. Through the rest of that month the
@@ -179,17 +188,16 @@ of the inherited query should be able to say which one it implements.
   companies seats do follow the band (9.5 per company on average in `1-50`,
   43.9 in `5000+`), because larger customers are more often on the larger
   plans; within one plan the band says next to nothing about seats.
-- `(company_id, valid_from)` is **not unique** on `dim_company` (218
-  repeated days), nor `(user_id, valid_from)` on `dim_user_status` (3,763):
-  their version windows are date-grained, and a same-day status change (a
-  company onboarded and activated, or a seat provisioned and activated, on one
-  day) puts two versions on the same date — the earlier one zero-length
-  (`valid_from = valid_to`), so a half-open `[valid_from, valid_to)` as-of
-  join still matches exactly one row. `CMP-00287` onboards, activates and
-  starts cancelling on 2028-10-31: three versions on one day, two of them
-  zero-length (it is cancelled on 2028-11-01).
-  The version's identity is
-  `(id, valid_from, status)`; deduping on id + date drops real history.
+- A status can change twice in one day: 218 times for a company, 3,763 times
+  for a seat. A company onboards and activates, or a seat is provisioned and
+  activated, on one day. `CMP-00287` onboards, activates and starts cancelling
+  on 2028-10-31, and is cancelled on 2028-11-01. `valid_from` and `valid_to` are
+  therefore times, and a version's identity is `(id, valid_from)`. Cut to days,
+  they put two versions on one date; `valid_from_date_key` does the same. As of
+  an instant, a half-open `[valid_from, valid_to)` join matches exactly one row.
+  A bare date in that join means its first moment, 00:00, before that day's
+  changes. For the status a day ends with, compare days:
+  `valid_from::DATE <= day AND (valid_to IS NULL OR valid_to::DATE > day)`.
 - `fact_account_engagement` is a health signal, not a billing input: no
   stage reads it. Its rows are intervals of one score; the score on a day is
   the row whose `[score_from, score_to)` contains it. `engagement_score` is

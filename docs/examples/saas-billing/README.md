@@ -48,6 +48,31 @@ over an earlier one. The config reads `custom_tier.csv` from its own directory.
 uv run fabulexa-forge export docs/examples/saas-billing/bundle docs/examples/saas-billing/dimensional.yaml out/billing.duckdb --fmt duckdb
 ```
 
+The warehouse also loads month by month. Save a copy of the config beside it as
+`monthly.yaml`, with these lines added at its end:
+
+```yaml
+incremental:
+  period: month
+```
+
+Then run this command again and again. It makes a file of its own, not the full
+export's, and each run brings that file one month further; after 60 runs it
+equals the full export, and the next run says it is drained.
+
+```bash
+uv run fabulexa-forge export docs/examples/saas-billing/bundle docs/examples/saas-billing/monthly.yaml out/billing-monthly.duckdb --fmt duckdb --next
+```
+
+`--from` and `--to` write one range of dates to a file of its own, and need no
+such lines. The facts and the version tables hold the rows the range added or
+changed; every other table is whole, as of the range's end (`dim_date` and
+`custom_tier` are always complete):
+
+```bash
+uv run fabulexa-forge export docs/examples/saas-billing/bundle docs/examples/saas-billing/dimensional.yaml out/march-2028.duckdb --fmt duckdb --from 2028-03-01 --to 2028-04-01
+```
+
 Timestamps render as wallclock through the emit's own anchor
 (2026-01-01T00:00 UTC); no `rebase:` is needed. `dim_date` spans 2025-12-01
 to 2031-12-31: the month before the first company signs up and the year
@@ -89,10 +114,10 @@ claims no reference for them. The overlay lists the ladders' irregularities
 - A seat's place in its company is not a column. Number a company's seats
   in the order they were created, starting again for each company, and the
   first seat of every company is number 1.
-- The id and `valid_from` are not unique on `dim_company` (218 repeated
-  days) or `dim_user_status` (3,763): their windows are date-grained. For
-  the same reason a windowed (incremental) export refuses these two tables;
-  the config is for full exports.
+- A status can change twice in one day, on `dim_company` (218 times) and on
+  `dim_user_status` (3,763). Their `valid_from` and `valid_to` are times: join
+  on them, not on the day. Count the days between them with
+  `date_diff('day', valid_from, valid_to)`; a plain subtraction counts hours.
 - Workflow has no `dim_rate_tier` rows: an inner join to the ladder drops
   all 18,964 Workflow sessions.
 - A `custom_tier` row naming a company that does not exist joins to zero
