@@ -23,9 +23,9 @@
 #                      has no tracked property, so the topic is pure creates.
 #                      The after-image is the event's id (event_id, the same
 #                      value as the source database's security_events.id),
-#                      its source host (src_host_id, the host's id, and
-#                      src_host_id_kind, always 'host': the any-kind
-#                      `subject` reference), event_type (destination_chosen
+#                      its source host (src_host_id, the host's id: the
+#                      decision's `subject`, always a host, so no kind field
+#                      rides beside it), event_type (destination_chosen
 #                      111,565, firewall_evaluated 111,565, account_presented
 #                      111,125, session_opened 98,290, auth_rejected 5,954;
 #                      the source database's raw vocabulary) and details (the
@@ -102,7 +102,7 @@ streams:
     properties: [subject, decision_type, context]
     rename:
       record_index: event_id
-      subject: src_host_id
+      subject: {id: src_host_id, kind: false}
       decision_type: event_type
       context: details
     # The source database's election: the feed and the table show one payload.
