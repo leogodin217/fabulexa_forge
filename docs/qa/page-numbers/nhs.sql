@@ -394,6 +394,22 @@ SELECT count(*), bool_and(opening_at > (SELECT max(occurred_at) FROM source.clin
 FROM dimensional.fact_booking WHERE status = 'confirmed';
 
 -- @ README.md
+-- > `slot_interval_ns` is `slot_interval_minutes` times {}, and `booking_horizon_ns` is
+--   `booking_horizon_days` times {}
+-- One ratio on all fifteen diaries, or none.
+SELECT CASE WHEN count(*) = 15 AND min(slot) = max(slot) THEN min(slot) END,
+  CASE WHEN count(*) = 15 AND min(horizon) = max(horizon) THEN min(horizon) END
+FROM (
+  SELECT b.slot_interval_ns / s.slot_interval_minutes AS slot,
+    b.booking_horizon_ns / s.booking_horizon_days AS horizon
+  FROM base.outpatient_clinics b JOIN source.outpatient_clinics s ON s.id = b.outpatient_clinic_key
+  UNION ALL SELECT b.slot_interval_ns / s.slot_interval_minutes, b.booking_horizon_ns / s.booking_horizon_days
+  FROM base.cancer_clinics b JOIN source.cancer_clinics s ON s.id = b.cancer_clinic_key
+  UNION ALL SELECT b.slot_interval_ns / s.slot_interval_minutes, b.booking_horizon_ns / s.booking_horizon_days
+  FROM base.operating_lists b JOIN source.operating_lists s ON s.id = b.operating_list_key
+);
+
+-- @ README.md
 -- > On the live feed, {an `nhs.ward` update says a bed was taken, or some freed},
 --   not by whom
 SELECT bool_and((after ->> 'occupied_beds')::INT = before_beds + 1
@@ -1015,11 +1031,11 @@ SELECT
   (SELECT count(*) = (SELECT count(*) FROM admission_waits) AND bool_and(s.assigned_at > w.left_at) FROM admission_waits w
     JOIN dimensional.fact_ward_stay s USING (patient_id)
     WHERE s.assigned_at BETWEEN w.left_at AND w.left_at + INTERVAL 1 DAY),
-  (SELECT bool_and(abs(epoch(s.assigned_at - w.left_at) / 60 - w.acquired_delay / 60e9) < 0.001)
+  (SELECT bool_and(abs(epoch(s.assigned_at - w.left_at) / 60 - w.acquired_delay_ns / 60e9) < 0.001)
     FROM admission_waits w JOIN dimensional.fact_ward_stay s USING (patient_id)
     WHERE s.assigned_at BETWEEN w.left_at AND w.left_at + INTERVAL 1 DAY),
-  avg(acquired_delay) FILTER (WHERE allocation_reason = 'inpatient_admission') / 60e9,
-  max(acquired_delay) FILTER (WHERE allocation_reason <> 'inpatient_admission')
+  avg(acquired_delay_ns) FILTER (WHERE allocation_reason = 'inpatient_admission') / 60e9,
+  max(acquired_delay_ns) FILTER (WHERE allocation_reason <> 'inpatient_admission')
 FROM dimensional.fact_specialty_queue_wait;
 
 -- @ README-overlay.md
@@ -1790,11 +1806,11 @@ FROM source.specialty_queue_waits;
 -- @ dimensional.yaml
 -- > {How long the patient waited on after getting the consultant or the bed, before care went ahead,
 --   in nanoseconds: divide by 60e9 for minutes}. {} for a bed and for an operation.
-SELECT (SELECT bool_and(abs(epoch(s.assigned_at - w.left_at) - w.acquired_delay / 60e9 * 60) < 0.001)
+SELECT (SELECT bool_and(abs(epoch(s.assigned_at - w.left_at) - w.acquired_delay_ns / 60e9 * 60) < 0.001)
     FROM dimensional.fact_specialty_queue_wait w JOIN dimensional.fact_ward_stay s
       ON s.patient_id = w.patient_id AND s.assigned_at BETWEEN w.left_at AND w.left_at + INTERVAL 1 DAY
     WHERE w.allocation_reason = 'inpatient_admission'),
-  max(acquired_delay)
+  max(acquired_delay_ns)
 FROM dimensional.fact_specialty_queue_wait WHERE allocation_reason IN ('ward_bed', 'operation');
 
 -- @ dimensional.yaml
@@ -2147,3 +2163,13 @@ WHERE allocation_reason NOT LIKE 'inpatient_spell:admission_triage%';
 -- @ dimensional.yaml, base.yaml, source.yaml
 -- no query: the clinic's NHS name, and the day NHS England retired the standard
 -- > (the two-week wait, retired as a standard on 1 October 2023)
+
+-- @ README-overlay.md
+-- > It is not in minutes because {no admission wait's delay is a whole number of them}.
+SELECT bool_and(acquired_delay_ns % 60000000000 <> 0)
+FROM dimensional.fact_specialty_queue_wait WHERE allocation_reason = 'inpatient_admission';
+
+-- @ dimensional.yaml, source.yaml
+-- > It is not in minutes because {no other delay is a whole number of them}.
+SELECT bool_and(acquired_delay_ns % 60000000000 <> 0) FILTER (WHERE acquired_delay_ns <> 0)
+FROM source.specialty_queue_waits;

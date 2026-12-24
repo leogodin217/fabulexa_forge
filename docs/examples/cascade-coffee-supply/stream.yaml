@@ -136,6 +136,8 @@ streams:
       product: product_id
       unit_price_charged: unit_price_cents
       line_amount: line_amount_cents
+    render:
+      back_ordered: {bool_parse: {true: "yes", false: "no"}}
 
   - name: cascade.shipment
     kind: shipment
@@ -170,7 +172,7 @@ streams:
       from_card: site_card_id
       for_account: account_id
       issued_on: issued_at
-      terms_applied: terms_ns
+      terms_applied: terms_days
       due_on: due_at
       delivery_charge: delivery_charge_cents
       amount: amount_cents
@@ -178,6 +180,7 @@ streams:
       days_past_due: aging_bucket_days
     render:
       issued_on: {instant: timestamp}
+      terms_applied: {duration: days}
       due_on: {instant: timestamp}
 
   - name: cascade.payment

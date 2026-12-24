@@ -117,6 +117,10 @@ operation touches the bed stays or the queue waits.
 - 179 bookings are still confirmed at the end of the data and open after it
   (up to 2026-07-07). 174 of those openings lie past the calendar's last day,
   which is why `fact_booking.opening_at` carries no date key.
+- The answer key keeps a diary's settings in nanoseconds, where the app
+  database has whole units: `slot_interval_ns` is `slot_interval_minutes` times
+  60,000,000,000, and `booking_horizon_ns` is `booking_horizon_days` times
+  86,400,000,000,000.
 - On the live feed, an `nhs.ward` update says a bed was taken, or some freed,
   not by whom: the stays are a collection the feed does not carry.
 

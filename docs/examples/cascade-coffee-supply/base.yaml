@@ -24,7 +24,8 @@
 # - No audit log and no junctions: those are source.yaml's.
 # - The three engine kinds with 0 rows (commitment, decision, pairing) are not
 #   declared.
-# - Every instant is a timestamp; lengths of time stay nanoseconds (`_ns`).
+# - Every instant is a timestamp; lengths of time are whole days or hours and back_ordered
+#   a BOOLEAN, as in source.yaml.
 # - Times are the emit's own anchor, America/Los_Angeles: no `rebase:`.
 
 title: "Cascade Coffee Supply: flat records"
@@ -346,6 +347,8 @@ source:
         prop__product: product_id
         prop__unit_price_charged: unit_price_cents
         prop__line_amount: line_amount_cents
+      render:
+        prop__back_ordered: {bool_parse: {true: "yes", false: "no"}}
       descriptions:
         record_index: >-
           The order line's number.
@@ -434,13 +437,14 @@ source:
         prop__from_card: site_card_id
         prop__for_account: account_id
         prop__issued_on: issued_at
-        prop__terms_applied: terms_ns
+        prop__terms_applied: terms_days
         prop__due_on: due_at
         prop__delivery_charge: delivery_charge_cents
         prop__amount: amount_cents
         prop__amount_outstanding: balance_cents
       render:
         prop__issued_on: {instant: timestamp}
+        prop__terms_applied: {duration: days}
         prop__due_on: {instant: timestamp}
       descriptions:
         prop__days_past_due: >-
@@ -467,7 +471,7 @@ source:
           When it was raised.
         prop__terms_applied: >-
           How long the customer had to pay it: the terms of its tier when the bill was
-          raised, in nanoseconds: a day is 86,400,000,000,000.
+          raised, in days.
         prop__due_on: >-
           When it is due.
 
@@ -924,16 +928,17 @@ source:
       kind: city
       rename:
         prop__drive: drive_time_band
-        prop__delivery_time: delivery_time_ns
+        prop__delivery_time: delivery_time_days
         prop__territory: territory_id
+      render:
+        prop__delivery_time: {duration: days}
       descriptions:
         record_index: >-
           The city's number.
         created_sim_time: >-
           When it came into these books.
         prop__delivery_time: >-
-          How soon after packing Cascade promises a box will be there, in nanoseconds: a
-          day is 86,400,000,000,000.
+          How soon after packing Cascade promises a box will be there, in days.
 
     - name: places
       kind: place
@@ -952,64 +957,66 @@ source:
     - name: policies
       kind: policy
       rename:
-        prop__independent_terms: independent_terms_ns
-        prop__partner_terms: partner_terms_ns
-        prop__key_terms: key_terms_ns
-        prop__low_first_response: low_first_response_ns
-        prop__normal_first_response: normal_first_response_ns
-        prop__priority_first_response: priority_first_response_ns
-        prop__low_resolution: low_resolution_ns
-        prop__normal_resolution: normal_resolution_ns
-        prop__priority_resolution: priority_resolution_ns
+        prop__independent_terms: independent_terms_days
+        prop__partner_terms: partner_terms_days
+        prop__key_terms: key_terms_days
+        prop__low_first_response: low_first_response_hours
+        prop__normal_first_response: normal_first_response_hours
+        prop__priority_first_response: priority_first_response_hours
+        prop__low_resolution: low_resolution_days
+        prop__normal_resolution: normal_resolution_days
+        prop__priority_resolution: priority_resolution_days
         prop__free_delivery_minimum: free_delivery_minimum_cents
         prop__delivery_charge: delivery_charge_cents
-        prop__quote_validity: quote_validity_ns
-        prop__low_arrival_window: low_arrival_window_ns
-        prop__normal_arrival_window: normal_arrival_window_ns
-        prop__priority_arrival_window: priority_arrival_window_ns
+        prop__quote_validity: quote_validity_days
+        prop__low_arrival_window: low_arrival_window_days
+        prop__normal_arrival_window: normal_arrival_window_days
+        prop__priority_arrival_window: priority_arrival_window_days
+      render:
+        prop__independent_terms: {duration: days}
+        prop__partner_terms: {duration: days}
+        prop__key_terms: {duration: days}
+        prop__low_first_response: {duration: hours}
+        prop__normal_first_response: {duration: hours}
+        prop__priority_first_response: {duration: hours}
+        prop__low_resolution: {duration: days}
+        prop__normal_resolution: {duration: days}
+        prop__priority_resolution: {duration: days}
+        prop__quote_validity: {duration: days}
+        prop__low_arrival_window: {duration: days}
+        prop__normal_arrival_window: {duration: days}
+        prop__priority_arrival_window: {duration: days}
       descriptions:
         record_index: >-
           The policy's number.
         created_sim_time: >-
           When it came into these books.
         prop__independent_terms: >-
-          How long an independent account has to pay an invoice, in nanoseconds: a day is
-          86,400,000,000,000.
+          How long an independent account has to pay an invoice, in days.
         prop__partner_terms: >-
-          How long a partner account has to pay an invoice, in nanoseconds: a day is
-          86,400,000,000,000.
+          How long a partner account has to pay an invoice, in days.
         prop__key_terms: >-
-          How long a key account has to pay an invoice, in nanoseconds: a day is
-          86,400,000,000,000.
+          How long a key account has to pay an invoice, in days.
         prop__low_first_response: >-
-          Target time to the first response on a low-priority case, in nanoseconds: a day
-          is 86,400,000,000,000.
+          Target time to the first response on a low-priority case, in hours.
         prop__normal_first_response: >-
-          Target time to the first response on a normal-priority case, in nanoseconds: a
-          day is 86,400,000,000,000.
+          Target time to the first response on a normal-priority case, in hours.
         prop__priority_first_response: >-
-          Target time to the first response on a priority case, in nanoseconds: a day is
-          86,400,000,000,000.
+          Target time to the first response on a priority case, in hours.
         prop__low_resolution: >-
-          Target time to resolve a low-priority case, in nanoseconds: a day is
-          86,400,000,000,000.
+          Target time to resolve a low-priority case, in days.
         prop__normal_resolution: >-
-          Target time to resolve a normal-priority case, in nanoseconds: a day is
-          86,400,000,000,000.
+          Target time to resolve a normal-priority case, in days.
         prop__priority_resolution: >-
-          Target time to resolve a priority case, in nanoseconds: a day is
-          86,400,000,000,000.
+          Target time to resolve a priority case, in days.
         prop__quote_validity: >-
-          How long a quote stays open, in nanoseconds: a day is 86,400,000,000,000.
+          How long a quote stays open, in days.
         prop__low_arrival_window: >-
-          How soon a technician is promised on a low-priority job, in nanoseconds: a day
-          is 86,400,000,000,000.
+          How soon a technician is promised on a low-priority job, in days.
         prop__normal_arrival_window: >-
-          How soon a technician is promised on a normal-priority job, in nanoseconds: a
-          day is 86,400,000,000,000.
+          How soon a technician is promised on a normal-priority job, in days.
         prop__priority_arrival_window: >-
-          How soon a technician is promised on a priority job, in nanoseconds: a day is
-          86,400,000,000,000.
+          How soon a technician is promised on a priority job, in days.
 
 
     # ---- people --------------------------------------------------------------------------

@@ -69,9 +69,9 @@
 #   and February, March, June, August, October and November 2025, and 9 for a
 #   bed (all on specialty 340), all in December 2025; none still waiting at
 #   the horizon.
-#   acquired_delay ships as BIGINT nanoseconds (the mode renders no interval
-#   on an element column; the column's description names the unit): 23 waits
-#   carry a delay, the rest 0. elem__eligible is NULL on every row (any server
+#   acquired_delay_ns ships as BIGINT nanoseconds, under the app database's
+#   name: 23 waits carry a delay, none a whole number of minutes, and a
+#   `duration` never rounds; the rest are 0. elem__eligible is NULL on every row (any server
 #   of the queue): left off.
 # - Ward stays: ward.capacity__holders (2,843 rows) is fact_ward_stay, one row
 #   per bed held, from the bed taken (assigned_at) to discharge or death
@@ -788,9 +788,9 @@ dimensional:
         - name: left_at
           derived: {timestamp: {source: left_sim_time}}
           description: "When the patient got the consultant or the bed; NULL while still waiting at the end of the data."
-        - name: acquired_delay
+        - name: acquired_delay_ns
           from: elem__acquired_delay
-          description: "How long the patient waited on after getting the consultant or the bed, before care went ahead, in nanoseconds: divide by 60e9 for minutes. 0 for a bed and for an operation."
+          description: "How long the patient waited on after getting the consultant or the bed, before care went ahead, in nanoseconds: divide by 60e9 for minutes. 0 for a bed and for an operation. It is not in minutes because no other delay is a whole number of them."
 
     # ---- patient timelines --------------------------------------------------
     - name: fact_patient_status
