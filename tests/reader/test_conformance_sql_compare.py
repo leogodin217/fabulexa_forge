@@ -11,6 +11,7 @@ bound over many runs.
 
 from __future__ import annotations
 
+import shutil
 from typing import TYPE_CHECKING
 
 import duckdb
@@ -287,6 +288,41 @@ def test_spanning_verdicts_are_the_codecs(
     assert result == _run_codec_only(emit_dir, check_id, monkeypatch)
 
 
+@pytest.mark.parametrize("index_type", ["INTEGER", "VARCHAR"])
+def test_c17_index_of_another_type_is_left_to_the_codec(
+    index_type: str,
+    tmp_path: Path,
+    base_fixtures: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Where the target's record_index is not BIGINT, C17 keeps every row of a
+    reference with a ref_index sibling for the codec, whose message it gives."""
+    emit_dir = tmp_path / "emit"
+    shutil.copytree(base_fixtures["c17_ref_index_mismatch"], emit_dir)
+    with duckdb.connect(str(emit_dir / "run.duckdb")) as conn:
+        conn.execute(f"ALTER TABLE records__ward ALTER record_index TYPE {index_type}")
+    filters: list[str] = []
+    may_fail = conformance._c17_may_fail
+
+    def recording(emit: Emit, target_name: str, ref_index: str | None) -> str:
+        predicate = may_fail(emit, target_name, ref_index)
+        if target_name == "records__ward" and ref_index is not None:
+            filters.append(predicate)
+        return predicate
+
+    with monkeypatch.context() as patch:
+        patch.setattr(conformance, "_c17_may_fail", recording)
+        result = _run(emit_dir, "C17")
+    assert filters
+    assert set(filters) == {"TRUE"}
+    assert any(
+        "table 'records__patient' column 'prop__ward' record_id 'a02': "
+        "ref_index__ward is 1" in message
+        for message in result.messages
+    )
+    assert result == _run_codec_only(emit_dir, "C17", monkeypatch)
+
+
 # ---------------------------------------------------------------------------
 # What a run keeps
 # ---------------------------------------------------------------------------
@@ -359,8 +395,11 @@ def test_c1_validator_is_built_once_over_many_runs(
         {"base_format_version": SUPPORTED_BASE_FORMAT_VERSION, "x": []},
     ],
 )
-def test_c1_message_is_jsonschema_validates(instance: dict[str, object]) -> None:
-    """The cached validator reports the error `jsonschema.validate` raises."""
+def test_cached_validator_reports_jsonschema_validates_error(
+    instance: dict[str, object],
+) -> None:
+    """The cached validator's best match is the error `jsonschema.validate`
+    raises."""
     with pytest.raises(jsonschema.ValidationError) as raised:
         jsonschema.validate(instance=instance, schema=_schema._load_vendored_schema())
     error = jsonschema.exceptions.best_match(

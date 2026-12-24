@@ -2,10 +2,12 @@
 
 Every guarded part is staged once as a single-read relation: the guard probes
 it, the write (full export, a window) or the shaped ask reads it, and the fact
-query runs once. Covers: a violation still refuses before any output exists;
-the written rows equal the unstaged write's, in order, under csv and duckdb; a
-window's write; a shaped ask; two tables of identical SQL staged apart; and
-the store's bound over many asks, refused and answered.
+query runs once: each part's own SQL is in one statement run on the emit's
+connection, its staged build. Covers: a violation still refuses before any
+output exists; the written rows equal the unstaged write's, in order, under csv
+and duckdb; a window's write; a shaped `window` and `state` ask; two tables of
+identical SQL staged apart; and the store's bound over many asks, refused and
+answered.
 
 Uses the `date-dimension` recipe's config and emit, sliced at `_TAPE_END`
 (the fixture `tests/incremental/test_date_dimension.py` uses).
@@ -37,20 +39,20 @@ from fabulexa_forge.exporters.query_spec import query_spec_arrow
 from fabulexa_forge.incremental import driver
 from fabulexa_forge.incremental.driver import export_window
 from fabulexa_forge.incremental.windows import Window, parse_range
+from fabulexa_forge.playback import shaped
 from fabulexa_forge.playback.refusal import PlaybackRefused
 from fabulexa_forge.playback.shaped import open_shaped_playback
 from fabulexa_forge.reader import staging
-from fabulexa_forge.reader.emit import open_emit
+from fabulexa_forge.reader.emit import Emit, open_emit
 from fabulexa_forge.reader.staging import StagingStore, staged_reference
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
     from contextlib import AbstractContextManager
 
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import ExportConfig
     from fabulexa_forge.exporters.query_spec import QuerySpec
-    from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.staging import StagedRelation
 
 _RECIPE_CONFIG_PATH = (
@@ -103,20 +105,37 @@ def _identity(specs: "list[QuerySpec]") -> "list[QuerySpec]":
 
 
 class _Recorder:
-    """Every statement read under the staging store, and every relation built."""
+    """Every statement run on the emit's connection, and every staging.
+
+    statements: each statement read through the staging store, each build
+        statement a staged relation runs, and each batched read, in order.
+    stagings: each `stage_guarded_specs` call's specs, before and after.
+    """
 
     def __init__(self) -> None:
-        self.reads: list[str] = []
-        self.builds: list[str] = []
+        self.statements: list[str] = []
+        self.stagings: list[tuple[list[QuerySpec], list[QuerySpec]]] = []
+
+    def stage(self, specs: "list[QuerySpec]") -> "list[QuerySpec]":
+        """`stage_guarded_specs`, the specs before and after recorded."""
+        staged = stage_guarded_specs(specs)
+        self.stagings.append((list(specs), staged))
+        return staged
+
+    def staged(self) -> "list[QuerySpec]":
+        """Every staged spec, in staging order."""
+        return [spec for _, after in self.stagings for spec in after]
 
 
 @pytest.fixture
 def recorder(monkeypatch: pytest.MonkeyPatch) -> _Recorder:
-    """Record `StagingStore.reading`'s statements and `staging._build`'s
-    relations for the test's duration."""
+    """Record every statement `StagingStore.reading` runs under, every build
+    statement `staging._build` runs, and every `Emit.query_batches`
+    statement, for the test's duration."""
     record = _Recorder()
     reading = StagingStore.reading
     build = staging._build
+    query_batches = Emit.query_batches
 
     def recording_reading(
         self: StagingStore,
@@ -124,17 +143,24 @@ def recorder(monkeypatch: pytest.MonkeyPatch) -> _Recorder:
         sql: str,
         consumes: bool,
     ) -> "AbstractContextManager[None]":
-        record.reads.append(sql)
+        record.statements.append(sql)
         return reading(self, conn, sql, consumes)
 
     def recording_build(
         conn: "duckdb.DuckDBPyConnection", relation: "StagedRelation"
     ) -> None:
-        record.builds.append(relation.name)
+        record.statements.extend(relation.statements)
         build(conn, relation)
+
+    def recording_query_batches(
+        self: Emit, sql: str, parameters: tuple[object, ...], batch_rows: int
+    ) -> "Generator[list[tuple[object, ...]], None, None]":
+        record.statements.append(sql)
+        return query_batches(self, sql, parameters, batch_rows)
 
     monkeypatch.setattr(StagingStore, "reading", recording_reading)
     monkeypatch.setattr(staging, "_build", recording_build)
+    monkeypatch.setattr(Emit, "query_batches", recording_query_batches)
     return record
 
 
@@ -157,14 +183,24 @@ def _guarded_left(emit: "Emit") -> list[str]:
     ]
 
 
-def _assert_fact_query_ran_once(record: _Recorder, staged: "list[QuerySpec]") -> None:
-    """Each guarded relation was built once, and no statement read through the
-    store ran a guarded part's own SQL (the guard and the write read the
-    staged reference)."""
-    guarded = _guarded_names(staged)
-    assert guarded
-    assert all(record.builds.count(name) == 1 for name in guarded)
-    assert not any(_GUARDED_MARK in sql for sql in record.reads)
+def _assert_fact_query_ran_once(record: _Recorder) -> None:
+    """Each guarded part's own SQL (a spec's part before staging) appears in
+    exactly one recorded statement, its guarded relation's build: neither the
+    guard, nor a writer, nor an ask evaluated the fact query again."""
+    pairs = [
+        (part, relation)
+        for before, after in record.stagings
+        for plain, guarded in zip(before, after, strict=True)
+        if guarded is not plain
+        for part, relation in zip(
+            plain.parts, guarded.staged[len(plain.staged) :], strict=True
+        )
+    ]
+    assert pairs
+    for part, relation in pairs:
+        assert [sql for sql in record.statements if part in sql] == list(
+            relation.statements
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -249,17 +285,11 @@ def test_violation_refuses_before_any_output(
 
 
 def _export(
-    emit_dir: Path, out: Path, fmt: "Literal['csv', 'duckdb']"
-) -> "list[QuerySpec]":
-    """A full export of the recipe; the specs `stage_guarded_specs` staged."""
-    staged: list[QuerySpec] = []
-
-    def capture(specs: "list[QuerySpec]") -> "list[QuerySpec]":
-        staged.extend(stage_guarded_specs(specs))
-        return staged
-
+    emit_dir: Path, out: Path, fmt: "Literal['csv', 'duckdb']", record: _Recorder
+) -> None:
+    """A full export of the recipe, staged through `record`."""
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(engine, "stage_guarded_specs", capture)
+        patch.setattr(engine, "stage_guarded_specs", record.stage)
         with open_emit(emit_dir) as emit:
             export_dimensional(
                 emit,
@@ -272,8 +302,9 @@ def _export(
                 (),
             )
             assert _guarded_left(emit) == []
-            assert emit._staging.built.keys().isdisjoint(_guarded_names(staged))
-    return staged
+            assert emit._staging.built.keys().isdisjoint(
+                _guarded_names(record.staged())
+            )
 
 
 def _unstaged_export(
@@ -310,8 +341,8 @@ def test_csv_write_equals_unstaged(tmp_path: Path, recorder: _Recorder) -> None:
     emit_dir = _sliced_recipe_emit(tmp_path)
     (tmp_path / "staged").mkdir()
     (tmp_path / "unstaged").mkdir()
-    staged = _export(emit_dir, tmp_path / "staged", "csv")
-    _assert_fact_query_ran_once(recorder, staged)
+    _export(emit_dir, tmp_path / "staged", "csv", recorder)
+    _assert_fact_query_ran_once(recorder)
     _unstaged_export(emit_dir, tmp_path / "unstaged", "csv")
     written = sorted(p.name for p in (tmp_path / "staged").iterdir())
     assert written == sorted(p.name for p in (tmp_path / "unstaged").iterdir())
@@ -325,8 +356,8 @@ def test_duckdb_write_equals_unstaged(tmp_path: Path, recorder: _Recorder) -> No
     """A duckdb export over staged parts writes the unstaged export's rows in
     the same order, the fact query run once."""
     emit_dir = _sliced_recipe_emit(tmp_path)
-    staged = _export(emit_dir, tmp_path / "staged.duckdb", "duckdb")
-    _assert_fact_query_ran_once(recorder, staged)
+    _export(emit_dir, tmp_path / "staged.duckdb", "duckdb", recorder)
+    _assert_fact_query_ran_once(recorder)
     _unstaged_export(emit_dir, tmp_path / "unstaged.duckdb", "duckdb")
     assert _duckdb_tables(tmp_path / "staged.duckdb") == _duckdb_tables(
         tmp_path / "unstaged.duckdb"
@@ -367,14 +398,8 @@ def test_window_write_reads_staged_rows(tmp_path: Path, recorder: _Recorder) -> 
     """A window's write reads the staged parts: its files equal the unstaged
     window's, each guarded part built once."""
     emit_dir = _sliced_recipe_emit(tmp_path)
-    staged: list[QuerySpec] = []
-
-    def capture(specs: "list[QuerySpec]") -> "list[QuerySpec]":
-        staged.extend(stage_guarded_specs(specs))
-        return staged
-
-    _range_export(emit_dir, tmp_path / "staged", capture)
-    _assert_fact_query_ran_once(recorder, staged)
+    _range_export(emit_dir, tmp_path / "staged", recorder.stage)
+    _assert_fact_query_ran_once(recorder)
     _range_export(emit_dir, tmp_path / "unstaged", _identity)
     for path in (tmp_path / "staged").glob("*.csv"):
         assert path.read_bytes() == (tmp_path / "unstaged" / path.name).read_bytes()
@@ -385,17 +410,24 @@ def test_window_write_reads_staged_rows(tmp_path: Path, recorder: _Recorder) -> 
 # ---------------------------------------------------------------------------
 
 
-def test_shaped_ask_answers_the_staged_rows(tmp_path: Path) -> None:
-    """A shaped `window` ask answers each guarded table with the rows of its
-    direct compile, in order, and leaves no guarded relation registered."""
+def test_shaped_asks_answer_the_staged_rows(
+    tmp_path: Path, recorder: _Recorder
+) -> None:
+    """A shaped `window` and a shaped `state` ask each answer every guarded
+    table with the rows of its unstaged compile, in order, the fact query run
+    once and no guarded relation left registered."""
     emit_dir = _sliced_recipe_emit(tmp_path)
     config = _recipe_config()
     assert config.dimensional is not None
     with open_emit(emit_dir) as emit:
         anchor = _anchor_for(emit)
-        head = open_shaped_playback(emit, config, anchor, discard_notice_sink)
-        answer = {t.name: t.table for t in head.window(0, 3 * DAY)}
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(shaped, "stage_guarded_specs", recorder.stage)
+            head = open_shaped_playback(emit, config, anchor, discard_notice_sink)
+            windowed = {t.name: t.table for t in head.window(0, 3 * DAY)}
+            state = {t.name: t.table for t in head.state(3 * DAY)}
         assert _guarded_left(emit) == []
+        _assert_fact_query_ran_once(recorder)
         window = Window(index=None, start_ns=0, end_ns=3 * DAY, label="")
         direct = build_query_specs(
             emit,
@@ -407,7 +439,10 @@ def test_shaped_ask_answers_the_staged_rows(tmp_path: Path) -> None:
             tables=None,
         )
         for spec in direct:
-            assert answer[spec.table_name].equals(query_spec_arrow(emit, spec))
+            assert windowed[spec.table_name].equals(query_spec_arrow(emit, spec))
+        (_, (state_specs, _)) = recorder.stagings
+        for spec in state_specs:
+            assert state[spec.table_name].equals(query_spec_arrow(emit, spec))
 
 
 def test_store_bounded_over_many_asks(tmp_path: Path) -> None:

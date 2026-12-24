@@ -45,5 +45,5 @@ phases:
     status: complete
     name: "The DuckDB writers open under the reader's settings"
   9:
-    status: pending
+    status: complete
     name: "Cleanup"

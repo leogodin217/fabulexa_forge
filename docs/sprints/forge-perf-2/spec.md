@@ -251,13 +251,17 @@ landed.
 ```python
 # src/fabulexa_forge/exporters/date_dimension.py  (modified; phase 3 if kept)
 
-def stage_guarded_specs(emit: "Emit", specs: "Sequence[QuerySpec]") -> "list[QuerySpec]":
+def stage_guarded_specs(specs: "Sequence[QuerySpec]") -> "list[QuerySpec]":
     """Stage each part of every spec the range guard probes, and return the specs with those
-    parts replaced by `staged_reference(...)` of their single-read relation (the others
-    unchanged). `check_date_refs_in_range` and the writers then read the staged rows: the
-    fact query runs once, the guard still refuses before any write, and the rows written are
-    the staged rows in their staged order."""
+    parts replaced by `staged_reference(...)` of their single-read relation, carried in the
+    spec's `staged` (the others unchanged). Pure: the sites register the relations.
+    `check_date_refs_in_range` then probes the staged rows and the writers or the asks read
+    them: the fact query runs once, the guard still refuses before any write, and the rows
+    written are the staged rows in their staged order."""
 ```
+
+Adapted per amendment 1: the landed signature takes no emit (the sites register what the
+returned specs carry, `register_spec_staging`).
 
 ## Phases
 
@@ -305,7 +309,7 @@ stdout, stderr and exit identical on the four clean emits and three corrupted bu
 | Action | File |
 |---|---|
 | Modify | `src/fabulexa_forge/reader/conformance.py` |
-| Create | `tests/reader/test_conformance_sql_compare.py` (C6/C22: every DuckDB type, a DOUBLE left to the codec, a failing row's message unchanged) |
+| Create | `tests/reader/test_conformance_sql_compare.py` (C6/C17: every DuckDB type, a DOUBLE left to the codec, a failing row's message unchanged) |
 
 Prototype: `~/.cache/forge-perf-plan/prototypes/validate.patch`.
 
@@ -514,10 +518,11 @@ Tonight's nightly runs on main 0d7aa9dc, i.e. this plan's baseline: its figures 
 
 | File | Change |
 |---|---|
-| `src/fabulexa_forge/exporters/date_dimension.py`, `incremental/driver.py` | guarded parts staged once (3) |
-| `src/fabulexa_forge/reader/conformance.py` | one catalog snapshot; C6/C22 compare in SQL (4) |
-| `src/fabulexa_forge/exporters/base/engine.py`, `renders.py` | total copy order only where copied (5) |
+| `src/fabulexa_forge/exporters/date_dimension.py`, `incremental/driver.py`, `reader/staging.py`, `reader/emit.py` | guarded parts staged once (3) |
+| `src/fabulexa_forge/reader/conformance.py` | one catalog snapshot; C6/C17 compare in SQL (C22 already compared in SQL on a0ee43a1) (4) |
+| `src/fabulexa_forge/exporters/base/engine.py`, `renders.py`, `playback/snapshot.py`, `exporters/streaming/engine.py` | total copy order only where copied (5) |
 | `src/fabulexa_forge/corrupters/engine.py`, `base_writer.py`, `state.py` | drop kept tables; write without the Arrow copy; allocator thresholds (6) |
-| `src/fabulexa_forge/writers/csv.py`, `reader/carriage.py` | streamed batches, direct write, Arrow rendering (7) |
-| `src/fabulexa_forge/writers/duckdb.py`, `incremental/cursor.py` | `connect_configured` (8) |
+| `src/fabulexa_forge/writers/csv.py`, `reader/carriage.py`, `reader/emit.py` | streamed batches, direct write, Arrow rendering (7) |
+| `src/fabulexa_forge/writers/duckdb.py`, `incremental/cursor.py`, `reader/__init__.py`, `corrupters/state.py`, `corrupters/base_writer.py`, docs | `connect_configured` (8) |
+| `src/fabulexa_forge/reader/conformance.py`, `reader/staging.py`, `derivations/truncated_tape.py`, `exporters/date_dimension.py` | C12's engine-kind role clause; one `create_temp_table_from` for both staged builds (9) |
 | tests | as each phase's table |

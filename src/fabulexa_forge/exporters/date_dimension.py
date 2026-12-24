@@ -22,7 +22,11 @@ from fabulexa_forge.exporters.query_spec import (
     TableShape,
     register_spec_staging,
 )
-from fabulexa_forge.reader.staging import staged_reference, staged_relation
+from fabulexa_forge.reader.staging import (
+    create_temp_table_from,
+    staged_reference,
+    staged_relation,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -189,16 +193,10 @@ def _guarded_part_relation(table_name: str, index: int, part: str) -> "StagedRel
     """
     label = f"/* range-guarded table {table_name.encode().hex()} part {index} */"
     return staged_relation(
-        partial(_guarded_part_statements, f"{label} {part}"),
+        partial(create_temp_table_from, f"{label} {part}"),
         horizon=None,
         single_read=True,
     )
-
-
-def _guarded_part_statements(select: str, name: str) -> tuple[str, ...]:
-    """A guarded part's one build statement: `CREATE TEMP TABLE <name> AS
-    <select>`."""
-    return (f"CREATE TEMP TABLE {name} AS {select}",)
 
 
 def _stage_guarded(spec: QuerySpec) -> QuerySpec:

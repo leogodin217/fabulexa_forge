@@ -101,6 +101,13 @@ def staged_relation(
     )
 
 
+def create_temp_table_from(select: str, quoted_name: str) -> tuple[str, ...]:
+    """The one statement staging `select` as the temp table `quoted_name`
+    (`CREATE TEMP TABLE <quoted_name> AS <select>`): `staged_relation`'s
+    `statements_of`, given `select` (`functools.partial`)."""
+    return (f"CREATE TEMP TABLE {quoted_name} AS {select}",)
+
+
 def staged_reference(relation: StagedRelation) -> str:
     """`SELECT * FROM temp."<name>"` — the replacing SELECT a compile uses in
     place of the relation's recipe."""

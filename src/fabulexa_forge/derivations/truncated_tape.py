@@ -55,6 +55,7 @@ from fabulexa_forge.reader.sidecar import Sidecar
 from fabulexa_forge.reader.slice_only import is_slice_only
 from fabulexa_forge.reader.staging import (
     StagedRelation,
+    create_temp_table_from,
     staged_reference,
     staged_relation,
 )
@@ -648,7 +649,7 @@ def open_truncated_tape(
     for table in sidecar.tables():
         relation = staged_relation(
             partial(
-                _create_from,
+                create_temp_table_from,
                 _truncated_relation_sql(sidecar, fork_path, table, at_sim_time),
             ),
             at_sim_time,
@@ -683,8 +684,3 @@ def _truncated_relation_sql(
     return build_truncated_membership_sql(
         sidecar, fork_path, table.record_kind, table.property, at_sim_time
     )
-
-
-def _create_from(recipe: str, quoted_name: str) -> tuple[str, ...]:
-    """The one statement staging `recipe` as the temp table `quoted_name`."""
-    return (f"CREATE TEMP TABLE {quoted_name} AS {recipe}",)
