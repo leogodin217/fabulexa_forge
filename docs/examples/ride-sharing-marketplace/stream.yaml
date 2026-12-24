@@ -63,9 +63,8 @@
 #   nobody waits and both are at 1.0, so the pulls show every surge. Three zones: the laggable
 #   dimension strip.
 # - marketplace.match: rider_id and driver_id, the two sides of the match
-#   (with rider_id_kind and driver_id_kind beside them: each side is an
-#   any-kind reference, so its kind rides along; rider and driver on every
-#   event). A match is `c` when it is made and `d` when it is released; it
+#   (the requester is always a rider and the counterpart a driver, so no kind
+#   field rides beside either). A match is `c` when it is made and `d` when it is released; it
 #   never changes in between.
 #
 # Change scope: the rider and driver strips leave out each lifecycle's state
@@ -129,5 +128,5 @@ streams:
     properties: [requester, counterpart]
     rename:
       record_index: match_id
-      requester: rider_id
-      counterpart: driver_id
+      requester: {id: rider_id, kind: false}
+      counterpart: {id: driver_id, kind: false}
