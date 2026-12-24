@@ -1116,16 +1116,18 @@ before you rely on it.
   built from `origin_number` (a rider's trip number) is the learner's
   `ROW_NUMBER()`, not a column. The rule and its reason:
   `docs/architecture/origin-columns.md`.
-- **A length of time ships in whole units.** A nanosecond column that holds a span
-  (an invoice's `prop__terms`, a queue waiter's `elem__acquired_delay`) takes
-  `derived: {duration: {from: elem__acquired_delay, unit: minutes}}` (`days`, `hours`
-  or `minutes`), and a name that says the unit (`acquired_delay_minutes`).
-  `timestamp` would misread it as a sim time, and `elapsed` measures between two
-  correlated rows, never one column. A value that is not whole units refuses the
-  export (in a corrupted bundle it is NULL, with a notice), so check the values first and pick a smaller unit. If none fits, ship it
-  `from:` as the BIGINT and give the unit in the column's `description`. Source tables
-  and streams take `render: {<column>: {duration: days}}`; base takes none. The pattern
-  is `examples/recipes/derived-duration/config.yaml`.
+- **A length of time ships in whole units.** A nanosecond column that holds a span (an
+  invoice's `prop__terms`) takes
+  `derived: {duration: {from: prop__terms, unit: days}}` (`days`, `hours` or
+  `minutes`), and a name that says the unit (`terms_days`). `timestamp` would misread
+  it as a sim time, and `elapsed` measures between two correlated rows, never one
+  column. A value that is not whole units refuses the export (in a corrupted bundle it
+  is NULL, with a notice), so check the values first and pick a smaller unit. If none
+  fits (nhs's `elem__acquired_delay` is not whole minutes), ship it `from:` as the
+  BIGINT, with the unit in its name (`acquired_delay_ns`) and in the column's
+  `description`. Source tables and streams take
+  `render: {<column>: {duration: days}}`; base takes none. The pattern is
+  `examples/recipes/derived-duration/config.yaml`.
 - **A yes/no text ships as BOOLEAN**: `derived: {bool_parse: {from: prop__back_ordered,
   texts: {true: "yes", false: "no"}}}`; in source and streams
   `render: {<column>: {bool_parse: {true: "yes", false: "no"}}}`. Quote the texts. The

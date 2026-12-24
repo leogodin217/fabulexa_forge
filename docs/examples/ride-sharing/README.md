@@ -17,9 +17,17 @@ header is the world's census and its tables are the lesson.
 
 Every command reads one emit (`run.duckdb` + `base.json`, with `ATLAS.md`
 beside them) from `docs/examples/ride-sharing/bundle`. The bundle is not
-committed. Build it with the simulation repo's
-`tools/regen_example_bundles.sh ride-sharing`, or point the commands at any
-ride-sharing emit.
+committed. Download the published pack and put its bundle there, from the
+repo root:
+
+```bash
+uv run fabulexa-forge datasets get ride-sharing --dir out/ride-sharing
+mv out/ride-sharing/bundle docs/examples/ride-sharing/bundle
+```
+
+The pack also holds the warehouse, app database, answer key and live feed
+configs, and `get` prints commands that run on it where it is. `demo.yaml`
+and this README stay in the repository.
 
 ## The configs
 

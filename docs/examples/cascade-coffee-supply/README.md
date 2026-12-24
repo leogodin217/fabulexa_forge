@@ -17,9 +17,16 @@ funnel, order to cash, dispatch.
 
 Every command reads one emit (`run.duckdb` + `base.json`) from
 `docs/examples/cascade-coffee-supply/bundle`. The bundle is not committed. It is
-the published copy of the world's one pinned run, not a run of your own: point
-the commands at it. It has no `ATLAS.md`, on purpose: an atlas would name what
-the lessons ask you to find.
+the published copy of the world's one pinned run, not a run of your own. Download
+the pack and put its bundle there, from the repo root:
+
+```bash
+uv run fabulexa-forge datasets get cascade-coffee-supply --dir out/cascade-coffee-supply
+mv out/cascade-coffee-supply/bundle docs/examples/cascade-coffee-supply/bundle
+```
+
+It has no `ATLAS.md`, on purpose: an atlas would name what the lessons ask you to
+find.
 
 ## The configs
 

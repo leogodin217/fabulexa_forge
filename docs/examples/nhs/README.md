@@ -28,8 +28,16 @@ older nhs warehouse's 31 table names onto this one.
 
 Every command reads one emit (`run.duckdb` + `base.json`, with `ATLAS.md`
 beside them) from `docs/examples/nhs/bundle`. The bundle is not committed.
-Build it with the simulation repo's `tools/regen_example_bundles.sh nhs`, or
-point the commands at any nhs emit.
+Download the published pack and put its bundle there, from the repo root:
+
+```bash
+uv run fabulexa-forge datasets get nhs --dir out/nhs
+mv out/nhs/bundle docs/examples/nhs/bundle
+```
+
+The pack also holds the warehouse, app database, answer key and live feed
+configs, and `get` prints commands that run on it where it is. `demo.yaml`,
+`corrupt.yaml` and this README stay in the repository.
 
 ## The configs
 
