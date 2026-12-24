@@ -417,6 +417,15 @@ base:
         prop__booking__retiring: closing_to_new_patients
         prop__main_specialty: main_specialty
       descriptions: &diary_descriptions
+        prop__booking__slot_interval: >-
+          Working time from one slot in the diary to the next, in nanoseconds;
+          the app database has it in minutes.
+        prop__booking__horizon: >-
+          How much working time ahead the diary can be booked, in nanoseconds;
+          the app database has it in days.
+        prop__booking__min_lead: >-
+          The shortest notice a booking needs, as working time in nanoseconds;
+          empty when the diary asks for none.
         prop__booking__retiring: >-
           Whether the diary takes no new bookings while those already in it are
           kept.

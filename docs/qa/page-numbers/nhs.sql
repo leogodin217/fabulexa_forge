@@ -394,6 +394,15 @@ SELECT count(*), bool_and(opening_at > (SELECT max(occurred_at) FROM source.clin
 FROM dimensional.fact_booking WHERE status = 'confirmed';
 
 -- @ README.md
+-- > `slot_interval_ns` is `slot_interval_minutes` times {}, and `booking_horizon_ns` is
+--   `booking_horizon_days` times {}
+SELECT any_value(b.slot_interval_ns / s.slot_interval_minutes),
+  any_value(b.booking_horizon_ns / s.booking_horizon_days)
+FROM base.outpatient_clinics b JOIN source.outpatient_clinics s
+  ON s.id = b.outpatient_clinic_key AND b.slot_interval_ns = s.slot_interval_minutes * 60000000000
+    AND b.booking_horizon_ns = s.booking_horizon_days * 86400000000000;
+
+-- @ README.md
 -- > On the live feed, {an `nhs.ward` update says a bed was taken, or some freed},
 --   not by whom
 SELECT bool_and((after ->> 'occupied_beds')::INT = before_beds + 1
@@ -1015,11 +1024,11 @@ SELECT
   (SELECT count(*) = (SELECT count(*) FROM admission_waits) AND bool_and(s.assigned_at > w.left_at) FROM admission_waits w
     JOIN dimensional.fact_ward_stay s USING (patient_id)
     WHERE s.assigned_at BETWEEN w.left_at AND w.left_at + INTERVAL 1 DAY),
-  (SELECT bool_and(abs(epoch(s.assigned_at - w.left_at) / 60 - w.acquired_delay / 60e9) < 0.001)
+  (SELECT bool_and(abs(epoch(s.assigned_at - w.left_at) / 60 - w.acquired_delay_ns / 60e9) < 0.001)
     FROM admission_waits w JOIN dimensional.fact_ward_stay s USING (patient_id)
     WHERE s.assigned_at BETWEEN w.left_at AND w.left_at + INTERVAL 1 DAY),
-  avg(acquired_delay) FILTER (WHERE allocation_reason = 'inpatient_admission') / 60e9,
-  max(acquired_delay) FILTER (WHERE allocation_reason <> 'inpatient_admission')
+  avg(acquired_delay_ns) FILTER (WHERE allocation_reason = 'inpatient_admission') / 60e9,
+  max(acquired_delay_ns) FILTER (WHERE allocation_reason <> 'inpatient_admission')
 FROM dimensional.fact_specialty_queue_wait;
 
 -- @ README-overlay.md
@@ -1790,11 +1799,11 @@ FROM source.specialty_queue_waits;
 -- @ dimensional.yaml
 -- > {How long the patient waited on after getting the consultant or the bed, before care went ahead,
 --   in nanoseconds: divide by 60e9 for minutes}. {} for a bed and for an operation.
-SELECT (SELECT bool_and(abs(epoch(s.assigned_at - w.left_at) - w.acquired_delay / 60e9 * 60) < 0.001)
+SELECT (SELECT bool_and(abs(epoch(s.assigned_at - w.left_at) - w.acquired_delay_ns / 60e9 * 60) < 0.001)
     FROM dimensional.fact_specialty_queue_wait w JOIN dimensional.fact_ward_stay s
       ON s.patient_id = w.patient_id AND s.assigned_at BETWEEN w.left_at AND w.left_at + INTERVAL 1 DAY
     WHERE w.allocation_reason = 'inpatient_admission'),
-  max(acquired_delay)
+  max(acquired_delay_ns)
 FROM dimensional.fact_specialty_queue_wait WHERE allocation_reason IN ('ward_bed', 'operation');
 
 -- @ dimensional.yaml

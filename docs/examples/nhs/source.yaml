@@ -99,11 +99,11 @@
 # - theatres, diagnostic_tests, procedures, medications: catalogues, default
 #   columns; entity_code is each one's trust code.
 # - outpatient_clinics, cancer_clinics, operating_lists: one diary per
-#   specialty. The booking__ settings are the diary's: slot interval and
-#   horizon in nanoseconds, the allocation discipline, and next_opening_at (the
+#   specialty. The booking__ settings are the diary's: slot interval in
+#   minutes, horizon in days, the allocation discipline, and next_opening_at (the
 #   booking cursor, which moves once per booking, and once more on each
 #   diary when respiratory medicine's extra sessions begin: the audit log
-#   holds each move). working_window and min_lead_ns are NULL on every row (24/7
+#   holds each move). working_window and min_lead_days are NULL on every row (24/7
 #   diaries, no minimum lead): faithful, not filled.
 # - specialty_queues: one per consultant specialty (7, obstetrics'
 #   501 among them) and one per ward specialty (5); waiting_for says which (consultant or ward), main_specialty
@@ -156,7 +156,8 @@
 #   (specialty 340). allocation_reason is the step the promotion resumes, the same
 #   value as the assignment or stay it becomes; acquired_delay_ns is the
 #   delay the step adds after the grant (nonzero on the 23 admission waits,
-#   24 to 98 minutes). Dropped: the waiter's kind (patient on every row),
+#   24 to 98 minutes). It stays in nanoseconds: none of the 23 is a whole
+#   number of minutes, and a `duration` never rounds. Dropped: the waiter's kind (patient on every row),
 #   the element's own enqueued_at (equal on every row to the join instant,
 #   which ships as enqueued_at), requested_count (1 on every row), eligible and
 #   on_preempted_rule (NULL on every row).
@@ -363,19 +364,29 @@ source:
     - name: outpatient_clinics
       kind: outpatient_clinic
       rename: &diary_rename
-        prop__booking__slot_interval: slot_interval_ns
-        prop__booking__horizon: booking_horizon_ns
-        prop__booking__min_lead: min_lead_ns
+        prop__booking__slot_interval: slot_interval_minutes
+        prop__booking__horizon: booking_horizon_days
+        prop__booking__min_lead: min_lead_days
         prop__booking__discipline: booking_discipline
         prop__booking__window: working_window
         prop__booking__next_opening: next_opening_at
         prop__booking__retiring: closing_to_new_patients
       render: &diary_render
+        prop__booking__slot_interval: {duration: minutes}
+        prop__booking__horizon: {duration: days}
+        prop__booking__min_lead: {duration: days}
         prop__booking__next_opening: {instant: timestamp}
       description: >-
         One specialty's outpatient clinic diary, the book routine referrals
         are booked into.
       descriptions: &diary_descriptions
+        prop__booking__slot_interval: >-
+          Minutes of working time from one slot in the diary to the next.
+        prop__booking__horizon: >-
+          How many days of working time ahead the diary can be booked.
+        prop__booking__min_lead: >-
+          The shortest notice a booking needs, in days of working time; empty
+          when the diary asks for none.
         prop__booking__retiring: >-
           Whether the diary takes no new bookings while those already in it are
           kept.
@@ -626,9 +637,9 @@ source:
           capacity__queue: specialty_queue_id
       - kind: outpatient_clinic
         rename: &diary_audit_rename
-          booking__slot_interval: slot_interval_ns
-          booking__horizon: booking_horizon_ns
-          booking__min_lead: min_lead_ns
+          booking__slot_interval: slot_interval_minutes
+          booking__horizon: booking_horizon_days
+          booking__min_lead: min_lead_days
           booking__discipline: booking_discipline
           booking__window: working_window
           booking__next_opening: next_opening_at

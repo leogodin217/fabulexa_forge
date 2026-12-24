@@ -46,7 +46,7 @@
 #   scope: it never changes at an instant nothing else on the patient changes,
 #   so ignoring it would drop no event.
 # - nhs.appointment: who (patient_id), which diary (book_id, joining the source
-#   table book_id_kind names: outpatient_clinic, cancer_clinic or
+#   table book_type names: outpatient_clinic, cancer_clinic or
 #   operating_list), requested_at, appointment_at and status (confirmed,
 #   attended, no_show). The `u` events are the status changes. rebooked_from and
 #   rebooked_to are NULL on every row and are not projected.
@@ -68,9 +68,10 @@
 #   context (on every row only {"stage": ...}, the pathway state nhs.patient
 #   already carries).
 #
-# An any-kind reference `<r>` publishes `<r>` and `<r>_kind`: patient_id_kind is
-# 'patient' on every event (the subject of every booking and decision is a
-# patient), and book_id_kind is the diary's table word.
+# Two references could name more than one kind of record by their grammar. The
+# subject of a booking or a decision is always a patient, so patient_id has no
+# kind field beside it. A booking's supply is one of three diaries, so book_id
+# has book_type, the source table's column, with the diary's table word.
 #
 # Not streamed, and why (the init proposal streams fifteen kinds):
 #   - The three clinic books' next_opening drift (outpatient_clinic 5,370,
@@ -165,8 +166,8 @@ streams:
     properties: [subject, supply, requested_at, opening_at, status]
     rename:
       record_index: appointment_id
-      subject: patient_id
-      supply: book_id
+      subject: {id: patient_id, kind: false}
+      supply: {id: book_id, kind: book_type}
       opening_at: appointment_at
     render:
       requested_at: {instant: timestamp}
@@ -204,7 +205,7 @@ streams:
     properties: [subject, lifecycle, run, decision_type]
     rename:
       record_index: event_id
-      subject: patient_id
+      subject: {id: patient_id, kind: false}
       lifecycle: pathway
       run: pathway_number
       decision_type: event_type

@@ -434,7 +434,7 @@ Result:
 Specialty 300's consultants make 33 of the waits: 23 admitted patients
 waiting to be triaged in (a median 24.2 hours, the longest 94.4) and 10 on
 the day of surgery (median 62.0, longest 92.0). The 9 bed waits are all on
-specialty 340's wards (median 30.8 hours). `fact_specialty_queue_wait.acquired_delay`
+specialty 340's wards (median 30.8 hours). `fact_specialty_queue_wait.acquired_delay_ns`
 is how much longer the patient waited once the consultant or the bed was
 theirs, in nanoseconds (BIGINT; divide by 60e9 for minutes): 46.1 minutes on
 average on the admission waits, 0 on the others.

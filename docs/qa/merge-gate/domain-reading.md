@@ -135,7 +135,7 @@ Moved since 2026-12-22: the emit's rows (composite #221), as in dimensional. No 
 3. **Flags.** All explained.
    - `deactivated_at` is 100 % NULL on consultants and on every catalogue, diary, ward and queue: fixed records that are never deactivated.
    - patients.deactivated_at is 99.5 % NULL: 76 patients died in hospital (the stream's 76 deletes), out of 15,359.
-   - min_lead_ns and working_window are 100 % NULL on the three diaries: the census carries no value for either on any diary, and source ships the NULL as it is.
+   - min_lead_days and working_window are 100 % NULL on the three diaries: the census carries no value for either on any diary, and source ships the NULL as it is.
    - The eight `state__<pathway>` columns are 57.2–87.9 % NULL: the current state is NULL until that lifecycle starts.
    - clinical_event_resources has 21,844 rows over 18,798 events, because an admission binds several drugs.
    - consultant_assignments has 13,130 holds over 33 consultants, ward_stays 2,843 over 10 wards and specialty_queue_waits 42 over 2 queues, as in the warehouse.
@@ -152,7 +152,7 @@ Moved since 2026-12-22: the emit's rows (composite #221), as in dimensional. No 
 3. **Flags.** All explained.
    - `deactivated_at` is 100 % NULL on everything except patients (76 deaths, 99.5 %): appointments and clinical_events are never deactivated, and neither is any fixed record.
    - rebooked_from_key, rebooked_to, rebooked_to_kind and rebooked_to_key are 100 % NULL on appointments: no booking was rebooked (the source header: rebooked_from and rebooked_to NULL on every row, because no diary cut its supply). Each diary's supply_modulations does hold 1 row now, respiratory medicine's extra sessions, but that change adds supply and moves no booking.
-   - The min_lead_ns, working_window and patients `state__` flags are the same as in source.
+   - The min_lead_ns (min_lead_days in source), working_window and patients `state__` flags are the same as in source.
 4. **Empty tables.** engine__pairing 0 rows (census records__engine__pairing 0: the world declares no match) and engine__waiter 0 rows (census records__engine__waiter 0: no booking demand ever went unmet). Both are allowlisted in `expected-empty.yaml` with these census lines.
 
 ## nhs / stream

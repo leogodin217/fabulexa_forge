@@ -26,7 +26,7 @@
 ## Signatures
 
 - cancer_clinics.deactivated_at: 100 % NULL
-- cancer_clinics.min_lead_ns: 100 % NULL
+- cancer_clinics.min_lead_days: 100 % NULL
 - cancer_clinics.working_window: 100 % NULL
 - clinical_event_resources: 21844 rows over 18798 distinct event_id
 - clinical_events: 119760 rows over 119757 distinct id
@@ -35,10 +35,10 @@
 - diagnostic_tests.deactivated_at: 100 % NULL
 - medications.deactivated_at: 100 % NULL
 - operating_lists.deactivated_at: 100 % NULL
-- operating_lists.min_lead_ns: 100 % NULL
+- operating_lists.min_lead_days: 100 % NULL
 - operating_lists.working_window: 100 % NULL
 - outpatient_clinics.deactivated_at: 100 % NULL
-- outpatient_clinics.min_lead_ns: 100 % NULL
+- outpatient_clinics.min_lead_days: 100 % NULL
 - outpatient_clinics.working_window: 100 % NULL
 - patients.deactivated_at: 99.5 % NULL
 - patients.ed_attendance_status: 57.2 % NULL
@@ -61,7 +61,7 @@
 ### cancer_clinics
 
 - deactivated_at (TIMESTAMP): 100.0 %
-- min_lead_ns (BIGINT): 100.0 %
+- min_lead_days (BIGINT): 100.0 %
 - working_window (VARCHAR): 100.0 %
 
 ### consultants
@@ -79,13 +79,13 @@
 ### operating_lists
 
 - deactivated_at (TIMESTAMP): 100.0 %
-- min_lead_ns (BIGINT): 100.0 %
+- min_lead_days (BIGINT): 100.0 %
 - working_window (VARCHAR): 100.0 %
 
 ### outpatient_clinics
 
 - deactivated_at (TIMESTAMP): 100.0 %
-- min_lead_ns (BIGINT): 100.0 %
+- min_lead_days (BIGINT): 100.0 %
 - working_window (VARCHAR): 100.0 %
 
 ### patients
