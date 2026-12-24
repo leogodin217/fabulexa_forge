@@ -137,7 +137,10 @@ dimensional:
       role: dim
       scd: type1
       description: >-
-        One workstation of the bulk-provisioned fleet.
+        One workstation of the bulk-provisioned fleet, a part of dim_host: the
+        104 machines that are not managed by hand. The 17 that are (ten
+        workstations, the service boxes and the external hosts) are in
+        dim_host alone.
       source:
         grain: records
         kind: host
@@ -291,8 +294,8 @@ dimensional:
             Event category; one of connection_attempt, firewall_decision,
             account_presented, auth_failure, session_established.
             account_presented is the account the host picked for the session,
-            logged before the firewall decision, so a denied connection has
-            one too: count sign-in attempts as auth_failure plus
+            logged before the firewall decision, so nearly every denied
+            connection has one too: count sign-in attempts as auth_failure plus
             session_established.
         - name: src_host_id
           fk:
@@ -304,12 +307,12 @@ dimensional:
         - name: session_type
           from: prop__lifecycle
           description: >-
-            The session lifecycle the event belongs to (session_developer,
+            The kind of session the event belongs to (session_developer,
             weekend_kiosk, approach_burst, ...).
         - name: session_number
           from: prop__run
           description: >-
-            The host's run count of that session type; (src_host_id,
+            Which session of that type it is for the host, from 1; (src_host_id,
             session_type, session_number) identifies one session.
         - name: dst_server_id
           fk:

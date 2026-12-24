@@ -11,8 +11,9 @@ with two pulls on their own signups and log-ons.
 Six configs read the same data. The warehouse (`dimensional.yaml`) holds the
 matches and every timeline that explains them; the app database
 (`source.yaml`) and the live feed (`stream.yaml`) speak the platform's words
-(`riders`, `drivers`, `zones`, `matches`); the answer key (`base.yaml`) hides
-nothing; `corrupt.yaml` breaks the data the way a real platform's arrives.
+(`riders`, `drivers`, `zones`, `matches`); the answer key (`base.yaml`) adds
+the columns they leave out; `corrupt.yaml` breaks the data the way a real
+platform's arrives.
 Open `dimensional.yaml` first: its header is the world's census and its
 tables are the lesson.
 
@@ -30,7 +31,7 @@ commands at any ride-sharing-marketplace emit.
 |---|---|---|
 | `dimensional.yaml` | The analytics star: `dim_rider`, `dim_driver`, `dim_zone` (with each zone's shares), `dim_date`, `fact_match`, the two state histories (`fact_rider_state_history`, `fact_driver_state_history`), where each driver was (`fact_driver_zone`), the two surge signals (`fact_zone_demand_pressure`, `fact_zone_supply_pressure`), the surge's two pulls (`fact_zone_rider_pull`, `fact_zone_driver_pull`) and `fact_rider_loyalty` | Wait and match success by zone and hour, surge and its response, supply deserts and where their drivers go, loyalty churn |
 | `source.yaml` | The platform's app database: `riders`, `drivers`, `zones`, `matches` and the `versions` audit log | The state tables show each row as it stood at the end of the data; every timeline is in the audit log |
-| `base.yaml` | The answer key: one table per kind, every column but `origin` and `origin_number`, the same ids as `source.yaml` (`riders`, `drivers`, `zones`, `matches`, and the empty `engine__decision`) | Checking a student's answer row by row |
+| `base.yaml` | The answer key: one table per kind, every column of the same table in `source.yaml` but `updated_at`, and more, the same ids (`riders`, `drivers`, `zones`, `matches`, and the empty `engine__decision`) | Checking a student's answer row by row |
 | `stream.yaml` | The live feed: `marketplace.rider`, `marketplace.driver`, `marketplace.zone` and `marketplace.match` | The app database going live, in the same words |
 | `demo.yaml` | The mixer preset beside `stream.yaml` | Demand against supply against the surge signal, live |
 | `corrupt.yaml` | Missing rider data, double-recorded matches, a telemetry outage | Finding the defects clean data never has |
@@ -166,9 +167,9 @@ same curve), each 1.0 when neutral. `fact_zone_demand_pressure` and
 `fact_zone_supply_pressure` hold one row per interval a value held. Read the
 one against the other: where demand pressure outruns supply pressure, waiting
 riders outnumber free drivers and the zone surges.
-Both values are text (the history's), so cast them. An interval still open at
-the end of the data has no `exited_at`; the queries here count it up to that
-instant, 2026-02-08:
+Both values are numbers already, so the casts below change nothing. An
+interval still open at the end of the data has no `exited_at`; the queries
+here count it up to that instant, 2026-02-08:
 
 ```sql
 -- on the dimensional.yaml export
@@ -199,11 +200,11 @@ Result:
 
 The zone that surges most is the zone that matches least: Riverside's riders
 outrun its drivers more than three times as long as Downtown's. That is not
-all of the surge. A zone with no free driver surges too, whether anybody
-waits or not, and there both pressures read 1.0: the pulls below are lifted
-53 hours in Downtown, 115 in Midtown and 139 in Riverside, about three to four times
-the hours the pressures show. The pressures say why a zone surges; the pulls
-say when.
+all of the surge. A zone with no free driver surges even when nobody waits,
+and then both pressures read 1.0: the pulls below are lifted 53 hours in
+Downtown, 115 in Midtown and 139 in Riverside, about three to four times the
+hours the pressures show. The pressures say why a zone surges; the pulls say
+when.
 
 The market answers. Each zone makes its own riders and drivers at its share
 of the city's rates (`dim_zone.rider_share`, `dim_zone.driver_share`), and
@@ -291,10 +292,10 @@ the driver's `dim_driver.base_zone_id`).
 Every request that resolves ends in `idle`, whatever its outcome (two are
 still in flight at the end of the data): a completed ride goes through
 `completed` (the band may climb a tier), a bad outcome through `penalty` (the
-band drops a tier). From `idle` the rider rides again (a new `requesting`
-row) or stays idle, and the band it holds keys the chance.
-An idle row still open at the end of the data is a rider that has not come
-back:
+band drops a tier, unless it is still `new`). From `idle` the rider rides
+again (a new `requesting` row) or stays idle, and the band it holds keys the
+chance. An idle row still open at the end of the data is a rider that has not
+come back:
 
 ```sql
 -- on the dimensional.yaml export
@@ -321,9 +322,9 @@ Result:
 | new | 4,333 | 2,359 | 54.4 |
 | silver | 1,617 | 1,234 | 76.3 |
 
-A bad outcome costs twice: the ride, and a tier of the band that brings the
-rider back. No rider is ever deactivated; a rider who stops riding simply
-stays `idle`.
+A bad outcome costs a silver or gold rider twice: the ride, and a tier of the
+band that brings the rider back. A `new` rider has no tier to lose. No rider
+is ever deactivated; a rider who stops riding simply stays `idle`.
 
 ## The traps
 

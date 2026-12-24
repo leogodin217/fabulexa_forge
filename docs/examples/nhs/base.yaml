@@ -30,8 +30,8 @@
 # Census (trunk, row_census):
 #   records__patient             15,359  76 deactivated (died in hospital)
 #   records__consultant              33  5 in each of 110, 180, 300, 301, 320
-#                                        and 340, 3 in obstetrics and
-#                                        gynaecology (501); each references
+#                                        and 340, 3 in obstetrics
+#                                        (501); each references
 #                                        its specialty's consultant queue
 #   records__ward                    10  2 per ward specialty (110, 300, 301,
 #                                        320, 340), 75 beds; capacity equals
@@ -228,28 +228,66 @@ base:
           The patient's trust number (PAT_0000001); every patient_id joins
           it, here and in the source extract.
         created_sim_time: Time the patient arrived.
+        prop__state__patient_intake: >-
+          Where the patient stands in their routing at the front door,
+          or how the last one ended.
+        prop__run__patient_intake: How many times the patient has started routing at the front door.
+        prop__state__ed_attendance: >-
+          Where the patient stands in A&E, or how the last
+          one ended; NULL if they never had one.
+        prop__run__ed_attendance: How many times the patient has started A&E.
+        prop__state__inpatient_spell: >-
+          Where the patient stands in an inpatient spell, or how the last
+          one ended; NULL if they never had one.
+        prop__run__inpatient_spell: How many times the patient has started an inpatient spell.
+        prop__state__outpatient_pathway: >-
+          Where the patient stands in the outpatient pathway, or how the last
+          one ended; NULL if they never had one.
+        prop__run__outpatient_pathway: How many times the patient has started the outpatient pathway.
+        prop__state__diagnostic_request: >-
+          Where the patient stands in a diagnostic request, or how the last
+          one ended; NULL if they never had one.
+        prop__run__diagnostic_request: How many times the patient has started a diagnostic request.
+        prop__state__cancer_pathway: >-
+          Where the patient stands in the suspected-cancer pathway, or how the last
+          one ended; NULL if they never had one.
+        prop__run__cancer_pathway: How many times the patient has started the suspected-cancer pathway.
+        prop__state__surgical_pathway: >-
+          Where the patient stands in the elective surgery pathway, or how the last
+          one ended; NULL if they never had one.
+        prop__run__surgical_pathway: How many times the patient has started the elective surgery pathway.
+        prop__state__post_discharge_followup: >-
+          Where the patient stands in follow-up after discharge, or how the last
+          one ended; NULL if they never had one.
+        prop__run__post_discharge_followup: How many times the patient has started follow-up after discharge.
+        prop__state__fft_survey: >-
+          Where the patient stands in the Friends and Family Test, or how the last
+          one ended; NULL if they never had one.
+        prop__run__fft_survey: How many times the patient has started the Friends and Family Test.
         prop__admission_disposition: >-
           Pre-rolled at arrival: where an A&E attendance sends the patient.
           Ground truth the extract and the warehouse leave out.
         prop__diagnostic_required: >-
-          Pre-rolled at arrival: whether an inpatient spell orders a test.
+          Pre-rolled at arrival: whether an A&E attendance orders a test.
           Ground truth the extract and the warehouse leave out.
         prop__outpatient_diagnostic_required: >-
           Pre-rolled at arrival: whether an outpatient referral orders a
           test. Ground truth the extract and the warehouse leave out.
         prop__diagnostic_test_type: >-
-          Pre-rolled at arrival: which test a diagnostic request orders.
+          Pre-rolled at arrival: which kind of test a diagnostic request orders.
           Ground truth the extract and the warehouse leave out.
         prop__suspicious_finding: >-
-          Pre-rolled at arrival: whether a test finds something that sends
-          the patient down the cancer pathway. Ground truth the extract and
-          the warehouse leave out.
+          Pre-rolled at arrival: whether an outpatient referral also sends the
+          patient down the cancer pathway. Ground truth the extract and the
+          warehouse leave out.
         prop__surgical_indicated: >-
-          Pre-rolled at arrival: whether the patient is referred for surgery.
-          Ground truth the extract and the warehouse leave out.
+          Pre-rolled at arrival, and used by no pathway: the patients with
+          pathway_type surgical are the ones referred for surgery. The extract
+          and the warehouse leave it out.
         prop__procedure_code: >-
-          Pre-rolled at arrival: the procedure surgery would perform. Ground
-          truth the extract and the warehouse leave out.
+          Pre-rolled at arrival, and used by no pathway: it does not say which
+          procedure the patient's operation was; clinical_event_resources in the
+          extract does. The extract and the warehouse leave it out.
         prop__fft_invited: >-
           The Friends and Family Test's re-invite guard: whether the patient
           has been invited to the survey.
@@ -278,6 +316,9 @@ base:
           How many patients this consultant can carry at once (A&E
           attendances, inpatient spells and operations together).
         prop__capacity__allocated: How many patients this consultant carries at the end of the data.
+        prop__capacity__retiring: >-
+          Whether the consultant is taking no new patients while those already in
+          their care are seen through.
         ref_index__capacity__queue: >-
           The specialty queue a patient waits in when every consultant of
           this specialty is busy; join to specialty_queues.specialty_queue_key.
@@ -304,6 +345,9 @@ base:
       descriptions:
         prop__capacity__units: The ward's capacity in beds; equals total_beds.
         prop__capacity__allocated: How many of the ward's beds are taken at the end of the data.
+        prop__capacity__retiring: >-
+          Whether the ward is taking no new patients while those already in its
+          beds stay to the end.
         ref_index__capacity__queue: >-
           The specialty queue a patient waits in when every bed of this
           specialty is taken; join to specialty_queues.specialty_queue_key.
@@ -373,13 +417,18 @@ base:
         prop__booking__retiring: closing_to_new_patients
         prop__main_specialty: main_specialty
       descriptions: &diary_descriptions
+        prop__booking__retiring: >-
+          Whether the diary takes no new bookings while those already in it are
+          kept.
         prop__booking__next_opening: >-
           The diary's booking cursor at the end of the data: the next slot it
           would offer.
 
     - table: records__cancer_clinic
       name: cancer_clinics
-      description: One specialty's two-week-wait cancer clinic diary.
+      description: >-
+        One specialty's cancer clinic diary, for urgent suspected-cancer
+        referrals (the two-week wait, retired as a standard on 1 October 2023).
       columns: *diary_columns
       descriptions: *diary_descriptions
 

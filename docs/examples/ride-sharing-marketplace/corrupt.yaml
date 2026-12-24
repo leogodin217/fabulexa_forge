@@ -66,7 +66,7 @@
 seed: 509
 
 operations:
-  # A rider not yet onboarded has no card on file four times as often.
+  # A rider not yet onboarded is drawn for a missing card with four times the weight.
   - kind: null_cells
     name: mnar_missing_payment_card_new_riders
     target:

@@ -57,7 +57,7 @@
 #   total_beds (the same number on every ward), so dim_ward ships total_beds
 #   alone.
 # - Queues: engine__queue holds 12 queues, one per consultant specialty (7,
-#   obstetrics and gynaecology's 501 among them) and one per ward specialty (5), each by `priority`. dim_specialty_queue
+#   obstetrics' 501 among them) and one per ward specialty (5), each by `priority`. dim_specialty_queue
 #   names each by what its patients wait for and the specialty that shares them. The
 #   capacity__queue reference on consultant and ward is stamped once at
 #   creation and adds nothing main_specialty does not say: left off the dims.
@@ -200,7 +200,9 @@
 #   fact_diagnostics, fact_diagnostic_test, dim_diagnostic_test: the DM01
 #     six-week diagnostic wait, by modality
 #   fact_cancer_pathway, fact_pathway_state (cancer_pathway),
-#     dim_cancer_clinic: the two-week-wait and 62-day cancer standards
+#     dim_cancer_clinic: the 62-day cancer standard (referral to the state
+#     treatment_started), the 31-day one (from the decision to treat) and the
+#     two-week wait (a standard until 1 October 2023)
 #   fact_surgical_pathway, fact_procedure, fact_theatre_session,
 #     dim_operating_list: referral-to-treatment for surgery, theatre use, tariff
 #   fact_consultant_allocation, fact_consultant_caseload: consultant
@@ -367,7 +369,7 @@ dimensional:
     - name: dim_cancer_clinic
       role: dim
       scd: type1
-      description: "One row per specialty two-week-wait cancer clinic book."
+      description: "One row per specialty cancer clinic book, for urgent suspected-cancer referrals (the two-week wait, retired as a standard on 1 October 2023)."
       source: {grain: records, kind: cancer_clinic}
       key: [cancer_clinic_id]
       columns:
@@ -419,7 +421,7 @@ dimensional:
     # ---- clinical milestone facts: engine__decision, one `where` per process -
     - name: fact_patient_intake
       role: fact
-      description: "Front-door routing: one row per intake decision."
+      description: "Front-door routing: one row each time a patient is sent on to A&E, an outpatient referral, a cancer referral or surgery."
       source:
         grain: records
         kind: engine__decision
@@ -429,14 +431,14 @@ dimensional:
         - {name: event_id, fk: {to: dim_clinical_event, via: reference}}
         - name: patient_id
           fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
-        - {name: pathway_number, from: prop__run}
-        - {name: milestone, from: prop__decision_type}
+        - {name: pathway_number, from: prop__run, description: "Which time through this pathway it is for the patient, from 1; patient_id, the pathway and pathway_number together name one attendance, spell or referral."}
+        - {name: milestone, from: prop__decision_type, description: "What happened to the patient at this point of the pathway."}
         - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
         - {name: occurred_date_key, date_ref: {source: created_sim_time}}
 
     - name: fact_emergency_care
       role: fact
-      description: "A&E milestones: one row per arrival, triage, assessment or diagnosis decision."
+      description: "A&E milestones: one row per arrival, triage, assessment or diagnosis."
       source:
         grain: records
         kind: engine__decision
@@ -446,14 +448,14 @@ dimensional:
         - {name: event_id, fk: {to: dim_clinical_event, via: reference}}
         - name: patient_id
           fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
-        - {name: pathway_number, from: prop__run}
-        - {name: milestone, from: prop__decision_type}
+        - {name: pathway_number, from: prop__run, description: "Which time through this pathway it is for the patient, from 1; patient_id, the pathway and pathway_number together name one attendance, spell or referral."}
+        - {name: milestone, from: prop__decision_type, description: "What happened to the patient at this point of the pathway."}
         - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
         - {name: occurred_date_key, date_ref: {source: created_sim_time}}
 
     - name: fact_admitted_care
       role: fact
-      description: "Inpatient spell milestones: one row per admitted-care decision."
+      description: "What happened during each inpatient spell, one row per milestone: the admission, the ward bed taken, specialist care started, medicines given, a safety incident, intensive care, the patient found medically fit, a delayed discharge assessed. The rows of one patient_id and pathway_number are one spell."
       source:
         grain: records
         kind: engine__decision
@@ -463,14 +465,14 @@ dimensional:
         - {name: event_id, fk: {to: dim_clinical_event, via: reference}}
         - name: patient_id
           fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
-        - {name: pathway_number, from: prop__run}
-        - {name: milestone, from: prop__decision_type}
+        - {name: pathway_number, from: prop__run, description: "Which time through this pathway it is for the patient, from 1; patient_id, the pathway and pathway_number together name one attendance, spell or referral."}
+        - {name: milestone, from: prop__decision_type, description: "What happened to the patient at this point of the pathway."}
         - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
         - {name: occurred_date_key, date_ref: {source: created_sim_time}}
 
     - name: fact_outpatient
       role: fact
-      description: "Outpatient milestones: one row per referral, attendance or DNA decision."
+      description: "Outpatient milestones: one row per referral, attendance or missed appointment (DNA)."
       source:
         grain: records
         kind: engine__decision
@@ -480,14 +482,14 @@ dimensional:
         - {name: event_id, fk: {to: dim_clinical_event, via: reference}}
         - name: patient_id
           fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
-        - {name: pathway_number, from: prop__run}
-        - {name: milestone, from: prop__decision_type}
+        - {name: pathway_number, from: prop__run, description: "Which time through this pathway it is for the patient, from 1; patient_id, the pathway and pathway_number together name one attendance, spell or referral."}
+        - {name: milestone, from: prop__decision_type, description: "What happened to the patient at this point of the pathway."}
         - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
         - {name: occurred_date_key, date_ref: {source: created_sim_time}}
 
     - name: fact_diagnostics
       role: fact
-      description: "Diagnostic-request milestones: one row per order, test or result decision."
+      description: "Diagnostic-request milestones: one row per test ordered, test performed or result passed to the team that asked for it."
       source:
         grain: records
         kind: engine__decision
@@ -497,14 +499,14 @@ dimensional:
         - {name: event_id, fk: {to: dim_clinical_event, via: reference}}
         - name: patient_id
           fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
-        - {name: pathway_number, from: prop__run}
-        - {name: milestone, from: prop__decision_type}
+        - {name: pathway_number, from: prop__run, description: "Which time through this pathway it is for the patient, from 1; patient_id, the pathway and pathway_number together name one attendance, spell or referral."}
+        - {name: milestone, from: prop__decision_type, description: "What happened to the patient at this point of the pathway."}
         - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
         - {name: occurred_date_key, date_ref: {source: created_sim_time}}
 
     - name: fact_cancer_pathway
       role: fact
-      description: "Suspected-cancer milestones: one row per referral, first-seen, diagnosis or decision-to-treat decision."
+      description: "Suspected-cancer milestones: one row per referral, first appointment, confirmed diagnosis or decision to treat. The first treatment, where the 62-day standard ends, is not among them: it is the state treatment_started in fact_pathway_state."
       source:
         grain: records
         kind: engine__decision
@@ -514,14 +516,14 @@ dimensional:
         - {name: event_id, fk: {to: dim_clinical_event, via: reference}}
         - name: patient_id
           fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
-        - {name: pathway_number, from: prop__run}
-        - {name: milestone, from: prop__decision_type}
+        - {name: pathway_number, from: prop__run, description: "Which time through this pathway it is for the patient, from 1; patient_id, the pathway and pathway_number together name one attendance, spell or referral."}
+        - {name: milestone, from: prop__decision_type, description: "What happened to the patient at this point of the pathway."}
         - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
         - {name: occurred_date_key, date_ref: {source: created_sim_time}}
 
     - name: fact_surgical_pathway
       role: fact
-      description: "Elective surgery milestones: one row per pre-op, surgeon, operation or recovery decision. An operation and a pre-op assessment are two rows each; theatre_id and procedure_id tell them apart."
+      description: "Elective surgery milestones: one row per pre-op assessment, surgeon assigned, operation or start of recovery. An operation and a pre-op assessment are two rows each; theatre_id and procedure_id tell them apart."
       source:
         grain: records
         kind: engine__decision
@@ -531,8 +533,8 @@ dimensional:
         - {name: event_id, fk: {to: dim_clinical_event, via: reference}}
         - name: patient_id
           fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
-        - {name: pathway_number, from: prop__run}
-        - {name: milestone, from: prop__decision_type}
+        - {name: pathway_number, from: prop__run, description: "Which time through this pathway it is for the patient, from 1; patient_id, the pathway and pathway_number together name one attendance, spell or referral."}
+        - {name: milestone, from: prop__decision_type, description: "What happened to the patient at this point of the pathway."}
         - name: theatre_id
           fk: {to: dim_theatre, via: membership, property: bindings, where: {elem__role_name: surgery_theatre}, member_field: bound}
           description: "The theatre an operation used; filled on one of an operation's two surgery_performed rows (the theatre row), NULL on every other row."
@@ -544,7 +546,7 @@ dimensional:
 
     - name: fact_post_discharge
       role: fact
-      description: "Post-discharge follow-up: one row per at-home check decision."
+      description: "Post-discharge follow-up: one row per check on a patient at home."
       source:
         grain: records
         kind: engine__decision
@@ -554,8 +556,8 @@ dimensional:
         - {name: event_id, fk: {to: dim_clinical_event, via: reference}}
         - name: patient_id
           fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
-        - {name: pathway_number, from: prop__run}
-        - {name: milestone, from: prop__decision_type}
+        - {name: pathway_number, from: prop__run, description: "Which time through this pathway it is for the patient, from 1; patient_id, the pathway and pathway_number together name one attendance, spell or referral."}
+        - {name: milestone, from: prop__decision_type, description: "What happened to the patient at this point of the pathway."}
         - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
         - {name: occurred_date_key, date_ref: {source: created_sim_time}}
 
@@ -571,8 +573,8 @@ dimensional:
         - {name: event_id, fk: {to: dim_clinical_event, via: reference}}
         - name: patient_id
           fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
-        - {name: pathway_number, from: prop__run}
-        - {name: milestone, from: prop__decision_type}
+        - {name: pathway_number, from: prop__run, description: "Which time through this pathway it is for the patient, from 1; patient_id, the pathway and pathway_number together name one attendance, spell or referral."}
+        - {name: milestone, from: prop__decision_type, description: "What happened to the patient at this point of the pathway."}
         - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
         - {name: occurred_date_key, date_ref: {source: created_sim_time}}
 
@@ -598,7 +600,7 @@ dimensional:
 
     - name: fact_diagnostic_test
       role: fact
-      description: "Tests ordered and performed: one row per catalogue test bound to a diagnostic order or test decision."
+      description: "Tests ordered and performed: one row per test on a diagnostic order, and one more when it is performed."
       source:
         grain: membership
         kind: engine__decision
@@ -617,7 +619,7 @@ dimensional:
 
     - name: fact_procedure
       role: fact
-      description: "Procedures planned and performed: one row per catalogue procedure bound to a pre-op or operation decision."
+      description: "Procedures planned and performed: one row when a pre-op assessment picks the procedure, and one more when the operation performs it."
       source:
         grain: membership
         kind: engine__decision
@@ -636,7 +638,7 @@ dimensional:
 
     - name: fact_theatre_session
       role: fact
-      description: "Theatre use: one row per theatre bound to an operation."
+      description: "Theatre use: one row per operation, with the theatre it used."
       source:
         grain: membership
         kind: engine__decision
@@ -655,7 +657,7 @@ dimensional:
 
     - name: fact_waiting_list_deterioration
       role: fact
-      description: "Deteriorations while waiting: one row per patient whose condition worsened on a cancer, outpatient or surgical waiting list."
+      description: "Deteriorations while waiting: one row each time a waiting patient's condition worsened, on a cancer, outpatient or surgical waiting list."
       source:
         grain: records
         kind: engine__decision
@@ -665,8 +667,8 @@ dimensional:
         - {name: event_id, fk: {to: dim_clinical_event, via: reference}}
         - name: patient_id
           fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
-        - {name: pathway, from: prop__lifecycle}
-        - {name: pathway_number, from: prop__run}
+        - {name: pathway, from: prop__lifecycle, description: "The waiting list's pathway: cancer_pathway, outpatient_pathway or surgical_pathway."}
+        - {name: pathway_number, from: prop__run, description: "Which time through this pathway it is for the patient, from 1; patient_id, the pathway and pathway_number together name one attendance, spell or referral."}
         - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
         - {name: occurred_date_key, date_ref: {source: created_sim_time}}
 
@@ -688,7 +690,7 @@ dimensional:
           fk: {to: dim_cancer_clinic, via: reference, path: [{column: prop__supply, kind: cancer_clinic}]}
         - name: operating_list_id
           fk: {to: dim_operating_list, via: reference, path: [{column: prop__supply, kind: operating_list}]}
-        - {name: requested_at, derived: {timestamp: {source: prop__requested_at}}}
+        - {name: requested_at, derived: {timestamp: {source: prop__requested_at}}, description: "When the appointment was asked for and booked."}
         - {name: requested_date_key, date_ref: {source: prop__requested_at}}
         - name: opening_at
           derived: {timestamp: {source: prop__opening_at}}
@@ -709,7 +711,7 @@ dimensional:
         - {name: patient_id, fk: {to: dim_patient, via: membership, member_field: subject}}
         - name: priority
           from: elem__priority
-          description: "The bed hold's priority, carried from the seize: when every bed of the specialty is taken, the specialty's queue promotes waiting patients by it (sickest first)."
+          description: "The patient's clinical priority, 1 to 5: when every bed of the specialty is taken, the queue gives the next free bed to the highest (sickest first)."
         - {name: assigned_at, derived: {timestamp: {source: joined_sim_time}}}
         - {name: assigned_date_key, date_ref: {source: joined_sim_time}}
         - name: left_at
@@ -727,10 +729,16 @@ dimensional:
         - {name: sequence_number, from: join_index}
         - {name: patient_id, fk: {to: dim_patient, via: membership, member_field: subject}}
         - name: allocation_reason
-          from: elem__claim
-          description: "Why the consultant was taken, as <pathway>:<step>:<action>, so ed_attendance, inpatient_spell and surgical_pathway holds can be told apart."
-        - {name: priority, from: elem__priority}
-        - {name: slots_held, from: elem__slots_held}
+          derived:
+            value_map:
+              from: elem__claim
+              map:
+                "ed_attendance:arrived:advance_to_triaged": ed_triage
+                "inpatient_spell:admission_triage:advance_to_ward_assignment": inpatient_admission
+                "surgical_pathway:surgery_day:begin_operation": operation
+          description: "What the consultant was taken for: ed_triage (an A&E attendance, from arrival on), inpatient_admission (an inpatient spell, from admission on) or operation."
+        - {name: priority, from: elem__priority, description: "The patient's clinical priority, 1 to 5 (5 the sickest)."}
+        - {name: slots_held, from: elem__slots_held, description: "How many of the consultant's places the patient takes up."}
         - {name: allocated_at, derived: {timestamp: {source: joined_sim_time}}}
         - {name: allocated_date_key, date_ref: {source: joined_sim_time}}
         - name: released_at
@@ -746,7 +754,7 @@ dimensional:
         - {name: consultant_id, fk: {to: dim_consultant, via: reference}}
         - name: caseload
           from: value
-          description: "Patients held over this interval, a BIGINT (the property's declared type): compare it with dim_consultant.case_capacity."
+          description: "How many patients the consultant carried over this interval; compare it with dim_consultant.case_capacity."
         - {name: entered_at, derived: {timestamp: {source: sim_time}}}
         - {name: entered_date_key, date_ref: {source: sim_time}}
         - name: exited_at
@@ -764,19 +772,25 @@ dimensional:
         - {name: sequence_number, from: join_index}
         - {name: patient_id, fk: {to: dim_patient, via: membership, member_field: subject}}
         - name: allocation_reason
-          from: elem__on_acquired_rule
-          description: "The step the patient takes once the consultant or the bed is theirs, as <pathway>:<step>:<action>: the same value fact_consultant_allocation.allocation_reason and the hold it becomes carry."
+          derived:
+            value_map:
+              from: elem__on_acquired_rule
+              map:
+                "inpatient_spell:admission_triage:advance_to_ward_assignment": inpatient_admission
+                "inpatient_spell:awaiting_bed:take_bed": ward_bed
+                "surgical_pathway:surgery_day:begin_operation": operation
+          description: "What the patient waited for: a consultant for an inpatient_admission or an operation (the same word as the fact_consultant_allocation row the wait ends in), or a ward_bed."
         - name: priority
           from: elem__priority
-          description: "The priority frozen at enqueue, by which the queue's priority rule promotes (sickest first)."
+          description: "The patient's clinical priority when they joined the queue, 1 to 5; the highest is taken first (sickest first)."
         - {name: enqueued_at, derived: {timestamp: {source: joined_sim_time}}}
         - {name: enqueued_date_key, date_ref: {source: joined_sim_time}}
         - name: left_at
           derived: {timestamp: {source: left_sim_time}}
-          description: "When the patient was promoted to a consultant or a bed; NULL while still waiting at the end of the data."
+          description: "When the patient got the consultant or the bed; NULL while still waiting at the end of the data."
         - name: acquired_delay
           from: elem__acquired_delay
-          description: "Nanoseconds (BIGINT) the promoted patient waits after the grant before the step resumes: the seize's own delay drawn at enqueue, 0 when the seize declares none. Divide by 60e9 for minutes."
+          description: "How long the patient waited on after getting the consultant or the bed, before care went ahead, in nanoseconds: divide by 60e9 for minutes. 0 for a bed and for an operation."
 
     # ---- patient timelines --------------------------------------------------
     - name: fact_patient_status
@@ -825,7 +839,7 @@ dimensional:
     # ---- pathway journeys ------------------------------------------------------
     - name: fact_pathway_state
       role: fact
-      description: "One row per interval a patient held one state of one care pathway: (patient_id, pathway_type, pathway_number) is one pass through a pathway (one attendance, spell or referral), and a care fact joins it on patient_id and pathway_number plus the pathway its decision types imply."
+      description: "One row per interval a patient held one state of one care pathway: (patient_id, pathway_type, pathway_number) is one pass through a pathway (one attendance, spell or referral), and a care fact joins it on patient_id and pathway_number plus the pathway its milestones belong to."
       source:
         grain: journey
         kind: patient

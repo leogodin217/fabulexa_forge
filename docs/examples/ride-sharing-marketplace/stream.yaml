@@ -59,8 +59,8 @@
 #   damped) and driver_pull (above 1.0, its driver log-ons are lifted). Each
 #   change is a `u`; the pulls move only at a pressure recompute, so they
 #   add no event. The two pressures together show where waiting riders
-#   outnumber free drivers; a zone with no available driver surges too, with
-#   both at 1.0, so the pulls show every surge. Three zones: the laggable
+#   outnumber free drivers; a zone with no available driver surges even when
+#   nobody waits and both are at 1.0, so the pulls show every surge. Three zones: the laggable
 #   dimension strip.
 # - marketplace.match: rider_id and driver_id, the two sides of the match
 #   (with rider_id_kind and driver_id_kind beside them: each side is an

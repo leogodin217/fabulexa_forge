@@ -136,8 +136,19 @@ not only what it adds — the bump becomes a port, run as its own line of work:
   runs the same check on every curated export row, and on the corrupted emit's
   exports for a world that prints a corrupted result; the example guard refuses a
   query in a world's `README.md` or an overlay that neither expects no rows nor
-  prints its result. Numbers in sentences are not checked. Both tools are tested on synthetic
+  prints its result. Both tools are tested on synthetic
   emits and datasets before they meet real data.
+- **A figure in a sentence has a query.** `docs/qa/page-numbers/<world>.sql` quotes each
+  sentence of the world's pages, and each description of its configs, that states a figure or
+  a claim the data can decide, with a query that must say the same;
+  `tools/qa/page_numbers.py` runs them. The suite checks without data that no figure is
+  without an entry and no entry without its sentence. The matrix runs the queries as each
+  world's `page-numbers` row, and on a new emit
+  `tools/qa/page_numbers_worlds.sh EMIT_ROOT OUT_DIR` exports every world once
+  and prints what no longer holds. A lesson that fails there is a finding about the world, not a
+  sentence to reword.
+- **The names are read before a config is published**: a scan for engine words and one fresh
+  reviewer (the export-config skill, § The names review; `tools/qa/naming_review.py`).
 - **The merge-gate matrix run before the merge.** One command,
   `uv run python tools/merge_gate.py --work DIR --report DIR [--wrap CMD]`, runs
   every world under `docs/examples/` through `validate`, every mode (the curated

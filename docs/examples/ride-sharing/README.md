@@ -27,7 +27,7 @@ ride-sharing emit.
 |---|---|---|
 | `dimensional.yaml` | The analytics star: `dim_rider`, `dim_zone`, `dim_driver`, `dim_trip`, `dim_date`, `fact_trip` (with its rider), `fact_trip_state` (the trip's timeline), `fact_match_wait` (one row per wait), `fact_driver_assignment` and `fact_driver_busy` (the fleet's busy timeline) | How long riders wait for a driver, and when; the waits read against supply; each rider's own chain of trips |
 | `source.yaml` | The platform's app database: `trips` (with `rider_id`), `riders`, `zones`, `drivers`, `trip_pickup_zones` (from where), `trip_drivers` (with whom), `driver_assignments`, `dispatch_queues`, `dispatch_queue_waits` and the `versions` audit log | A normalized schema: the trip's own rider is a column, its pickup zone and driver live in link tables, the wait in the queue's |
-| `base.yaml` | The answer key: one table per kind, every column but `origin` and `origin_number` (see `docs/architecture/origin-columns.md`), the same ids as `source.yaml` (`trips`, `riders`, `zones`, `drivers`, `pickup_assignments`, `dispatch_queues`, `engine__pairing`) | Checking a student's answer row by row |
+| `base.yaml` | The answer key: one table per kind, every column of the same table in `source.yaml` and more, the same ids (`trips`, `riders`, `zones`, `drivers`, `pickup_assignments`, `dispatch_queues`, `engine__pairing`) | Checking a student's answer row by row |
 | `stream.yaml` | The live feed: `rides.trip` (its rider and status changes) and `rides.driver` (busy flips) | A CDC feed of a normalized schema carries a record's own fields but no link table |
 | `demo.yaml` | The mixer preset beside `stream.yaml`: two strips, no joins | Demand against supply, live |
 
@@ -256,7 +256,7 @@ rule of this world reads it. In the app database the same link is
 ## The trap: a trip's row hides the wait
 
 `trips.status` is where the trip stands at the end of the data: completed,
-cancelled, or on the way. A student who looks for `matching` there finds
+cancelled, or, for the last three, still `on_trip`. A student who looks for `matching` there finds
 nobody waiting. The wait is in the status's changes, in `versions`:
 
 ```sql

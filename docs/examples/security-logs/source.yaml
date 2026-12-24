@@ -236,7 +236,7 @@ source:
           destination_chosen (a connection attempt), firewall_evaluated (an
           allow/deny firewall decision), account_presented (the account the
           host picked for the session, logged before the firewall decision,
-          so a denied connection has one too), auth_rejected (a failed
+          so a denied connection can have one too), auth_rejected (a failed
           authentication), session_opened (a session established).
         prop__context: >-
           JSON detail of the event. On session_opened, the bytes the session
@@ -275,6 +275,7 @@ source:
         where: {origin: listed}
         item_type: managed_host
         only: &host_audit_only [name, ip_address, zone, subnet]
+        rename: &host_audit_rename {name: hostname}
         description: >-
           A hand-managed machine of the inventory (a named workstation, a DMZ
           service box, or a host in the external zone), as provisioning
@@ -283,6 +284,7 @@ source:
         where: {origin: generated}
         item_type: fleet_host
         only: *host_audit_only
+        rename: *host_audit_rename
         description: >-
           A workstation of the bulk-provisioned fleet, as provisioning
           recorded it: hostname, address, zone and subnet.

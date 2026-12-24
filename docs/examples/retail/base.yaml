@@ -166,8 +166,7 @@ base:
           deal visits are counted in deal_visit_count.
         prop__state__deal_emails: >-
           The customer's place on the deals email list at the end of the
-          data: signing_up, subscribed, deciding (this year's Black Friday
-          email has arrived), answered or dropped.
+          data: signing_up (arrived on the last day), subscribed or dropped.
         prop__run__deal_emails: How many times the customer joined the deals email list.
         prop__state__deal_visit: >-
           The last step of the customer's last deal visit (a Black Friday

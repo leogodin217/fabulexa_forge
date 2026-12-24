@@ -11,8 +11,8 @@ incidents degrade it; while it is degraded, checkout completion collapses.
 
 Six configs read the same data. The warehouse (`dimensional.yaml`) and the
 shop database (`source.yaml`) carry the clickstream, the catalogue and the
-storefront's health; the answer key (`base.yaml`) carries every column; the
-live feed (`stream.yaml`) and its mixer preset (`demo.yaml`) replay the
+storefront's health; the answer key (`base.yaml`) adds columns they leave
+out; the live feed (`stream.yaml`) and its mixer preset (`demo.yaml`) replay the
 clickstream; and `corrupt.yaml` breaks the data the way a real shop's data
 arrives. Open `dimensional.yaml` first: its header is the world's census and
 its tables are the lessons.
@@ -30,7 +30,7 @@ or point the commands at any retail emit.
 |---|---|---|
 | `dimensional.yaml` | The analytics star: `dim_customer`, `dim_product`, `dim_storefront` (the host's health and Black Friday deals, one row per version), `dim_date`, `fact_customer_action` (the clickstream, ordinary and deal visits), `dim_product_comparison` (one row per comparison) and `fact_product_comparison` (one row per product compared) | Funnel conversion, incident impact on checkout, the October 2024 VIP push, Black Friday and its deal visits |
 | `source.yaml` | The shop's database: `customers`, `products`, `storefront_hosts`, `customer_actions`, `customer_action_products` (which product each action touched) and the `versions` audit log | A normalized schema: an action's products live in a link table |
-| `base.yaml` | The answer key: one table per kind, every column but `origin` and `origin_number`, the same ids as `source.yaml` (`customers`, `products`, `storefront_hosts`, `customer_actions`, `engine__pairing`) | Checking a student's answer row by row, the shopping session's state included |
+| `base.yaml` | The answer key: one table per kind, every column of the same table in `source.yaml` and more, the same ids (`customers`, `products`, `storefront_hosts`, `customer_actions`, `engine__pairing`) | Checking a student's answer row by row, the shopping session's state included |
 | `stream.yaml` | The live feed: `retail.customer_action` (the clickstream), `retail.customer`, `retail.product` and `retail.storefront_host` (the incident timeline) | A clickstream as it arrives, one event per action |
 | `demo.yaml` | The mixer preset beside `stream.yaml`: one join, `retail.customer_action` to `retail.customer` | The enriched clickstream stalls when the customer strip lags |
 | `corrupt.yaml` | A corrupted copy of the emit: missing phones and addresses, double-fired actions, a storefront monitoring outage; `defects.json` names every defect | Finding the defects a real extract carries, with the answer key beside it |
@@ -214,8 +214,8 @@ exercise.
   `fact_customer_action.session_key` for orders (1,998, deal visits
   included), rows for lines (3,303).
 - A deal visit is a visit: on 2024-11-29 the warehouse holds 504 visits
-  against 43 to 58 on each day before it, but 379 of them are deal visits and
-  ordinary traffic that day is 125. Filter on
+  against 43 to 58 on each of the five days before it, but 379 of them are deal
+  visits and ordinary traffic that day is 125. Filter on
   `fact_customer_action.visit_type` before reading Black Friday or a funnel.
 - `fact_customer_action.session_number` counts a customer's visits of one
   `visit_type`: a first deal visit is 1 again. Count a customer's visits as

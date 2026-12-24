@@ -106,7 +106,8 @@
 #   as a history_interval reads one; the two change at the same instants.
 # - fact_rider_loyalty: history_interval over loyalty_band, one row per
 #   tenure in a band (new, silver, gold). The churn story: bands climb on
-#   completed trips and drop one tier on every bad outcome, and the band
+#   completed trips and drop one tier on a bad outcome (new has none to
+#   lose), and the band
 #   keys whether an idle rider rides again.
 # - fact_driver_zone: history_interval over the driver's zone, one row per
 #   stay of a driver in a zone (5,642). Its history value is the zone's engine
@@ -155,8 +156,8 @@
 #     and the whole surge. Riverside's pulls are off neutral 139 hours,
 #     Midtown's 115, Downtown's 53; Riverside made 23.7% of the riders on a
 #     0.25 share and 26.7% of the drivers on the same share.
-#   fact_rider_loyalty: churn. 3,051 bad outcomes each drop a rider's band a
-#     tier; the band an idle rider holds keys whether it rides again (gold
+#   fact_rider_loyalty: churn. Of 3,051 bad outcomes, 934 drop a rider's band a
+#     tier (the rest are of riders still new); the band an idle rider holds keys whether it rides again (gold
 #     90.5% of idles, silver 76.3%, new 54.4%).
 #
 # Traps
@@ -171,7 +172,7 @@
 #   atlas's state, nor every request's search, and its seeking interval is
 #   not the whole wait, which starts at the request.
 # - The pressures do not show every surge. A zone with no available driver
-#   surges whether anybody waits or not, and then both pressures read 1.0:
+#   surges even when nobody waits, and then both pressures read 1.0:
 #   of Downtown's 53 pulled hours only 13 have demand pressure above supply
 #   (Midtown 41 of 115, Riverside 43 of 139). The pulls say when a zone
 #   surges.
@@ -222,10 +223,10 @@ dimensional:
         - {name: area_code, from: prop__place_area_code, description: "Phone area code of the zone."}
         - name: rider_share
           from: prop__rider_share
-          description: "The zone's share of the city's rider signups: its rider chain runs at this share of the city rate, before surge damps it."
+          description: "The zone's share of the city's rider signups, before surge damps it."
         - name: driver_share
           from: prop__driver_share
-          description: "The zone's share of the city's driver log-ons: its driver chain runs at this share of the city rate, before surge lifts it."
+          description: "The zone's share of the city's driver log-ons, before surge lifts it."
 
     - name: dim_rider
       role: dim
@@ -253,7 +254,7 @@ dimensional:
         - {name: app_user_agent, from: prop__app_user_agent}
         - name: pickup_zone_id
           fk: {to: dim_zone, via: reference, path: [prop__zone]}
-          description: "The zone the rider hails from, the zone whose signup chain made the rider; joins dim_zone.zone_id."
+          description: "The zone the rider signed up in and hails every ride from; joins dim_zone.zone_id."
         - name: dropoff_zone_id
           fk: {to: dim_zone, via: reference, path: [prop__dest_zone]}
           description: "The zone the rider's trips end in; joins dim_zone.zone_id."
@@ -281,7 +282,7 @@ dimensional:
         - {name: license_plate, from: prop__license_plate}
         - name: base_zone_id
           fk: {to: dim_zone, via: reference, path: [prop__base_zone]}
-          description: "The driver's home zone, the zone whose log-on chain made the driver, where it logs on and repositions back to; joins dim_zone.zone_id."
+          description: "The driver's home zone, where the driver logs on and repositions back to; joins dim_zone.zone_id."
 
     # ---- the matches ---------------------------------------------------------
     - name: fact_match
@@ -409,7 +410,7 @@ dimensional:
           description: "The zone; joins dim_zone.zone_id."
         - name: demand_pressure
           from: value
-          description: "The zone's count of riders still looking for a driver, through the transfer curve, updated hourly (1.0 when none is, higher the more are; a rider with a driver on the way no longer counts). A DOUBLE (the property's declared type)."
+          description: "How many riders in the zone are waiting for a driver, as a factor updated on the hour: 1.0 with none, 0.5 more for each, 3.0 at most. A rider with a driver on the way no longer counts."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the zone's demand pressure took this value."
@@ -431,7 +432,7 @@ dimensional:
           description: "The zone; joins dim_zone.zone_id."
         - name: supply_pressure
           from: value
-          description: "The zone's available-driver count through the transfer curve, updated hourly (1.0 when no driver is available, higher the more are). A DOUBLE (the property's declared type)."
+          description: "How many drivers in the zone are online without a trip, as a factor updated on the hour: 1.0 with none, 0.5 more for each, 3.0 at most."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the zone's supply pressure took this value."
@@ -453,7 +454,7 @@ dimensional:
           description: "The zone; joins dim_zone.zone_id."
         - name: rider_pull
           from: value
-          description: "The factor on the zone's rider signups (1.0 none; below 1.0 surge is turning riders away). A DOUBLE (the property's declared type)."
+          description: "The factor on the zone's rider signups (1.0 none; below 1.0 surge is turning riders away)."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the zone's rider pull took this value."
@@ -475,7 +476,7 @@ dimensional:
           description: "The zone; joins dim_zone.zone_id."
         - name: driver_pull
           from: value
-          description: "The factor on the zone's driver log-ons (1.0 none; above 1.0 surge is pulling drivers in). A DOUBLE (the property's declared type)."
+          description: "The factor on the zone's driver log-ons (1.0 none; above 1.0 surge is pulling drivers in)."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the zone's driver pull took this value."
@@ -489,7 +490,7 @@ dimensional:
     # ---- churn -----------------------------------------------------------------
     - name: fact_rider_loyalty
       role: fact
-      description: "The rider's loyalty band over time: one row per tenure in a band. Bands climb on completed rides and drop one tier on each bad outcome."
+      description: "The rider's loyalty band over time: one row per tenure in a band. Bands climb on completed rides and drop one tier on each bad outcome (new is the lowest)."
       source: {grain: history_interval, kind: rider, property: loyalty_band}
       key: [rider_id, entered_at]
       columns:

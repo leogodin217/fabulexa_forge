@@ -129,10 +129,11 @@ base:
         prop__rider: The rider who requested the trip; join to riders.rider_id.
         ref_index__rider: Integer key of that rider; join to riders.rider_key.
         created_sim_time: When the rider requested the trip.
-        deactivated_at: When the trip completed or was cancelled.
+        deactivated_at: >-
+          When the trip completed or was cancelled; NULL on a trip still under way.
         prop__state__trip: >-
           The trip's status at the end of the data (completed or cancelled, or
-          en_route / on_trip on a trip underway at the end of the data).
+          on_trip on a trip still under way).
         prop__run__trip: How many times the trip lifecycle started (1).
         prop__status: >-
           A second record of the trip's status, which never says that a trip is

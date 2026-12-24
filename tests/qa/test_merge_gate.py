@@ -1380,3 +1380,48 @@ def test_an_anchorless_corrupted_emit_is_exported_under_the_anchor(
 
     assert _gates(run, "corrupt") == {"readme": "PASS"}
     assert run.exit_code == 0
+
+
+_NUMBERED_README = """\
+# The bed world
+
+There are 3 doctors.
+"""
+
+
+def _page_numbers_row(tmp_path: Path, readme: str) -> MatrixRun:
+    """The bed world with a curated warehouse, a page and a query file for it, its
+    `page-numbers` row run alone."""
+    write_world(
+        tmp_path / "examples" / WORLD,
+        {"dimensional.yaml": CURATED_DIMENSIONAL, "README.md": readme},
+    )
+    queries = tmp_path / "page-numbers"
+    queries.mkdir()
+    (queries / f"{WORLD}.sql").write_text(
+        "-- @ README.md\n-- > There are {} doctors.\n"
+        "SELECT count(*) FROM dimensional.dim_doctor;\n",
+        encoding="utf-8",
+    )
+    return run_runner(
+        tmp_path, f"{WORLD}/page-numbers", args=["--page-numbers", str(queries)]
+    )
+
+
+def test_a_page_figure_is_checked_on_the_rows_it_reads(tmp_path: Path) -> None:
+    """The row runs after the rows whose outputs it reads, which it selects, and is
+    clean when the page says what its query says."""
+    run = _page_numbers_row(tmp_path, _NUMBERED_README.replace("3", "1"))
+
+    assert [r["row"] for r in run.rows][-1] == "page-numbers"
+    assert not_clean(run) == []
+    assert run.rows[-1]["config"] == f"page-numbers/{WORLD}.sql"
+
+
+def test_a_wrong_page_figure_makes_its_row_not_clean(tmp_path: Path) -> None:
+    """The row's cause is its exit; its log names the figure."""
+    run = _page_numbers_row(tmp_path, _NUMBERED_README.replace("3", "99"))
+
+    assert not_clean(run) == ["page-numbers"]
+    log = tmp_path / "work" / WORLD / "logs" / "page-numbers.log"
+    assert "README.md:3: the page says 99" in log.read_text(encoding="utf-8")

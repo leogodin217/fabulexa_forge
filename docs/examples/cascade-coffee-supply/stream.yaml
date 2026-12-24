@@ -23,7 +23,7 @@
 #   account.sales_rep_id go from a value to null. A consumer that reads null as "no
 #   change" keeps the old value for good.
 # - An order's first event has the amount as it was first written down. A customer
-#   short of free delivery may add to it, so one order in five grows in its first
+#   short of free delivery may add to it, so one order in eight grows in its first
 #   hour; the last amount is the order's. A line can be rewritten in its first seconds.
 # - The six topics whose source table has a creation time carry it under the same
 #   name: placed_at, created_at (order lines, payment applications), packed_at, opened_at,

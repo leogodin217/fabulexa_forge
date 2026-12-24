@@ -239,8 +239,8 @@ dimensional:
           fk: {to: dim_product_category, via: reference, path: [prop__fits]}
           description: >-
             The kind of machine a part is for, or a service plan covers; empty on
-            everything else. A second key to the same table: join `dim_product_category`
-            once for each.
+            a few generic parts and on everything else. A second key to the same table:
+            join `dim_product_category` once for each.
         - name: list_price_cents
           from: prop__list_price
           description: >-
@@ -327,7 +327,7 @@ dimensional:
           from: prop__unit_price_charged
           description: >-
             The price of one, in cents: the catalog's when it was ordered, or the
-            quote's on an order written from a quote.
+            quote's on the product a quote offered.
         - name: line_amount_cents
           from: prop__line_amount
           description: >-
@@ -462,8 +462,8 @@ dimensional:
         - name: expected_value_cents
           from: prop__expected_value
           description: >-
-            What the sale would bring, in cents: the list price of what they want, and
-            the amount of the quote once there is one. Empty until they have talked.
+            What the sale would bring, in cents: the list price of what they want, or
+            the amount of the quote once there is one for it. Empty until they have talked.
         - name: latest_quote_id
           fk: {to: dim_quote, via: reference, path: [prop__quote]}
           description: >-
@@ -472,7 +472,7 @@ dimensional:
           fk: {to: dim_equipment, via: reference, path: [prop__plan_for]}
           description: >-
             The machine a service plan is wanted for; empty when it is about something
-            else.
+            else, and until they have talked.
         - name: status
           from: prop__state__sales_pursuit
           description: >-
@@ -497,7 +497,8 @@ dimensional:
         - name: account_id
           fk: {to: dim_account, via: reference, path: [prop__for_account]}
           description: >-
-            The customer it is for; empty on a business that never became one.
+            The customer it is for; on a business that was not one, empty unless this is
+            the quote it signed.
         - name: sales_rep_id
           fk: {to: dim_employee, via: reference, path: [prop__sent_by]}
           description: >-
@@ -1523,7 +1524,7 @@ dimensional:
         - name: started_at
           derived: {timestamp: {source: prop__started_on}}
           description: >-
-            When cover began. It is renewed on the same day of the year.
+            When cover began. It comes up for renewal on the same day of the year.
         - name: status
           from: prop__state__plan_term
           description: >-
@@ -1574,7 +1575,7 @@ dimensional:
           fk: {to: dim_employee, via: reference, path: [prop__spoke_to]}
           description: >-
             The dispatcher the technician last talked to on the radio; empty when nobody
-            was on the desk.
+            was on the desk, and until a technician sets out.
         - name: needs_product_id
           fk: {to: dim_product, via: reference, path: [prop__needs_part]}
           description: >-
@@ -1736,8 +1737,8 @@ dimensional:
         - name: account_id
           fk: {to: dim_account, via: reference, path: [prop__operated_by]}
           description: >-
-            The customer whose place it is; empty on Cascade's own and the carrier's,
-            and on a business's that is not a customer.
+            The customer whose place it is; empty on Cascade's own, the carrier's
+            and the roads, and on a business's that is not a customer.
         - {name: operator, from: prop__operator}
         - {name: street_address, from: prop__street_address}
 
@@ -1863,8 +1864,7 @@ dimensional:
         - name: base_pay_cents
           from: prop__base_pay
           description: >-
-            Ordinary pay for the period, in cents; 0 on the last payslip of somebody who
-            left with extra pay still owed.
+            Ordinary pay for the period, in cents.
         - name: stand_in_pay_cents
           from: prop__stand_in_pay
           description: >-

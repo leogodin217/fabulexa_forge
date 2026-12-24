@@ -31,7 +31,7 @@ consumes the previous stage's output.
    month in the `active` state, prorated by seat-days over the month's days.
    `provisioned` and `offboarded` days are not billed. A seat inside a usage
    session stays `active` in this table (that is `using` on
-   `fact_user_status_history`), and so does every seat of a `cancelling`
+   `fact_user_status_history`), and so does every active seat of a `cancelling`
    company until 00:00 on the 1st, when the company is cancelled and every
    seat is `offboarded` at that instant.
 2. **Seat charge** — billable seats × `dim_account_terms.seat_price` as of
@@ -84,6 +84,9 @@ writes its bounds the other way, inclusive on both ends (`from_units` is one
 more than the band below's `to_units`): for whole-number volumes the two
 say the same thing, but a `BETWEEN from_units AND to_units` join or a
 `from_units - 1` unit count is right on one table and wrong on the other.
+No session's volume is a whole number here, so a total could fall between two
+`custom_tier` bands, where a `BETWEEN` join finds none; no company's summed
+volume for a month does.
 
 ### Deliberate ambiguities
 
@@ -166,9 +169,9 @@ of the inherited query should be able to say which one it implements.
   by `size_band` will not track billable seats and is not meant to.
 - `(company_id, valid_from)` is **not unique** on `dim_company` (218
   repeated days), nor `(user_id, valid_from)` on `dim_user_status` (3,763):
-  their version windows are date-grained, and a same-day status change
-  (onboard-and-activate on one day, offboard on the activation day) puts two
-  versions on the same date — the earlier one zero-length
+  their version windows are date-grained, and a same-day status change (a
+  company onboarded and activated, or a seat provisioned and activated, on one
+  day) puts two versions on the same date — the earlier one zero-length
   (`valid_from = valid_to`), so a half-open `[valid_from, valid_to)` as-of
   join still matches exactly one row. `CMP-00287` onboards, activates and
   starts cancelling on 2028-10-31: three versions on one day, two of them

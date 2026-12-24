@@ -207,7 +207,7 @@ dimensional:
           description: "The driver matched to the trip; joins dim_driver.driver_id."
         - name: status
           from: prop__status
-          description: "How the trip ended: completed or cancelled (a rider no-show)."
+          description: "Where the trip stands at the end of the data: completed, cancelled (the rider did not show up), or on_trip for the three still under way."
         - name: requested_at
           derived: {timestamp: {source: created_sim_time}}
           description: "When the rider requested the trip."
@@ -303,7 +303,7 @@ dimensional:
           description: "The driver; joins dim_driver.driver_id."
         - name: busy
           from: value
-          description: "Trips the driver held over the interval: 1 busy, 0 free. A BIGINT (the property's declared type)."
+          description: "Trips the driver held over the interval: 1 busy, 0 free."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the interval began."

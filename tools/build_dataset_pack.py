@@ -13,6 +13,11 @@ Print, never edit: the stamped fields (sha256, size_bytes,
 base_format_version) are printed as a paste-ready YAML fragment for the
 maintainer to commit into the manifest entry; the manifest itself is never
 rewritten. Never talks to the network.
+
+`--no-atlas` builds a world whose bundle has no ATLAS.md on purpose
+(cascade-coffee-supply: an atlas would name its hidden properties). The absence
+is stated, never found: without the flag a missing ATLAS.md refuses the build,
+and with it a present one does.
 """
 
 from __future__ import annotations
@@ -46,7 +51,8 @@ if TYPE_CHECKING:
     from fabulexa_forge.datasets.models import DatasetEntry
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-_BUNDLE_FILES = ("run.duckdb", "base.json", "ATLAS.md")
+_BUNDLE_FILES = ("run.duckdb", "base.json")
+_ATLAS_FILE = "ATLAS.md"
 _FILE_MODE = 0o644
 _HASH_CHUNK_SIZE = 65536
 
@@ -75,20 +81,27 @@ class PackStamp:
     base_format_version: int
 
 
-def _resolve_bundle_paths(bundle_dir: Path) -> dict[str, Path]:
-    """Locate the bundle triple, naming any missing file.
+def _resolve_bundle_paths(bundle_dir: Path, atlas: bool) -> dict[str, Path]:
+    """Locate the bundle's files, naming any missing one.
 
     Args:
         bundle_dir: The example's `bundle/` directory.
+        atlas: Whether the pack carries the bundle's ATLAS.md.
 
     Returns:
-        A {filename: path} mapping covering `_BUNDLE_FILES`.
+        A {filename: path} mapping covering `_BUNDLE_FILES`, and `_ATLAS_FILE`
+        with `atlas`.
 
     Raises:
-        PackBuildError: A bundle file is missing, naming it.
+        PackBuildError: A bundle file is missing, naming it; or ATLAS.md is
+            there and `atlas` is False.
     """
+    if not atlas and (bundle_dir / _ATLAS_FILE).exists():
+        raise PackBuildError(
+            f"--no-atlas, but the bundle has one: {bundle_dir / _ATLAS_FILE}"
+        )
     paths: dict[str, Path] = {}
-    for filename in _BUNDLE_FILES:
+    for filename in (*_BUNDLE_FILES, *([_ATLAS_FILE] if atlas else [])):
         path = bundle_dir / filename
         if not path.is_file():
             raise PackBuildError(f"missing bundle file: {path}")
@@ -342,14 +355,16 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def build_pack(entry: "DatasetEntry", example_dir: Path, out_path: Path) -> PackStamp:
+def build_pack(
+    entry: "DatasetEntry", example_dir: Path, out_path: Path, atlas: bool = True
+) -> PackStamp:
     """Build one deterministic release archive from an example directory.
 
     Driven by the entry's authored fields: `configs` names the YAMLs packed;
     the entry's stamped fields (sha256, size_bytes, base_format_version) are
     ignored on read and recomputed. Archive layout: bundle/run.duckdb,
-    bundle/base.json, bundle/ATLAS.md, the configs (export, stream, corrupt)
-    at the archive root, and
+    bundle/base.json, bundle/ATLAS.md (with `atlas`), the configs
+    (export, stream, corrupt) at the archive root, and
     (for an export config) any file supplement's source at its
     config-relative path — all member paths relative, no wrapper directory.
     Loaded through the loader its top-level shape names
@@ -366,14 +381,17 @@ def build_pack(entry: "DatasetEntry", example_dir: Path, out_path: Path) -> Pack
             (docs/examples/<name>/ in production use).
         out_path: The archive file to write (<out>/<name>.tar.gz in
             production use).
+        atlas: Whether the bundle has an ATLAS.md, which the pack then carries;
+            False for a world published without one on purpose.
 
     Returns:
         The stamped fields computed from the written archive and the opened
         bundle.
 
     Raises:
-        PackBuildError: Bundle triple (run.duckdb / base.json / ATLAS.md)
-            incomplete, naming the missing file; a configs file absent from
+        PackBuildError: Bundle files (run.duckdb / base.json, and ATLAS.md with
+            `atlas`) incomplete, naming the missing file, or an ATLAS.md present
+            without `atlas`; a configs file absent from
             example_dir, naming it; a config neither an export, a stream nor
             a corrupt config, or one its loader refuses (see
             `_packed_config_members`); a supplement file missing or outside
@@ -381,7 +399,7 @@ def build_pack(entry: "DatasetEntry", example_dir: Path, out_path: Path) -> Pack
             refusal included).
     """
     bundle_dir = example_dir / "bundle"
-    bundle_paths = _resolve_bundle_paths(bundle_dir)
+    bundle_paths = _resolve_bundle_paths(bundle_dir, atlas)
     config_members = _packed_config_members(entry, example_dir)
     base_format_version = _open_bundle_version(bundle_dir)
 
@@ -411,7 +429,7 @@ def render_stamp_fragment(stamp: PackStamp) -> str:
 
 
 def main(argv: list[str]) -> int:
-    """Entry point: build_dataset_pack.py <name> --out DIR.
+    """Entry point: build_dataset_pack.py <name> --out DIR [--no-atlas].
 
     Locates docs/examples/<name>/ relative to the repo root and the entry by
     name in the shipped manifest (load_manifest); writes <out>/<name>.tar.gz;
@@ -427,6 +445,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--out", required=True, type=Path, help="Output directory for the archive."
     )
+    parser.add_argument(
+        "--no-atlas",
+        action="store_true",
+        help="The bundle has no ATLAS.md on purpose; refused when it has one.",
+    )
     args = parser.parse_args(argv)
 
     manifest = load_manifest()
@@ -439,7 +462,7 @@ def main(argv: list[str]) -> int:
     example_dir = _REPO_ROOT / "docs" / "examples" / args.name
     out_path = args.out / f"{args.name}.tar.gz"
     try:
-        stamp = build_pack(entry, example_dir, out_path)
+        stamp = build_pack(entry, example_dir, out_path, atlas=not args.no_atlas)
     except PackBuildError as exc:
         print(str(exc), file=sys.stderr)
         return 1

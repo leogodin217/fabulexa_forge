@@ -1,7 +1,7 @@
 ## overview
 
 **This is the labeled tier. It gives the answer away.** A segmented corporate
-network over 90 days from 2026-01-05: after a 30-day clean
+network over 90 days from 2026-01-05: after a 34-day clean
 baseline, four external hosts begin approaching it, probing routes and
 presenting credentials for accounts they do not own. This export names all of
 it: which hosts are the attackers (`host_role` is `'external'` on the four),

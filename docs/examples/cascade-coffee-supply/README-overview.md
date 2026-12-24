@@ -10,7 +10,7 @@ people and its customers are invented; the cities are real.
 A table here is what an application keeps: each customer, order, bill, case or
 job once, as it stands now, under its `id`. A column ending in `_id` holds the
 `id` of a row in another table. How things came to stand as they do is in one
-more table, `versions`: one row for every change of anything that changes, with
+more table, `versions`: one row for every change of most things that change, with
 the old value and the new.
 
 It is the raw material of a warehouse. Start with one customer: take an `id` from
@@ -86,7 +86,9 @@ Result:
   `versions.changes`. To know a column on a given day, take the last row up to then that names it.
 - **Some tables never change** once a row is written (`invoice_lines`, `statements`,
   `credit_notes`, `visits`, `payslips` and the like). They are not in `versions`; their own
-  dates say when they came.
+  dates say when they came. Nor are `absences`, `overtime`, `conversations`,
+  `conversation_members`, `places`, `rosters`, `roster_places` and `shifts`, which do
+  change: `updated_at` says when a row last did.
 - **Amounts are whole cents**, in columns ending in `_cents`. Lengths of time end in
   `_ns` and are nanoseconds: a day is 86,400,000,000,000. Times are Portland's
   own, and the clock changes on 2025-11-02, 2026-03-08 and 2026-11-01.

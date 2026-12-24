@@ -18,7 +18,7 @@ lists begin in 2023.
 
 Six configs read the same data. The warehouse (`dimensional.yaml`) and the
 trust's app database (`source.yaml`) carry the care; the answer key
-(`base.yaml`) carries every column; the live feed (`stream.yaml`) and its
+(`base.yaml`) adds what those two leave out; the live feed (`stream.yaml`) and its
 mixer preset (`demo.yaml`) replay the app database as it changes; and
 `corrupt.yaml` breaks the data the way a real trust's data arrives. Open
 `dimensional.yaml` first: its header is the world's census and maps the
@@ -35,9 +35,9 @@ point the commands at any nhs emit.
 
 | Config | Shape | What it teaches |
 |---|---|---|
-| `dimensional.yaml` | The performance-pack star: `dim_patient` (Type 2, 51,209 versions), the catalogue dims, the three diary dims, `dim_specialty_queue`, `dim_date`; one milestone fact per clinical process (`fact_emergency_care`, `fact_admitted_care`, `fact_outpatient`, ...), one journey fact over the nine pathways (`fact_pathway_state`, 187,135 state intervals), the catalogue bridges, `fact_booking`, and the capacity facts `fact_ward_stay`, `fact_consultant_allocation`, `fact_consultant_caseload` and `fact_specialty_queue_wait` | The A&E 4-hour standard, length of stay and bed occupancy, the DM01 diagnostic wait, the two-week-wait and 62-day cancer standards, referral-to-treatment, consultant utilisation, readmissions, Friends and Family Test rates, who waited for a bed or a consultant |
+| `dimensional.yaml` | The performance-pack star: `dim_patient` (Type 2, 51,209 versions), the catalogue dims, the three diary dims, `dim_specialty_queue`, `dim_date`; one milestone fact per clinical process (`fact_emergency_care`, `fact_admitted_care`, `fact_outpatient`, ...), one journey fact over the nine pathways (`fact_pathway_state`, 187,135 state intervals), the catalogue bridges, `fact_booking`, and the capacity facts `fact_ward_stay`, `fact_consultant_allocation`, `fact_consultant_caseload` and `fact_specialty_queue_wait` | The A&E 4-hour standard, length of stay and bed occupancy, the DM01 diagnostic wait, the 62-day cancer standard and the two-week wait ([retired as a standard on 1 October 2023](https://www.england.nhs.uk/wp-content/uploads/2023/08/PRN00654ii-changes-to-cancer-waiting-times-standards-from-1-october-2023-letter.pdf)), referral-to-treatment, consultant utilisation, readmissions, Friends and Family Test rates, who waited for a bed or a consultant |
 | `source.yaml` | The trust's app database: `patients`, `consultants`, `wards`, the catalogues and diaries, `specialty_queues`, `clinical_events`, `clinical_event_resources`, `appointments`, `consultant_assignments`, `ward_stays`, `specialty_queue_waits` and the `versions` audit log (245,212 rows) | A normalized schema: things at their current state, the bed board and consultant assignments as junctions with a start and an end, every tracked change in the audit log |
-| `base.yaml` | The answer key: one table per kind, every column but `origin` and `origin_number`, the same ids as `source.yaml` (`patients`, `clinical_events`, `appointments`, `specialty_queues`, ..., `engine__pairing`, `engine__waiter`) | Checking a student's answer row by row, including the pathway dice rolled at arrival that the warehouse and the app database leave out |
+| `base.yaml` | The answer key: one table per kind, everything the bundle holds of each but `origin`, `origin_number` and a few times (a record's last change, a patient's entry into the current state of a pathway, an appointment's attendance), the same ids as `source.yaml` (`patients`, `clinical_events`, `appointments`, `specialty_queues`, ..., `engine__pairing`, `engine__waiter`) | Checking a student's answer row by row, including the pathway dice rolled at arrival that the warehouse and the app database leave out |
 | `stream.yaml` | The live feed: `nhs.patient`, `nhs.appointment`, `nhs.consultant`, `nhs.ward` (the bed board) and `nhs.clinical_event` | The app database going live as CDC, joinable against the source export by the same ids |
 | `demo.yaml` | The mixer preset beside `stream.yaml`: two joins, `nhs.appointment` and `nhs.clinical_event` to `nhs.patient` | The enriched appointment and event feeds stall when the patient strip lags |
 | `corrupt.yaml` | A corrupted copy of the emit: missing ethnicity and GP practice codes, double-keyed appointments, an ADT feed outage; `defects.json` names every defect | Finding the defects a real trust extract carries, with the answer key beside it |
@@ -104,7 +104,7 @@ operation touches the bed stays or the queue waits.
 - `fact_pathway_state` holds all nine pathways: filter `pathway_type` to
   read one. A patient who never entered a pathway has no rows for it.
 - One attendance, spell or referral is `patient_id` + `pathway_number`, and
-  `pathway_number` counts per lifecycle, not per patient: in
+  `pathway_number` counts per pathway, not per patient: in
   `fact_pathway_state` one is `(patient_id, pathway_type,
   pathway_number)`.
 - `dim_clinical_event` is there to carry each event's own number, the one the
@@ -117,8 +117,8 @@ operation touches the bed stays or the queue waits.
 - 179 bookings are still confirmed at the end of the data and open after it
   (up to 2026-07-07). 174 of those openings lie past the calendar's last day,
   which is why `fact_booking.opening_at` carries no date key.
-- On the live feed, an `nhs.ward` update says a bed was taken or freed, not
-  by whom: the stays are a collection the feed does not carry.
+- On the live feed, an `nhs.ward` update says a bed was taken, or some freed,
+  not by whom: the stays are a collection the feed does not carry.
 
 `README-overlay.md` lists the rest.
 

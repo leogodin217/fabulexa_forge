@@ -3,7 +3,7 @@
 A segmented corporate network, simulated for 90 days from 2026-01-05: 117
 internal hosts (developers, finance, kiosks, service accounts) run
 role-specific sessions against a 42-server service estate behind a 9-rule
-firewall. After a 30-day clean baseline, four external hosts begin
+firewall. After a 34-day clean baseline, four external hosts begin
 approaching the network: probing routes, presenting credentials for accounts
 they do not own, spreading their reach. The signal is behavioral: a shift in
 per-host reach, deny rates and failed authentication.
@@ -112,8 +112,7 @@ In the source database, joining `security_events` to `event_entities` on
 - **Sessions are yours to find.** No column says which session an event
   belongs to. Order one host's events by `occurred_at` and cut where the gap
   between two events is long: that is sessionizing, and every question below
-  is sharper per session than per event. A session opens with a
-  `destination_chosen` event.
+  is sharper per session than per event.
 - **Reach.** Distinct destination servers per host per day, from the
   `destination_chosen` events' server links. Most hosts are habitual; breadth
   is a signal.
@@ -123,8 +122,8 @@ In the source database, joining `security_events` to `event_entities` on
 - **Failed authentication.** `auth_rejected` events link to nothing; find the
   `account_presented` event just before them on the same host. Which hosts
   present several accounts? Not every `account_presented` is a sign-in: the
-  host logs one before the firewall decides, so a denied connection has one
-  too, with no `auth_rejected` or `session_opened` after it.
+  host logs one before the firewall decides, so a denied connection can
+  have one too, with no `auth_rejected` or `session_opened` after it.
 - **Volume.** `security_events.details` is JSON text. On a `session_opened`
   event its `bytes_transferred` key holds the bytes that session transferred
   (`details ->> 'bytes_transferred'`). How much does each host usually
