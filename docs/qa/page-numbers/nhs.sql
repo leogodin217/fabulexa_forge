@@ -2163,3 +2163,13 @@ WHERE allocation_reason NOT LIKE 'inpatient_spell:admission_triage%';
 -- @ dimensional.yaml, base.yaml, source.yaml
 -- no query: the clinic's NHS name, and the day NHS England retired the standard
 -- > (the two-week wait, retired as a standard on 1 October 2023)
+
+-- @ README-overlay.md
+-- > It is not in minutes because {no admission wait's delay is a whole number of them}.
+SELECT bool_and(acquired_delay_ns % 60000000000 <> 0)
+FROM dimensional.fact_specialty_queue_wait WHERE allocation_reason = 'inpatient_admission';
+
+-- @ dimensional.yaml, source.yaml
+-- > It is not in minutes because {no other delay is a whole number of them}.
+SELECT bool_and(acquired_delay_ns % 60000000000 <> 0) FILTER (WHERE acquired_delay_ns <> 0)
+FROM source.specialty_queue_waits;

@@ -10,12 +10,6 @@ Customers, staff, orders, bills and cases have the number people know them by fo
 their `id`, `C-1001` for a customer and `SO-218301` for an order; everything else has
 a running number.
 
-Some lengths of time are in nanoseconds here, in a column ending in `_ns`, where the app
-database has whole `_days` or `_hours`: a day is 86,400,000,000,000 and an hour
-3,600,000,000,000.
-`order_lines.back_ordered` is the word yes or no here, where the app database has true or
-false.
-
 There is no history here. For how a thing came to stand as it does, read the
 warehouse or the app database's log. And three columns are empty because
 something is over, not because a value is missing: the representative of a

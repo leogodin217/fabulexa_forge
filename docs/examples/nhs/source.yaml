@@ -590,7 +590,8 @@ source:
         elem__acquired_delay: >-
           How long the patient waited on after getting the consultant or the bed,
           before care went ahead, in nanoseconds; 0 for a bed and for an
-          operation.
+          operation. It is not in minutes because no other delay is a whole number
+          of them.
 
   # ---- the audit log of tracked changes -------------------------------------
   events:

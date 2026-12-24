@@ -505,27 +505,6 @@ WITH days AS (
 SELECT list(day ORDER BY day)[1], list(day ORDER BY day)[2], list(day ORDER BY day)[3]
 FROM days WHERE seconds <> 86400;
 
--- @ README-records.md
--- > where the app database has whole `_days` or `_hours`: a day is {} and an hour {}.
---   {`order_lines.back_ordered` is the word yes or no here, where the app database has true or
---   false}.
--- One ratio on every row, or none.
-SELECT (SELECT CASE WHEN min(b.terms_ns / s.terms_days) = max(b.terms_ns / s.terms_days)
-      THEN min(b.terms_ns / s.terms_days) END
-    FROM base.invoices b JOIN source.invoices s USING (id)),
-  (SELECT CASE WHEN min(ratio) = max(ratio) AND count(ratio) = 3 THEN min(ratio) END FROM (
-    SELECT unnest([b.low_first_response_ns / s.low_first_response_hours,
-      b.normal_first_response_ns / s.normal_first_response_hours,
-      b.priority_first_response_ns / s.priority_first_response_hours]) AS ratio
-    FROM base.policies b JOIN source.policies s USING (id))),
-  (SELECT count(*) > 0 AND bool_and(b.back_ordered = CASE WHEN s.back_ordered THEN 'yes' ELSE 'no' END)
-    FROM base.order_lines b JOIN source.order_lines s USING (id));
-
--- @ base.yaml
--- > in nanoseconds: a day is {}
-SELECT any_value(terms_ns / (epoch(due_at - issued_at) / 86400))
-FROM base.invoices WHERE issued_at BETWEEN '2026-04-01' AND '2026-08-01';
-
 -- @ README-overlay.md
 -- > A job with a single row in `fact_visit` {may have ended with the machine beyond repair}, or
 --   {may still wait for a part}.

@@ -790,7 +790,7 @@ dimensional:
           description: "When the patient got the consultant or the bed; NULL while still waiting at the end of the data."
         - name: acquired_delay_ns
           from: elem__acquired_delay
-          description: "How long the patient waited on after getting the consultant or the bed, before care went ahead, in nanoseconds: divide by 60e9 for minutes. 0 for a bed and for an operation."
+          description: "How long the patient waited on after getting the consultant or the bed, before care went ahead, in nanoseconds: divide by 60e9 for minutes. 0 for a bed and for an operation. It is not in minutes because no other delay is a whole number of them."
 
     # ---- patient timelines --------------------------------------------------
     - name: fact_patient_status

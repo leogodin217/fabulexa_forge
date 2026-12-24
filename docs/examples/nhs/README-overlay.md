@@ -437,7 +437,8 @@ the day of surgery (median 62.0, longest 92.0). The 9 bed waits are all on
 specialty 340's wards (median 30.8 hours). `fact_specialty_queue_wait.acquired_delay_ns`
 is how much longer the patient waited once the consultant or the bed was
 theirs, in nanoseconds (BIGINT; divide by 60e9 for minutes): 46.1 minutes on
-average on the admission waits, 0 on the others.
+average on the admission waits, 0 on the others. It is not in minutes because no
+admission wait's delay is a whole number of them.
 
 ### Known traps
 
