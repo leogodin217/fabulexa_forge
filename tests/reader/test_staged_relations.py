@@ -326,6 +326,25 @@ def test_single_read_dropped_after_first_reading_statement(emit: Emit) -> None:
     assert log.name not in emit._staging.registered
 
 
+def test_probe_builds_and_keeps_a_single_read_relation(emit: Emit) -> None:
+    """A probe builds a single-read relation once and keeps it, however many
+    probes read it; the first `query` then consumes it."""
+    log = _single_read_relation(_ARMS)
+    emit.register_staged([log])
+    count = f"SELECT COUNT(*) FROM ({staged_reference(log)})"
+    expected = emit.query(
+        "SELECT COUNT(*) FROM ("
+        + " UNION ALL ".join(f"({arm})" for arm in _ARMS)
+        + ")",
+        (),
+    )
+    assert [emit.probe(count, ()) for _ in range(3)] == [expected] * 3
+    assert _staged_tables(emit) == [log.name]
+    emit.query(staged_reference(log), ())
+    assert _staged_tables(emit) == []
+    assert log.name not in emit._staging.registered
+
+
 def test_query_batches_refuses_a_staged_relation(emit: Emit) -> None:
     """query_batches refuses a statement naming a staged relation at the call,
     building nothing."""
@@ -404,11 +423,14 @@ def test_interrupted_build_leaves_no_table_and_rebuilds_on_next_read() -> None:
         interrupting = cast(
             "duckdb.DuckDBPyConnection", _InterruptOnce(conn, "INSERT INTO")
         )
-        with pytest.raises(KeyboardInterrupt), store.reading(interrupting, sql):
+        with (
+            pytest.raises(KeyboardInterrupt),
+            store.reading(interrupting, sql, consumes=True),
+        ):
             pytest.fail("the body ran after an interrupted build")
         assert store.built == {}
         assert conn.execute(_CATALOG_SQL).fetchall() == []
-        with store.reading(conn, sql):
+        with store.reading(conn, sql, consumes=True):
             rows = conn.execute(f"{sql} ORDER BY n").fetchall()
     assert rows == [(1,), (2,)]
 

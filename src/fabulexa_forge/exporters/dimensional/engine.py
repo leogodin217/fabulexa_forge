@@ -66,6 +66,7 @@ from fabulexa_forge.exporters.companion import (
 from fabulexa_forge.exporters.date_dimension import (
     check_date_refs_in_range,
     compile_date_dimension_spec,
+    stage_guarded_specs,
 )
 from fabulexa_forge.exporters.dimensional.columns import (
     json_keys_reads,
@@ -1212,8 +1213,11 @@ def export_dimensional(
        removed-directory set — a full export removes nothing).
     4. Validates `overlay`'s `table:` slots against the same union when
        `overlay` is present — so `table: dim_date` is a valid slot.
-    5. Runs `check_date_refs_in_range(emit, specs, config.date_dimension)`
-       as the last pre-write gate, when `config.date_dimension` is present.
+    5. Stages every guarded part (`stage_guarded_specs`) and runs
+       `check_date_refs_in_range(emit, specs, config.date_dimension)` over
+       them as the last pre-write gate, when `config.date_dimension` is
+       present: the writers read the staged rows, so each fact query runs
+       once.
     The calendar spec is appended after the declared tables and before the
     supplement specs, so `write_query_specs` writes declared tables, then
     `dim_date`, then supplements — all three flow through the same write
@@ -1304,6 +1308,7 @@ def export_dimensional(
     if overlay is not None:
         validate_overlay_tables(overlay, all_names)
     if config.date_dimension is not None:
+        specs = stage_guarded_specs(specs)
         check_date_refs_in_range(emit, specs, config.date_dimension)
     with fresh_output_target(out, all_names, config.mode, fmt):
         report = write_query_specs(

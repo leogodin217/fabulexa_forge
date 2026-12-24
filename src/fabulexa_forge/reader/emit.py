@@ -1,9 +1,10 @@
 """Emit I/O layer for fabulexa_forge.reader.
 
 Provides open_emit (file-location, JSON-parse, Sidecar.from_raw delegation,
-read-only DuckDB open), the Emit handle (query, query_typed, query_batches,
-register_staged, close, context manager), and connect_configured (any other
-DuckDB database under the emit connection's resource settings).
+read-only DuckDB open), the Emit handle (query, query_typed,
+query_typed_batches, query_batches, register_staged, close, context manager),
+and configured_connection (any other DuckDB database under the emit connection's
+resource settings).
 """
 
 from __future__ import annotations
@@ -17,20 +18,27 @@ import os
 import re
 import shutil
 import tempfile
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterable
+    from collections.abc import Generator, Iterable, Iterator
 
     import duckdb as _duckdb
+    import pyarrow
 
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.reader.staging import StagedRelation
 
 from fabulexa_forge._sql import register_render_functions
 from fabulexa_forge.errors import ExportRuntimeError
-from fabulexa_forge.reader.carriage import CarriedTable, carry_query
+from fabulexa_forge.reader.carriage import (
+    CarriedBatches,
+    CarriedTable,
+    carry_query,
+    carry_query_batches,
+)
 from fabulexa_forge.reader.errors import (
     EmitNotFoundError,
     RunDatabaseError,
@@ -52,6 +60,7 @@ _DUCKDB_TEMP_DIR_ENV = "FABULEXA_FORGE_DUCKDB_TEMP_DIR"
 _DUCKDB_TEMP_DIR_PREFIX = "fabulexa-forge-duckdb-"
 _CONNECTION_SPILL_PREFIX = "conn-"
 _QUERY_BATCHES_FAILED = "query_batches failed"
+_QUERY_TYPED_BATCHES_FAILED = "query_typed_batches failed"
 _OUT_OF_MEMORY_SENTENCE = (
     f"DuckDB could not finish within its memory limit; set "
     f"{_DUCKDB_MEMORY_LIMIT_ENV} to a larger DuckDB size string."
@@ -63,6 +72,12 @@ _PYTHON_TRACE_RE = re.compile(r"\n\nAt:\n(?:  .+\(\d+\): .+\n)+\Z")
 
 # Per-process spill directories already scheduled for removal at exit.
 _REMOVE_AT_EXIT: set[Path] = set()
+
+# The spill subdirectories of the configured connections open now: one entry per
+# open `configured_connection`, removed (from disk and here) when it closes, and
+# whatever remains removed at exit by one hook (`_remove_live_spill_dirs`).
+_LIVE_SPILL_DIRS: set[Path] = set()
+_live_spill_hook_registered = False
 
 # Numbers each configured connection's spill subdirectory, per process.
 _CONNECTION_NUMBERS = itertools.count(1)
@@ -209,7 +224,7 @@ class _DuckDBSettings:
 def _duckdb_settings() -> _DuckDBSettings:
     """Build the emit connection's DuckDB settings from the environment.
 
-    The one settings builder: `_open_duckdb_readonly` and `connect_configured`
+    The one settings builder: `_open_duckdb_readonly` and `configured_connection`
     both read through it, so every reader-opened connection carries the same
     thread cap, memory limit and spill directory, with the same refusals.
 
@@ -233,9 +248,9 @@ def _connection_spill_dir(process_spill_dir: Path) -> Path:
 
     `<process_spill_dir>/conn-<n>-<random>`, `n` a per-process counter, created
     atomically now (`tempfile.mkdtemp`, so a name is never shared, even with another
-    process spilling into the same user-set directory) and registered for removal
-    at process exit, so two configured connections never share spill files and
-    none is left behind under a user-set directory.
+    process spilling into the same user-set directory) and entered in
+    `_LIVE_SPILL_DIRS` until `_release_spill_dir`. The process's first call
+    registers `_remove_live_spill_dirs` at exit, its only registration.
 
     Args:
         process_spill_dir: The process spill directory (`_duckdb_temp_dir`).
@@ -246,6 +261,7 @@ def _connection_spill_dir(process_spill_dir: Path) -> Path:
     Raises:
         RuntimeEnvironmentError: The subdirectory cannot be created.
     """
+    global _live_spill_hook_registered
     prefix = f"{_CONNECTION_SPILL_PREFIX}{next(_CONNECTION_NUMBERS)}-"
     try:
         path = Path(tempfile.mkdtemp(prefix=prefix, dir=process_spill_dir))
@@ -255,8 +271,24 @@ def _connection_spill_dir(process_spill_dir: Path) -> Path:
             "could not be created "
             f"(set {_DUCKDB_TEMP_DIR_ENV} to a writable directory): {exc}"
         ) from exc
-    atexit.register(shutil.rmtree, path, ignore_errors=True)
+    if not _live_spill_hook_registered:
+        atexit.register(_remove_live_spill_dirs)
+        _live_spill_hook_registered = True
+    _LIVE_SPILL_DIRS.add(path)
     return path
+
+
+def _release_spill_dir(path: Path) -> None:
+    """Remove a configured connection's spill subdirectory from disk and from
+    `_LIVE_SPILL_DIRS`."""
+    shutil.rmtree(path, ignore_errors=True)
+    _LIVE_SPILL_DIRS.discard(path)
+
+
+def _remove_live_spill_dirs() -> None:
+    """Release every spill subdirectory still live (the exit hook)."""
+    for path in sorted(_LIVE_SPILL_DIRS):
+        _release_spill_dir(path)
 
 
 def _memory_limit_refused(memory_limit: str) -> bool:
@@ -304,7 +336,7 @@ def run_database_error(prefix: str, exc: Exception) -> RunDatabaseError:
     carries one appended sentence naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT, and
     an error raised in a registered Python function loses the trace of local
     paths DuckDB appends to it (the chained `exc` still holds it). Public
-    so a connection opened by `connect_configured` reports running out of memory
+    so a connection opened by `configured_connection` reports running out of memory
     exactly as the emit connection does.
 
     Args:
@@ -364,47 +396,59 @@ def _open_duckdb_readonly(run_duckdb_path: Path) -> "_duckdb.DuckDBPyConnection"
     return conn
 
 
-def connect_configured(database: str) -> "_duckdb.DuckDBPyConnection":
-    """Open a DuckDB database under the reader's three resource settings.
+@contextmanager
+def configured_connection(
+    database: str,
+) -> "Iterator[_duckdb.DuckDBPyConnection]":
+    """Open a DuckDB database under the reader's three resource settings, for
+    the length of the `with` block.
 
     The thread cap, memory limit and spill directory `open_emit` applies to the
     emit connection, read from the same environment variables, with the same
     defaults and the same refusals (one shared builder; `_open_duckdb_readonly`
     uses it too). The connection spills into its own subdirectory of the
     process spill directory (`conn-<n>-<random>`, `n` a per-process counter),
-    created atomically on open and registered for removal at process exit, so
-    two configured connections never share spill files and none is left behind under
-    FABULEXA_FORGE_DUCKDB_TEMP_DIR. No setting changes what a statement returns.
-    The session starts in UTC (`_INITIAL_ZONE_SQL`).
+    created atomically on open, so two configured connections never share spill
+    files. On leaving the block the connection is closed and its subdirectory
+    removed, so what the process keeps is bounded by the connections open at
+    once; one exit hook removes those still open at process exit. No setting
+    changes what a statement returns. The session starts in UTC
+    (`_INITIAL_ZONE_SQL`).
 
     Args:
         database: ":memory:" for an in-memory instance, or the path of a
             database file to create or open read-write.
 
-    Returns:
+    Yields:
         An open connection with `threads`, `memory_limit` and `temp_directory`
         set.
 
     Raises:
         RuntimeEnvironmentError: An environment variable carries a value
             `open_emit` would refuse, or the subdirectory cannot be created.
-        ExportRuntimeError: The database file cannot be created or opened.
+        ExportRuntimeError: The database file cannot be created or opened;
+            DuckDB's error is its cause.
     """
     import duckdb
 
     settings = _duckdb_settings()
-    settings = dataclasses.replace(
-        settings, temp_directory=_connection_spill_dir(settings.temp_directory)
-    )
+    spill_dir = _connection_spill_dir(settings.temp_directory)
     try:
-        conn = duckdb.connect(database, config=settings.config())
-        conn.execute(_INITIAL_ZONE_SQL)
-    except Exception as exc:
-        _raise_if_memory_limit_refused(settings.memory_limit, exc)
-        raise ExportRuntimeError(
-            f"failed to open DuckDB database at {database}: {exc}"
-        ) from exc
-    return conn
+        settings = dataclasses.replace(settings, temp_directory=spill_dir)
+        try:
+            conn = duckdb.connect(database, config=settings.config())
+            conn.execute(_INITIAL_ZONE_SQL)
+        except Exception as exc:
+            _raise_if_memory_limit_refused(settings.memory_limit, exc)
+            raise ExportRuntimeError(
+                f"failed to open DuckDB database at {database}: {exc}"
+            ) from exc
+        try:
+            yield conn
+        finally:
+            conn.close()
+    finally:
+        _release_spill_dir(spill_dir)
 
 
 def _open_batch_cursor(
@@ -481,6 +525,16 @@ def _iter_batches(
         cursor.close()
 
 
+def _fetched_batches(
+    batches: "Iterator[pyarrow.RecordBatch]",
+) -> "Generator[pyarrow.RecordBatch, None, None]":
+    """`batches`, a fetch that fails raised as RunDatabaseError."""
+    try:
+        yield from batches
+    except Exception as exc:
+        raise run_database_error(_QUERY_TYPED_BATCHES_FAILED, exc) from exc
+
+
 class Emit:
     """An open base-layer emit: a typed Sidecar plus a read-only DuckDB connection.
 
@@ -535,8 +589,40 @@ class Emit:
                 FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT. Refused before it runs when
                 it names a staged relation not registered (`register_staged`).
         """
+        return self._rows(sql, parameters, consumes=True)
+
+    def probe(
+        self,
+        sql: str,
+        parameters: tuple[object, ...],
+    ) -> list[tuple[object, ...]]:
+        """Execute a read-only SQL query as `query` does, without consuming what
+        it reads.
+
+        A single-read relation the statement reads is built if it is not yet and
+        kept for the statement that consumes it (as a DESCRIBE keeps it): the
+        range guard aggregates a staged guarded part this way before the write
+        that reads it (`exporters.date_dimension.check_date_refs_in_range`).
+
+        Args:
+            sql: A read-only SQL statement.
+            parameters: Positional bind parameters; the empty tuple when none.
+
+        Returns:
+            All result rows as tuples, in the query's result order.
+
+        Raises:
+            RunDatabaseError: As `query`.
+        """
+        return self._rows(sql, parameters, consumes=False)
+
+    def _rows(
+        self, sql: str, parameters: tuple[object, ...], consumes: bool
+    ) -> list[tuple[object, ...]]:
+        """`query` and `probe`'s one body: run `sql` under the staging store's
+        read (`StagingStore.reading`, `consumes` as given), fetch every row."""
         try:
-            with self._staging.reading(self._conn, sql):
+            with self._staging.reading(self._conn, sql, consumes):
                 rows = self._conn.execute(sql, list(parameters)).fetchall()
         except Exception as exc:
             raise run_database_error("query failed", exc) from exc
@@ -570,10 +656,55 @@ class Emit:
                 (`register_staged`).
         """
         try:
-            with self._staging.reading(self._conn, sql):
+            with self._staging.reading(self._conn, sql, consumes=True):
                 return carry_query(self._conn, sql, parameters)
         except Exception as exc:
             raise run_database_error("query_typed failed", exc) from exc
+
+    @contextmanager
+    def query_typed_batches(
+        self,
+        sql: str,
+        parameters: tuple[object, ...],
+        batch_rows: int,
+    ) -> "Generator[CarriedBatches, None, None]":
+        """Execute a read-only SELECT and stream its result as typed Arrow record
+        batches (`carry_query_batches` on the emit's connection).
+
+        `query_typed`, a batch at a time: the same columns, types and rows in
+        the same order, at most `batch_rows` rows per batch, one batch held at a
+        time. Unlike `query_batches` the statement runs on the emit's own
+        connection under the staging store's read (`StagingStore.reading`), so
+        it reads staged relations as `query_typed` does; a single-read relation
+        it reads is dropped once the body exits. The emit's connection is busy
+        until then: no other statement may run on this emit (or a
+        `with_sidecar` view of it) inside the body.
+
+        Args:
+            sql: A read-only SELECT against run.duckdb.
+            parameters: Positional bind parameters; the empty tuple when none.
+            batch_rows: The most rows per batch; a positive integer.
+
+        Yields:
+            The carried batches.
+
+        Raises:
+            RunDatabaseError: As `query_typed`, at entry; a fetch that fails
+                raises it from the pull.
+        """
+        with ExitStack() as stack:
+            try:
+                stack.enter_context(
+                    self._staging.reading(self._conn, sql, consumes=True)
+                )
+                carried = stack.enter_context(
+                    carry_query_batches(self._conn, sql, parameters, batch_rows)
+                )
+            except Exception as exc:
+                raise run_database_error(_QUERY_TYPED_BATCHES_FAILED, exc) from exc
+            yield dataclasses.replace(
+                carried, batches=_fetched_batches(carried.batches)
+            )
 
     def query_batches(
         self,
@@ -665,11 +796,12 @@ class Emit:
         Evicting a horizon drops its built tables and forgets its registrations (and
         every registered relation whose statements read one). A single-read relation
         is dropped and forgotten once the first statement that reads it has completed
-        (DESCRIBE excluded). So what is registered and built is bounded by the held
-        horizons, never by the number of asks. Every staged table is temporary to this
-        connection and goes with it at `close`. No setting changes what a statement
-        returns: a statement over staged relations returns exactly the rows, in exactly
-        the order, of the same statement over their recipes.
+        (a DESCRIBE and a `probe` excluded). So what is registered and built is
+        bounded by the held horizons, never by the number of asks. Every staged
+        table is temporary to this connection and goes with it at `close`. No
+        setting changes what a statement returns: a statement over staged relations
+        returns exactly the rows, in exactly the order, of the same statement over
+        their recipes.
 
         Held SQL: a statement naming a staged relation that is not registered now (its
         horizon evicted, or a single-read relation already read) is refused by `query`

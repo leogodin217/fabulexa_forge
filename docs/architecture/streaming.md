@@ -112,7 +112,7 @@ format: jsonl {seq, op, ts, kind, key:{<elected>}, after}
   not a `SELECT` — and adds non-relation targets (stdout, a
   Kafka broker). They are therefore streaming-local, co-located with the engine, and are
   **not** members of the generic `writers/` family and do not use its `SELECT →
-  Emit.query_typed → row-count` contract.
+  typed Arrow read → row-count` contract.
 - **Forbidden imports.** No dependency on the bundle's producer; the vendored
   `contract/` is the only coupling. `confluent-kafka` is an optional install extra
   (`[kafka]`), imported lazily inside the kafka sink only — never at package import time,
@@ -1963,7 +1963,7 @@ engine and the writers also assert the sink/out pairing defensively
   the timestamp remains faithful to the absolute instant.
 - **The JSONL sink is streaming-local.** It consumes a lazily
   merged, `seq`-stamped event iterable rather than a single `SELECT`, and it adds stdout
-  as a target class — neither fits the generic writer's `SELECT → query_typed →
+  as a target class — neither fits the generic writer's `SELECT → typed Arrow read →
   row-count` contract, so JSONL serialization lives with the engine, not in `writers/`.
 - **The author declares the Debezium source identity.** The `source.connector` / `name`
   / `db` / `schema` / `version` identity maps to no base value; rather than invent a

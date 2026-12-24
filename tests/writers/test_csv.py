@@ -552,3 +552,27 @@ def test_write_csv_concatenates_parts_in_order(tmp_path: Path) -> None:
         csv.reader((out_dir / "t.csv").read_text(encoding="utf-8").splitlines())
     )
     assert rows == [["record_id"], ["e002"], ["e001"]]
+
+
+def test_write_csv_streams_batches_to_the_same_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A part read in many small batches, written as each is fetched, is the
+    file one batch writes: batch edges leave no mark."""
+    emit_dir = build_test_emit(tmp_path)
+    sql = (
+        "SELECT i AS n, CASE WHEN i % 3 = 0 THEN NULL ELSE 'v,' || i END AS label,"
+        " CAST(i AS DOUBLE) / 7 AS ratio FROM range(5000) AS r(i) ORDER BY n"
+    )
+    whole_dir, small_dir = tmp_path / "whole", tmp_path / "small"
+    whole_dir.mkdir()
+    small_dir.mkdir()
+
+    with open_emit(emit_dir) as emit:
+        whole = write_csv(emit, "t", (sql, sql), whole_dir)
+        monkeypatch.setattr("fabulexa_forge.writers.csv._ROWS_PER_CHUNK", 3)
+        small = write_csv(emit, "t", (sql, sql), small_dir)
+
+    assert whole == small
+    assert small.row_count == 10_000
+    assert (small_dir / "t.csv").read_bytes() == (whole_dir / "t.csv").read_bytes()

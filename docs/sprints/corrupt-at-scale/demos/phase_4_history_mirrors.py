@@ -24,6 +24,7 @@ import json
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest import mock
@@ -39,9 +40,11 @@ from corrupters.test_scale import (  # noqa: E402
 
 from fabulexa_forge.config.loader import load_corrupt_config  # noqa: E402
 from fabulexa_forge.corrupters.engine import corrupt_emit  # noqa: E402
-from fabulexa_forge.reader.emit import connect_configured, open_emit  # noqa: E402
+from fabulexa_forge.reader.emit import configured_connection, open_emit  # noqa: E402
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     import duckdb
 
 SAMPLE_CONFIG = """
@@ -78,14 +81,16 @@ def run_arm(emit_dir: Path, scratch: Path, count: int) -> tuple[float, int, int]
     out_dir = scratch / f"out-{count}"
     working: list[CountingConnection] = []
 
-    def counting_connect(path: str) -> CountingConnection:
-        connection = CountingConnection(connect_configured(path))
-        working.append(connection)
-        return connection
+    @contextmanager
+    def counting_connect(path: str) -> "Iterator[CountingConnection]":
+        with configured_connection(path) as real:
+            connection = CountingConnection(real)
+            working.append(connection)
+            yield connection
 
     with (
         mock.patch(
-            "fabulexa_forge.corrupters.state.connect_configured", counting_connect
+            "fabulexa_forge.corrupters.state.configured_connection", counting_connect
         ),
         open_emit(emit_dir) as emit,
     ):

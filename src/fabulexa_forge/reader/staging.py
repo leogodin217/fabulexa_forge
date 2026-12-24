@@ -9,8 +9,9 @@ relation's own staged reads first), the two most recently used horizons held
 (registering or reading a horizon's relations uses it; a registration evicts
 beyond them), a horizon's registrations forgotten with its tables when it is
 evicted, a single-read relation dropped and forgotten once the statement that
-read it has completed, so what is registered and built is bounded by the held
-horizons, never by the number of asks. A statement naming a relation that is
+read it has completed (a probe or a DESCRIBE reads without consuming), so what
+is registered and built is bounded by the held horizons, never by the number of
+asks. A statement naming a relation that is
 not registered is refused before it runs: whoever holds compiled SQL past its
 registration registers its relations again first (a compiled spec carries them,
 `QuerySpec.staged`). A batched cursor is its own connection and cannot see
@@ -100,6 +101,13 @@ def staged_relation(
     )
 
 
+def create_temp_table_from(select: str, quoted_name: str) -> tuple[str, ...]:
+    """The one statement staging `select` as the temp table `quoted_name`
+    (`CREATE TEMP TABLE <quoted_name> AS <select>`): `staged_relation`'s
+    `statements_of`, given `select` (`functools.partial`)."""
+    return (f"CREATE TEMP TABLE {quoted_name} AS {select}",)
+
+
 def staged_reference(relation: StagedRelation) -> str:
     """`SELECT * FROM temp."<name>"` — the replacing SELECT a compile uses in
     place of the relation's recipe."""
@@ -156,13 +164,13 @@ class StagingStore:
     registered relations only), so no statement loses a horizon it reads. Evicting
     a horizon drops its built tables and forgets its registrations, and every
     registered relation whose statements read a forgotten one. A single-read
-    relation is dropped and forgotten once the statement that read it completes. So
-    `registered`, `built` and `recency` stay bounded by the held horizons (and what
-    one registration names), whatever the number of asks. A statement naming a
-    staged relation not registered is refused before it runs (`reading`): SQL held
-    past its horizon's eviction, or past its single-read relation's read, has its
-    relations registered again first (a held spec: by running it,
-    `QuerySpec.staged`).
+    relation is dropped and forgotten once the statement that read it completes (a
+    probe or a DESCRIBE keeps it, `reading`). So `registered`, `built` and
+    `recency` stay bounded by the held horizons (and what one registration names),
+    whatever the number of asks. A statement naming a staged relation not
+    registered is refused before it runs (`reading`): SQL held past its horizon's
+    eviction, or past its single-read relation's read, has its relations
+    registered again first (a held spec: by running it, `QuerySpec.staged`).
 
     Shared by every `Emit.with_sidecar` view of one emit; never closed by itself
     (its tables go with the connection).
@@ -194,7 +202,7 @@ class StagingStore:
 
     @contextmanager
     def reading(
-        self, conn: "_duckdb.DuckDBPyConnection", sql: str
+        self, conn: "_duckdb.DuckDBPyConnection", sql: str, consumes: bool
     ) -> "Generator[None, None, None]":
         """Run the body with every relation `sql` reads built.
 
@@ -202,12 +210,14 @@ class StagingStore:
         relation not registered. Otherwise marks the read horizons most recently
         used (evicting nothing), builds what is not built yet, a relation's own
         reads before it (`_reads_of`), then runs the body; once the body has
-        completed, drops and forgets each single-read relation `sql` read, unless
-        `sql` is a DESCRIBE.
+        completed, drops and forgets each single-read relation `sql` read, when
+        `sql` consumes what it reads: `consumes` and not a DESCRIBE.
 
         Args:
             conn: The emit's connection.
             sql: The statement the body runs.
+            consumes: False for a probe (`Emit.probe`): its single-read
+                relations are built and kept for the statement that reads them.
 
         Raises:
             RunDatabaseError: `sql` reads a staged relation not registered, before
@@ -224,7 +234,7 @@ class StagingStore:
                     self.built[relation.name] = relation
             yield
         finally:
-            if _DESCRIBE_RE.match(sql) is None:
+            if consumes and _DESCRIBE_RE.match(sql) is None:
                 for relation in reads:
                     if relation.single_read and relation.name in self.built:
                         _drop(conn, relation.name)

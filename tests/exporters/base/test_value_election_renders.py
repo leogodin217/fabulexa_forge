@@ -95,7 +95,9 @@ def test_render_decimal_composes_authority_expr(tmp_path: Path) -> None:
         elected_spec = replace(
             spec, render=(("prop__error_rate", DecimalElection(decimal=(6, 2))),)
         )
-        sql = build_base_render_sql(emit.sidecar, fork_path, elected_spec, anchor, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, elected_spec, anchor, None, copied=True
+        )
         rows = {r["id"]: r for r in _rows(emit, sql)}
     expected = (
         render_decimal_expr(
@@ -131,7 +133,9 @@ def test_render_json_keys_composes_authority_expr(tmp_path: Path) -> None:
                 ),
             ),
         )
-        sql = build_base_render_sql(emit.sidecar, fork_path, elected_spec, anchor, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, elected_spec, anchor, None, copied=True
+        )
         rows = {r["id"]: r for r in _rows(emit, sql)}
     expected = (
         render_json_keys_expr(
@@ -170,7 +174,9 @@ def test_render_instant_renders_identically_to_structural_instant(
                 ),
             ),
         )
-        sql = build_base_render_sql(emit.sidecar, fork_path, elected_spec, anchor, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, elected_spec, anchor, None, copied=True
+        )
         rows = {r["id"]: r for r in _rows(emit, sql)}
     expected = render_anchor_temporal_expr(
         anchor,
@@ -192,7 +198,9 @@ def test_render_no_election_byte_identical_to_default(tmp_path: Path) -> None:
     no json_keys call: the default rendering stays a plain cast-back."""
     with _widget_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-        sql = build_base_render_sql(emit.sidecar, fork_path, spec, anchor, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, spec, anchor, None, copied=True
+        )
     assert 'CAST("_base"."prop__error_rate" AS DOUBLE) AS "prop__error_rate"' in sql
     assert "DECIMAL(" not in sql
     assert "forge_json_keys(" not in sql
@@ -211,7 +219,9 @@ def test_unelected_sibling_column_cast_back_unaffected(tmp_path: Path) -> None:
         elected_spec = replace(
             spec, render=(("prop__error_rate", DecimalElection(decimal=(6, 2))),)
         )
-        sql = build_base_render_sql(emit.sidecar, fork_path, elected_spec, anchor, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, elected_spec, anchor, None, copied=True
+        )
         rows = {r["id"]: r for r in _rows(emit, sql)}
     assert rows["w001"]["prop__opened_at"] == "2024-02-01"
     assert 'CAST("_base"."prop__opened_at" AS VARCHAR) AS "prop__opened_at"' in sql
@@ -243,7 +253,9 @@ def test_reference_value_column_unaffected_by_render_entry(tmp_path: Path) -> No
                 ),
             ),
         )
-        sql = build_base_render_sql(emit.sidecar, fork_path, elected_spec, anchor, None)
+        sql = build_base_render_sql(
+            emit.sidecar, fork_path, elected_spec, anchor, None, copied=True
+        )
         table = emit.query_typed(sql, ()).data.to_pydict()
     assert "forge_json_keys(" not in sql
     id_out = elected_spec.column_renames["record_id"]

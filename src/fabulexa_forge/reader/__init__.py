@@ -12,7 +12,7 @@ from fabulexa_forge.reader.conformance import (
 from fabulexa_forge.reader.documentation import ColumnDoc, Documentation, EnumOption
 from fabulexa_forge.reader.emit import (
     Emit,
-    connect_configured,
+    configured_connection,
     open_emit,
     pin_session_timezone,
     run_database_error,
@@ -125,7 +125,7 @@ __all__ = [
     "build_membership_relation_sql",
     "build_records_relation_sql",
     "carry_query",
-    "connect_configured",
+    "configured_connection",
     "open_emit",
     "pin_session_timezone",
     "records_column_role",

@@ -371,7 +371,11 @@ limit: 0 missing over 133,693 declared defects (the check the design recorded as
 its Claim 23). Every orphaned reference renders
 exactly its `orphan_key`, the clean exports carry no artifact, every export repeats
 byte-identically, and every peak is under 4 GiB (exports at most 1.37 GiB, nhs
-source; the whole-tape tier-1 play at most 3.26 GiB, clean security-logs). **The
+source; the whole-tape tier-1 play at most 3.26 GiB, clean security-logs). On forge
+`ed6a2f8f` (emit `65e40fad5`, THP `madvise`), every export of the nhs and security-logs
+bundles corrupted by their shipped and every-operation configs peaks at most 1.22 GiB
+(nhs, shipped config, source) and every stream at most 1.25 GiB; the tier-1 play was not
+re-measured. **The
 check was met then except for 211 `tick_collision` defects (21 nhs every-operation,
 96 security-logs every-operation, 94 security-logs packed) that named a tick holding one
 row: a chained collide, which forge now skips ([`corrupters.md`](corrupters.md) § What

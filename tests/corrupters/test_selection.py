@@ -53,14 +53,25 @@ from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 from ._helpers import column_spec, declared_sidecar, table_spec, working_table
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 _FORK_PATH = "trunk"
-_STATE = CorruptState(tables={})
-"""A working set whose connection runs the selection statements under test."""
+
+
+@pytest.fixture(scope="module")
+def state() -> Iterator[CorruptState]:
+    """A working set whose connection runs the selection statements under
+    test, closed when the module's tests end."""
+    opened = CorruptState(tables={})
+    try:
+        yield opened
+    finally:
+        opened.close()
 
 
 def _population(
+    state: CorruptState,
     table: WorkingTable,
     where: dict[str, PredicateValue] | None,
     history_value_type: str | None,
@@ -68,7 +79,7 @@ def _population(
     """The content `resolve_population_with_indices` selects, each row checked
     to be the working row its physical index names."""
     content, indices = resolve_population_with_indices(
-        _STATE, table, _FORK_PATH, where, history_value_type
+        state, table, _FORK_PATH, where, history_value_type
     )
     assert content.equals(table.data.take(indices))
     return content
@@ -94,7 +105,9 @@ def _patient_spec() -> TableSpec:
 # ---------------------------------------------------------------------------
 
 
-def test_canonical_order_orders_every_column_ascending_nulls_first() -> None:
+def test_canonical_order_orders_every_column_ascending_nulls_first(
+    state: CorruptState,
+) -> None:
     # fork_path and record_id are held constant so `age` is the sole
     # discriminating column, isolating the NULLS FIRST behavior.
     spec = table_spec(
@@ -115,11 +128,11 @@ def test_canonical_order_orders_every_column_ascending_nulls_first() -> None:
             {"fork_path": _FORK_PATH, "record_id": "p1", "age": 10},
         ],
     )
-    population = _population(wt, None, None)
+    population = _population(state, wt, None, None)
     assert population.column("age").to_pylist() == [None, 10, 40]
 
 
-def test_canonical_order_independent_of_arrow_input_order() -> None:
+def test_canonical_order_independent_of_arrow_input_order(state: CorruptState) -> None:
     spec = _patient_spec()
     rows = [
         {
@@ -133,14 +146,16 @@ def test_canonical_order_independent_of_arrow_input_order() -> None:
     ]
     wt_a = working_table(spec, rows)
     wt_b = working_table(spec, list(reversed(rows)))
-    pop_a = _population(wt_a, None, None)
-    pop_b = _population(wt_b, None, None)
+    pop_a = _population(state, wt_a, None, None)
+    pop_b = _population(state, wt_b, None, None)
     assert (
         pop_a.column("record_id").to_pylist() == pop_b.column("record_id").to_pylist()
     )
 
 
-def test_canonical_order_byte_identical_rows_tie_as_multiset() -> None:
+def test_canonical_order_byte_identical_rows_tie_as_multiset(
+    state: CorruptState,
+) -> None:
     spec = _patient_spec()
     row = {
         "fork_path": _FORK_PATH,
@@ -150,7 +165,7 @@ def test_canonical_order_byte_identical_rows_tie_as_multiset() -> None:
         "name": "dup",
     }
     wt = working_table(spec, [row, row, row])
-    population = _population(wt, None, None)
+    population = _population(state, wt, None, None)
     assert population.num_rows == 3
     assert set(population.column("record_id").to_pylist()) == {"p1"}
 
@@ -194,35 +209,35 @@ def _mixed_type_wt() -> WorkingTable:
     )
 
 
-def test_where_matches_bigint_column_with_string_literal() -> None:
+def test_where_matches_bigint_column_with_string_literal(state: CorruptState) -> None:
     wt = _mixed_type_wt()
-    population = _population(wt, {"age": "40"}, None)
+    population = _population(state, wt, {"age": "40"}, None)
     assert population.column("record_id").to_pylist() == ["p1"]
 
 
-def test_where_matches_boolean_column() -> None:
+def test_where_matches_boolean_column(state: CorruptState) -> None:
     wt = _mixed_type_wt()
-    population = _population(wt, {"active": "false"}, None)
+    population = _population(state, wt, {"active": "false"}, None)
     assert population.column("record_id").to_pylist() == ["p2"]
 
 
-def test_where_matches_varchar_column_needing_quoting() -> None:
+def test_where_matches_varchar_column_needing_quoting(state: CorruptState) -> None:
     wt = _mixed_type_wt()
-    population = _population(wt, {"name": "a"}, None)
+    population = _population(state, wt, {"name": "a"}, None)
     assert population.column("record_id").to_pylist() == ["p1"]
 
 
-def test_where_conjunction_of_two_keys() -> None:
+def test_where_conjunction_of_two_keys(state: CorruptState) -> None:
     wt = _mixed_type_wt()
-    population = _population(wt, {"age": "40", "active": "true"}, None)
+    population = _population(state, wt, {"age": "40", "active": "true"}, None)
     assert population.column("record_id").to_pylist() == ["p1"]
-    population_none = _population(wt, {"age": "40", "active": "false"}, None)
+    population_none = _population(state, wt, {"age": "40", "active": "false"}, None)
     assert population_none.num_rows == 0
 
 
-def test_where_zero_matches_yields_empty_population() -> None:
+def test_where_zero_matches_yields_empty_population(state: CorruptState) -> None:
     wt = _mixed_type_wt()
-    population = _population(wt, {"age": "999"}, None)
+    population = _population(state, wt, {"age": "999"}, None)
     assert population.num_rows == 0
 
 
@@ -237,7 +252,7 @@ def test_where_zero_matches_yields_empty_population() -> None:
     ],
 )
 def test_where_list_null_and_not_in_forms(
-    value: PredicateValue, selected: list[str]
+    state: CorruptState, value: PredicateValue, selected: list[str]
 ) -> None:
     """A list selects its alternatives, null the NULL rows, and `not_in` the
     exact complement, NULL rows included unless null is listed."""
@@ -258,7 +273,7 @@ def test_where_list_null_and_not_in_forms(
             for record_id, age in (("r1", 5), ("r2", 6), ("r3", None))
         ],
     )
-    population = _population(wt, {"age": value}, None)
+    population = _population(state, wt, {"age": value}, None)
     assert population.column("record_id").to_pylist() == selected
 
 
@@ -274,7 +289,10 @@ def test_where_list_null_and_not_in_forms(
     ],
 )
 def test_where_reads_a_history_value_in_the_type_given(
-    history_value_type: str | None, value: PredicateValue, selected: list[str]
+    state: CorruptState,
+    history_value_type: str | None,
+    value: PredicateValue,
+    selected: list[str],
 ) -> None:
     """Under a type, `value` is compared as that type and an unreadable text is
     NULL; under None, as the stored text."""
@@ -294,7 +312,7 @@ def test_where_reads_a_history_value_in_the_type_given(
             for record_id, text in (("r1", "5"), ("r2", "twelve"), ("r3", None))
         ],
     )
-    population = _population(wt, {"value": value}, history_value_type)
+    population = _population(state, wt, {"value": value}, history_value_type)
     assert population.column("record_id").to_pylist() == selected
 
 
@@ -361,7 +379,7 @@ def test_single_tracked_property_is_the_one_pair_left(
     assert found == selected
 
 
-def test_where_composes_with_prior_mutations() -> None:
+def test_where_composes_with_prior_mutations(state: CorruptState) -> None:
     """A where filter selects against the working table's *current* content,
     not a re-read of the source."""
     spec = _patient_spec()
@@ -384,8 +402,8 @@ def test_where_composes_with_prior_mutations() -> None:
     )
     mutated_wt = WorkingTable(spec=wt.spec, data=mutated_data)
 
-    matches_old = _population(mutated_wt, {"age": "40"}, None)
-    matches_new = _population(mutated_wt, {"age": "99"}, None)
+    matches_old = _population(state, mutated_wt, {"age": "40"}, None)
+    matches_new = _population(state, mutated_wt, {"age": "99"}, None)
     assert matches_old.num_rows == 0
     assert matches_new.num_rows == 1
 
@@ -806,7 +824,9 @@ def _spec_with_record_id(
     )
 
 
-def test_derive_row_weights_entity_scoped_subset_via_one_rng_sample() -> None:
+def test_derive_row_weights_entity_scoped_subset_via_one_rng_sample(
+    state: CorruptState,
+) -> None:
     spec_a = _spec_with_record_id("records__a", "a")
     spec_b = _spec_with_record_id("records__b", "b")
     wt_a = working_table(
@@ -823,19 +843,21 @@ def test_derive_row_weights_entity_scoped_subset_via_one_rng_sample() -> None:
             {"fork_path": _FORK_PATH, "record_id": "x3"},
         ],
     )
-    content_a = _population(wt_a, None, None)
-    content_b = _population(wt_b, None, None)
+    content_a = _population(state, wt_a, None, None)
+    content_b = _population(state, wt_b, None, None)
     placement = EntityScoped(kind="entity_scoped", entities=Amount(count=1))
     rng = _StubSample(["x2"])
     weights = derive_row_weights(
-        _STATE, placement, [(wt_a, content_a, None), (wt_b, content_b, None)], rng
+        state, placement, [(wt_a, content_a, None), (wt_b, content_b, None)], rng
     )
     assert rng.calls == [(["x1", "x2", "x3"], 1)]
     assert weights[0] == [0.0, 1.0]
     assert weights[1] == [1.0, 0.0]
 
 
-def test_derive_row_weights_clustered_temporal_window_membership() -> None:
+def test_derive_row_weights_clustered_temporal_window_membership(
+    state: CorruptState,
+) -> None:
     spec = _spec_with_record_id(
         "records__sensor", "sensor", (column_spec("ts", "BIGINT"),)
     )
@@ -848,12 +870,12 @@ def test_derive_row_weights_clustered_temporal_window_membership() -> None:
             {"fork_path": _FORK_PATH, "record_id": "r4", "ts": None},
         ],
     )
-    content = _population(wt, None, None)
+    content = _population(state, wt, None, None)
     placement = ClusteredTemporal(
         kind="clustered_temporal", column="ts", clusters=1, width=5
     )
     rng = _StubSample([10])
-    weights = derive_row_weights(_STATE, placement, [(wt, content, None)], rng)
+    weights = derive_row_weights(state, placement, [(wt, content, None)], rng)
     assert rng.calls == [([10, 12, 50], 1)]
     ts_by_position = content.column("ts").to_pylist()
     expected = [
@@ -863,7 +885,9 @@ def test_derive_row_weights_clustered_temporal_window_membership() -> None:
     assert weights[0][ts_by_position.index(50)] == 0.0
 
 
-def test_derive_row_weights_clustered_temporal_table_lacking_column_all_zero() -> None:
+def test_derive_row_weights_clustered_temporal_table_lacking_column_all_zero(
+    state: CorruptState,
+) -> None:
     spec_with = _spec_with_record_id(
         "records__sensor", "sensor", (column_spec("ts", "BIGINT"),)
     )
@@ -874,14 +898,14 @@ def test_derive_row_weights_clustered_temporal_table_lacking_column_all_zero() -
     wt_without = working_table(
         spec_without, [{"fork_path": _FORK_PATH, "record_id": "r2"}]
     )
-    content_with = _population(wt_with, None, None)
-    content_without = _population(wt_without, None, None)
+    content_with = _population(state, wt_with, None, None)
+    content_without = _population(state, wt_without, None, None)
     placement = ClusteredTemporal(
         kind="clustered_temporal", column="ts", clusters=1, width=5
     )
     rng = _StubSample([10])
     weights = derive_row_weights(
-        _STATE,
+        state,
         placement,
         [(wt_with, content_with, None), (wt_without, content_without, None)],
         rng,
@@ -889,7 +913,9 @@ def test_derive_row_weights_clustered_temporal_table_lacking_column_all_zero() -
     assert weights[1] == [0.0]
 
 
-def test_derive_row_weights_correlated_match_and_nonmatch_and_null() -> None:
+def test_derive_row_weights_correlated_match_and_nonmatch_and_null(
+    state: CorruptState,
+) -> None:
     spec = _spec_with_record_id(
         "records__patient", "patient", (column_spec("status", "VARCHAR"),)
     )
@@ -901,19 +927,21 @@ def test_derive_row_weights_correlated_match_and_nonmatch_and_null() -> None:
             {"fork_path": _FORK_PATH, "record_id": "p3", "status": None},
         ],
     )
-    content = _population(wt, None, None)
+    content = _population(state, wt, None, None)
     placement = Correlated(
         kind="correlated", column="status", value="active", weight=5.0
     )
     weights = derive_row_weights(
-        _STATE, placement, [(wt, content, None)], random.Random(0)
+        state, placement, [(wt, content, None)], random.Random(0)
     )
     status_by_position = content.column("status").to_pylist()
     expected = [5.0 if s == "active" else 1.0 for s in status_by_position]
     assert weights[0] == expected
 
 
-def test_derive_row_weights_correlated_typed_equality_string_against_bigint() -> None:
+def test_derive_row_weights_correlated_typed_equality_string_against_bigint(
+    state: CorruptState,
+) -> None:
     spec = _spec_with_record_id(
         "records__actor", "actor", (column_spec("age", "BIGINT"),)
     )
@@ -924,45 +952,49 @@ def test_derive_row_weights_correlated_typed_equality_string_against_bigint() ->
             {"fork_path": _FORK_PATH, "record_id": "a2", "age": 10},
         ],
     )
-    content = _population(wt, None, None)
+    content = _population(state, wt, None, None)
     placement = Correlated(kind="correlated", column="age", value="40", weight=2.0)
     weights = derive_row_weights(
-        _STATE, placement, [(wt, content, None)], random.Random(0)
+        state, placement, [(wt, content, None)], random.Random(0)
     )
     assert weights[0] == [2.0, 1.0]
 
 
-def test_derive_row_weights_correlated_table_lacking_column_all_one() -> None:
+def test_derive_row_weights_correlated_table_lacking_column_all_one(
+    state: CorruptState,
+) -> None:
     spec = _spec_with_record_id("records__other", "other")
     wt = working_table(spec, [{"fork_path": _FORK_PATH, "record_id": "o1"}])
-    content = _population(wt, None, None)
+    content = _population(state, wt, None, None)
     placement = Correlated(
         kind="correlated", column="status", value="active", weight=5.0
     )
     weights = derive_row_weights(
-        _STATE, placement, [(wt, content, None)], random.Random(0)
+        state, placement, [(wt, content, None)], random.Random(0)
     )
     assert weights[0] == [1.0]
 
 
-def test_derive_row_weights_correlated_consumes_no_rng() -> None:
+def test_derive_row_weights_correlated_consumes_no_rng(state: CorruptState) -> None:
     spec = _spec_with_record_id(
         "records__patient", "patient", (column_spec("status", "VARCHAR"),)
     )
     wt = working_table(
         spec, [{"fork_path": _FORK_PATH, "record_id": "p1", "status": "active"}]
     )
-    content = _population(wt, None, None)
+    content = _population(state, wt, None, None)
     placement = Correlated(
         kind="correlated", column="status", value="active", weight=5.0
     )
     rng = random.Random(0)
     state_before = rng.getstate()
-    derive_row_weights(_STATE, placement, [(wt, content, None)], rng)
+    derive_row_weights(state, placement, [(wt, content, None)], rng)
     assert rng.getstate() == state_before
 
 
-def test_derive_row_weights_alignment_matches_canonical_row_order() -> None:
+def test_derive_row_weights_alignment_matches_canonical_row_order(
+    state: CorruptState,
+) -> None:
     """Population crafted so a naive unordered readback would misalign the
     computed flag with the wrong row (§ Placement)."""
     spec = _spec_with_record_id(
@@ -976,13 +1008,13 @@ def test_derive_row_weights_alignment_matches_canonical_row_order() -> None:
             {"fork_path": _FORK_PATH, "record_id": "p1", "status": "discharged"},
         ],
     )
-    content = _population(wt, None, None)
+    content = _population(state, wt, None, None)
     assert content.column("record_id").to_pylist() == ["p1", "p9"]
     placement = Correlated(
         kind="correlated", column="status", value="active", weight=9.0
     )
     weights = derive_row_weights(
-        _STATE, placement, [(wt, content, None)], random.Random(0)
+        state, placement, [(wt, content, None)], random.Random(0)
     )
     assert weights[0] == [1.0, 9.0]
 

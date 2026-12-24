@@ -105,7 +105,7 @@ def test_build_base_query_specs_slice_at_horizon_is_slice_at_plus_one(
         )
         spec = next(t for t in plan.tables if t.kind == "patient")
         expected_sql = build_base_render_sql(
-            emit.sidecar, fork_path, spec, None, 2 * DAY_NS + 1
+            emit.sidecar, fork_path, spec, None, 2 * DAY_NS + 1, copied=False
         )
 
     by_table = {s.table_name: s for s in specs}
@@ -131,7 +131,7 @@ def test_build_base_query_specs_windowed_horizon_and_write_mode(tmp_path: Path) 
         plan = build_base_plan(emit.sidecar, None, notice_sink=discard_notice_sink)
         spec = next(t for t in plan.tables if t.kind == "patient")
         expected_sql = build_base_render_sql(
-            emit.sidecar, fork_path, spec, None, 3 * DAY_NS
+            emit.sidecar, fork_path, spec, None, 3 * DAY_NS, copied=False
         )
 
     assert len(specs) == 1
@@ -465,7 +465,7 @@ def test_build_base_query_specs_render_election_threads_anchor_into_plan(
         )
         spec = next(t for t in plan.tables if t.kind == "patient")
         expected_sql = build_base_render_sql(
-            emit.sidecar, fork_path, spec, anchor, None
+            emit.sidecar, fork_path, spec, anchor, None, copied=False
         )
 
     assert specs[0].sql == expected_sql

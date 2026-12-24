@@ -265,6 +265,7 @@ REGISTRY_ONLY: dict[str, frozenset[str]] = {
     "c12_emptied_on_untracked": frozenset({"C12"}),
     "c12_emptied_on_engine_written": frozenset({"C12"}),
     "c12_emptied_on_engine_kind": frozenset({"C12"}),
+    "c15_machinery_true": frozenset({"C12"}),
 }
 """Variants failing one of the nine checks through a registry, the table set
 (a lifecycle's states, an engine kind's entry, a name in two registries, a

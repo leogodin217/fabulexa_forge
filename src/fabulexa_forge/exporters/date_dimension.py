@@ -11,7 +11,8 @@ every `date_ref`-bearing invocation runs before the first byte lands.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from typing import TYPE_CHECKING, Final, Literal, cast
 
 from fabulexa_forge._sql import date_key_expr
@@ -21,6 +22,11 @@ from fabulexa_forge.exporters.query_spec import (
     TableShape,
     register_spec_staging,
 )
+from fabulexa_forge.reader.staging import (
+    create_temp_table_from,
+    staged_reference,
+    staged_relation,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -29,6 +35,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import DateDimensionConfig
     from fabulexa_forge.exporters.query_spec import ColumnReference
     from fabulexa_forge.reader.emit import Emit
+    from fabulexa_forge.reader.staging import StagedRelation
 
 DATE_DIMENSION_TABLE_NAME: Final = "dim_date"
 """The generated calendar's published output-table name — mode-definitional."""
@@ -170,6 +177,69 @@ def _date_ref_columns(spec: QuerySpec) -> list[str]:
     ]
 
 
+def _guarded_part_relation(table_name: str, index: int, part: str) -> "StagedRelation":
+    """One guarded part as a single-read staged relation.
+
+    Args:
+        table_name: The spec's output table name.
+        index: The part's position in the spec's parts.
+        part: The part's compiled SELECT.
+
+    Returns:
+        A single-read relation without a horizon (`staged_relation`) whose one
+        statement is `CREATE TEMP TABLE <name> AS <part>`, led by a comment
+        naming the table (hex of its UTF-8) and the part index, so two tables
+        of identical SQL stage as two relations, each read by its own write.
+    """
+    label = f"/* range-guarded table {table_name.encode().hex()} part {index} */"
+    return staged_relation(
+        partial(create_temp_table_from, f"{label} {part}"),
+        horizon=None,
+        single_read=True,
+    )
+
+
+def _stage_guarded(spec: QuerySpec) -> QuerySpec:
+    """`spec` with every part replaced by the staged reference of its guarded
+    relation (`_guarded_part_relation`), those relations appended to `staged`
+    after the ones the parts read."""
+    relations = tuple(
+        _guarded_part_relation(spec.table_name, index, part)
+        for index, part in enumerate(spec.parts)
+    )
+    return replace(
+        spec,
+        parts=tuple(staged_reference(relation) for relation in relations),
+        staged=spec.staged + relations,
+    )
+
+
+def stage_guarded_specs(specs: "Sequence[QuerySpec]") -> list[QuerySpec]:
+    """Stage each part of every spec the range guard probes.
+
+    A spec with a `dim_date` column (`_date_ref_columns`) has every part
+    replaced by `staged_reference(...)` of a single-read relation built from
+    it (`_stage_guarded`), carried in its `staged` after the relations the part
+    reads; every other spec is returned unchanged. Pure: the sites register the
+    returned specs' relations as every spec's (`register_spec_staging`).
+    `check_date_refs_in_range` then probes the staged rows without consuming
+    them (`Emit.probe`) and the writers or the asks read them, each relation
+    dropped after that one read: the fact query runs once, the guard still
+    refuses before any write, and the rows delivered are the staged rows in
+    their staged order. A relation a refusal leaves unread is forgotten with
+    the horizon its part reads (`StagingStore`), or, reading none, is the same
+    relation again at the next stage of the same spec: none accumulates over
+    asks or windows.
+
+    Args:
+        specs: The compiled specs of the invocation / window / ask.
+
+    Returns:
+        The specs in order, every guarded one staged.
+    """
+    return [_stage_guarded(spec) if _date_ref_columns(spec) else spec for spec in specs]
+
+
 def _range_guard_sql(
     columns: "Sequence[str]", relation_sql: str, from_: "date", to: "date"
 ) -> str:
@@ -206,7 +276,7 @@ def check_date_refs_in_range(
 
     For each spec with at least one column whose references name the
     calendar's key, evaluates one aggregate query over each of
-    the spec's parts via `emit.query` — `MIN` and `MAX` of each such column,
+    the spec's parts via `emit.probe` — `MIN` and `MAX` of each such column,
     plus `date_key_expr` over `DATE '<from>'` and `DATE '<to>'` as the two
     bound keys, in the same statement — and compares each column's minimum
     over every part against the lower bound and maximum against the upper.
@@ -222,7 +292,9 @@ def check_date_refs_in_range(
     `spec.references`, and the block — never a sidecar, never a tape of
     its own: the compiled SQL is self-contained (the truncated-tape CTEs
     are inlined), so it runs on the entry point's own `emit`, each probed
-    spec's staged relations registered first (`register_spec_staging`).
+    spec's staged relations registered first (`register_spec_staging`). Over
+    the specs `stage_guarded_specs` returns, each part is its staged relation,
+    built here once and kept for the read that delivers it.
 
     Args:
         emit: The open emit whose session evaluates each relation.
@@ -240,7 +312,7 @@ def check_date_refs_in_range(
             continue
         register_spec_staging(emit, (spec,))
         rows = [
-            emit.query(_range_guard_sql(columns, part, config.from_, config.to), ())[0]
+            emit.probe(_range_guard_sql(columns, part, config.from_, config.to), ())[0]
             for part in spec.parts
         ]
         lower = cast(int, rows[0][-2])
