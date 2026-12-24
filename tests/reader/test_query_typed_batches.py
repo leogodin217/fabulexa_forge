@@ -5,7 +5,9 @@ Verifies, over the spanning fixture: the batches carry `query_typed`'s result,
 at most `batch_rows` rows each; a statement over a staged relation reads it
 on the emit's own connection (where `query_batches` refuses); a single-read
 relation is dropped and forgotten once the body exits, read in full or not;
-a failing statement raises RunDatabaseError; and `write_csv` over many parts,
+a failing statement raises RunDatabaseError; a fetch failing mid-stream
+under `write_csv` raises ExportRuntimeError from RunDatabaseError, leaving the
+connection usable and no staged table; and `write_csv` over many parts,
 each reading its own single-read relation, writes the bytes of the same parts
 over their recipes while the staged tables stay bounded — none left after a
 part is written, none at the end.
@@ -20,6 +22,7 @@ import pyarrow as pa
 import pytest
 from _support.spanning import write_spanning
 
+from fabulexa_forge.errors import ExportRuntimeError
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import RunDatabaseError
 from fabulexa_forge.reader.staging import staged_reference, staged_relation
@@ -129,6 +132,48 @@ def test_a_failing_statement_raises_run_database_error(emit: Emit) -> None:
     with pytest.raises(RunDatabaseError, match="query_typed_batches failed"):
         with emit.query_typed_batches("SELECT * FROM no_such_table", (), 7):
             pass
+
+
+_LATE_FAILURE_ROWS = 300_000
+"""Rows of the late-failing part's staged relation."""
+
+_LATE_FAILURE_AT = 200_000
+"""The first row the late-failing part fails on: past `write_csv`'s first
+batch (65,536 rows)."""
+
+
+def test_write_csv_fetch_failing_mid_stream_raises_from_run_database_error(
+    emit: Emit, tmp_path: Path
+) -> None:
+    """A part whose rows fail only past its first batch: `write_csv` writes
+    that batch, then raises ExportRuntimeError whose cause is the pull's
+    RunDatabaseError; the part's single-read relation is still dropped and the
+    emit's connection answers the next statement."""
+    # One thread, so the part streams in order and its first batch is fetched
+    # before the scan reaches the failing rows.
+    emit.query("SET threads = 1", ())
+    relation = staged_relation(
+        partial(_create_from, f"SELECT i FROM range({_LATE_FAILURE_ROWS}) AS t(i)"),
+        None,
+        True,
+    )
+    emit.register_staged([relation])
+    part = (
+        f"SELECT CASE WHEN i < {_LATE_FAILURE_AT} THEN i "
+        f"ELSE error('late row') END AS i FROM ({staged_reference(relation)})"
+    )
+
+    with pytest.raises(ExportRuntimeError) as raised:
+        write_csv(emit, "late", (part,), tmp_path)
+
+    cause = raised.value.__cause__
+    assert isinstance(cause, RunDatabaseError)
+    assert "query_typed_batches failed" in str(cause)
+    assert "late row" in str(cause)
+    written = (tmp_path / "late.csv").read_text(encoding="utf-8").splitlines()
+    assert 1 < len(written) <= _LATE_FAILURE_AT
+    assert _staged_tables(emit) == []
+    assert emit.query("SELECT 1", ()) == [(1,)]
 
 
 def test_write_csv_of_many_staged_parts_is_bounded_and_byte_equal(

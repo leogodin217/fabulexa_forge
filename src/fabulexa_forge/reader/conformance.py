@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import (
         BranchEntry,
+        EngineKindEntry,
         LifecycleEntry,
         OriginEntry,
         TableSpec,
@@ -2670,19 +2671,26 @@ def _check_c12_lifecycle(
 
 
 def _check_c12_engine_kind(
-    kind: str, tables: tuple["TableSpec", ...], messages: list[str]
+    entry: "EngineKindEntry", tables: tuple["TableSpec", ...], messages: list[str]
 ) -> None:
-    """C12's per-engine-kind clause: no table of the kind and no column of
-    those tables carries engine_written.
+    """C12's per-engine-kind clauses: its role is null exactly when it is
+    machinery, and no table of the kind and no column of those tables carries
+    engine_written. The reader parses `role` as a floor string, so the first
+    clause fails exactly on a kind declaring machinery true.
 
     Args:
-        kind: The engine kind.
+        entry: The engine kind.
         tables: The sidecar's table entries.
         messages: Accumulator; failures are appended here.
     """
-    where = f"C12: engine kind {kind!r}"
+    where = f"C12: engine kind {entry.name!r}"
+    if entry.machinery:
+        messages.append(
+            f"{where}: carries role {entry.role!r} but machinery is true — the "
+            f"role is null exactly when the kind is machinery"
+        )
     for table_spec in tables:
-        if table_spec.record_kind != kind:
+        if table_spec.record_kind != entry.name:
             continue
         if table_spec.engine_written is not None:
             messages.append(
@@ -2720,9 +2728,8 @@ def _check_c12(emit: "Emit") -> CheckResult:
     subject is a type listing it; initial_state is a state; state names
     distinct; deactivates_record present exactly on terminal states;
     enum_domains[subject]["state__<L>"] lists exactly the states in order; a
-    role's kind is a kind. Per engine kind — no table or column carries
-    engine_written. The role-null-iff-machinery clause is not run:
-    C15 holds machinery false, so it reduces to a role, which C1 requires.
+    role's kind is a kind. Per engine kind — its role is null exactly when it
+    is machinery; no table or column carries engine_written.
 
     Args:
         emit: An open emit.
@@ -2745,8 +2752,8 @@ def _check_c12(emit: "Emit") -> CheckResult:
     kinds = frozenset(types) | frozenset(sidecar.engine_kinds())
     for lifecycle in lifecycles.values():
         _check_c12_lifecycle(lifecycle, types, kinds, sidecar.enum_domains(), messages)
-    for kind in sidecar.engine_kinds():
-        _check_c12_engine_kind(kind, tables, messages)
+    for engine_kind in sidecar.engine_kinds().values():
+        _check_c12_engine_kind(engine_kind, tables, messages)
 
     return CheckResult(
         check="C12",

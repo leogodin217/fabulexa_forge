@@ -1241,8 +1241,10 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
             ),
             schema_valid=False,
         ),
-        "engine_kinds.engine__queue is machinery",
+        "engine_kinds.engine__queue is machinery while it carries a role "
+        "(C12's role-null-iff-machinery clause fails too)",
         "C1",
+        "C12",
         "C15",
     ),
     _variant(
