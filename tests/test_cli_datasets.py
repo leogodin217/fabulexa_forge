@@ -1,12 +1,12 @@
 """Tests for the `fabulexa-forge datasets` verb (list, get).
 
 Covers:
-- `datasets list` against the empty shipped manifest: text and json, exit 0
+- `datasets list` against the shipped manifest: text and json, exit 0
 - `datasets list` performs no network I/O (the transport seam is never called)
 - Bare `datasets` / unknown sub-verb: argparse usage error, exit 2
 - `datasets --help` / `-h`: usage on stdout, exit 0
 - `datasets get nope`: unknown-name DatasetError to stderr, exit 1
-- `datasets get nhs` against the empty shipped manifest: the empty_reason on
+- `datasets get nhs` against an empty manifest: the empty_reason on
   stderr, exit 1
 - `datasets get <name>` success path (manifest + transport monkeypatched)
 - `datasets get` DatasetError mapping (a mismatched sha256)
@@ -64,33 +64,34 @@ def _make_entry(archive_bytes: bytes) -> DatasetEntry:
     )
 
 
-def test_datasets_list_text_shipped_catalog_renders_empty_reason(
+def test_datasets_list_text_shipped_catalog_renders_every_entry(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """`datasets list` against the empty shipped catalog renders no entry and
-    shows the catalog's declared empty_reason on stdout."""
-    reason = load_manifest().empty_reason
-    assert reason is not None
+    """`datasets list` against the shipped catalog renders every entry to
+    stdout, in authored order."""
     exit_code = main(["datasets", "list"])
     captured = capsys.readouterr()
     assert exit_code == 0
-    assert "datasets-v11" in reason
-    assert reason in captured.out
+    places = [
+        captured.out.index(f"{entry.name} (") for entry in load_manifest().datasets
+    ]
+    assert places == sorted(places)
     assert captured.err == ""
 
 
-def test_datasets_list_json_shipped_catalog_is_empty_with_reason(
+def test_datasets_list_json_shipped_catalog(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """`datasets list --format json` against the empty shipped catalog renders
-    an empty datasets list and the declared empty_reason, nothing else."""
-    reason = load_manifest().empty_reason
-    assert reason is not None
+    """`datasets list --format json` against the shipped catalog renders the
+    datasets list and nothing else: the undeclared empty_reason is excluded."""
     exit_code = main(["datasets", "list", "--format", "json"])
     captured = capsys.readouterr()
     assert exit_code == 0
     document = json.loads(captured.out)
-    assert document == {"datasets": [], "empty_reason": reason}
+    assert [entry["name"] for entry in document["datasets"]] == [
+        entry.name for entry in load_manifest().datasets
+    ]
+    assert set(document) == {"datasets"}
     assert captured.err == ""
 
 
@@ -152,13 +153,15 @@ def test_datasets_get_unknown_name_names_it_and_valid_names_exit_one(
     assert captured.out == ""
 
 
-def test_datasets_get_on_shipped_catalog_prints_empty_reason_exit_one(
+def test_datasets_get_on_empty_catalog_prints_empty_reason_exit_one(
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """`datasets get nhs` against the empty shipped catalog prints the
-    catalog's declared empty_reason to stderr and exits 1, empty stdout."""
-    reason = load_manifest().empty_reason
-    assert reason is not None
+    """`datasets get nhs` against an empty catalog prints the catalog's
+    declared empty_reason to stderr and exits 1, empty stdout."""
+    reason = "packs pending rebuild"
+    empty = DatasetManifest.model_validate({"datasets": [], "empty_reason": reason})
+    monkeypatch.setattr(cli_mod, "load_manifest", lambda: empty)
     exit_code = main(["datasets", "get", "nhs"])
     captured = capsys.readouterr()
     assert exit_code == 1

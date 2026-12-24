@@ -16,7 +16,6 @@ import pytest
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.datasets import fetch as fetch_module
 from fabulexa_forge.datasets.fetch import DatasetError, get_dataset
-from fabulexa_forge.datasets.manifest import load_manifest
 from fabulexa_forge.datasets.models import DatasetEntry, DatasetManifest
 
 _PACK_CONTENT = {
@@ -219,17 +218,18 @@ def test_unknown_name_on_populated_catalog_names_the_valid_names(
     assert str(excinfo.value) == "unknown dataset 'missing'; valid names: known, other"
 
 
-def test_get_on_shipped_empty_catalog_names_its_empty_reason(tmp_path: Path) -> None:
-    """`get_dataset("nhs", ...)` on the shipped (empty) catalog raises a
-    DatasetError whose message carries the manifest's declared empty_reason."""
-    manifest = load_manifest()
-    assert manifest.empty_reason is not None
+def test_get_on_empty_catalog_names_its_empty_reason(tmp_path: Path) -> None:
+    """`get_dataset("nhs", ...)` on an empty catalog raises a DatasetError
+    whose message carries the manifest's declared empty_reason."""
+    manifest = DatasetManifest.model_validate(
+        {"datasets": [], "empty_reason": "packs pending rebuild"}
+    )
     with pytest.raises(DatasetError) as excinfo:
         get_dataset(
             manifest, "nhs", tmp_path / "nhs", False, _unreachable_transport, None
         )
     assert str(excinfo.value) == (
-        f"unknown dataset 'nhs': no datasets are published; {manifest.empty_reason}"
+        "unknown dataset 'nhs': no datasets are published; packs pending rebuild"
     )
 
 
