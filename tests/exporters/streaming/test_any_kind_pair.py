@@ -226,7 +226,7 @@ def test_kind_labels_map_subject_kind(spanning: Path) -> None:
 
 
 def test_per_stream_kind_label_leaves_subject_kind(spanning: Path) -> None:
-    """Claim 21: a per-stream `kind_label` sets the envelope `kind` only;
+    """Claim 21: a per-stream `kind_label` sets the envelope entity value only;
     x01's `subject_kind` stays `customer`."""
     events = collect_events(
         spanning,

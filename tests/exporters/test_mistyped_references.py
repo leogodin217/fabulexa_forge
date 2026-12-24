@@ -460,7 +460,10 @@ def _streamed(
             (
                 event.op,
                 event.event_sim_time,
-                cast("dict[str, object] | None", render_jsonl_object(event)["after"]),
+                cast(
+                    "dict[str, object] | None",
+                    render_jsonl_object(event, "entity")["after"],
+                ),
             )
             for event in iter_stream_events(emit, config, None, sink)
             if event.record_id == desk

@@ -38,7 +38,7 @@ class StreamEvent:
     seq, event_sim_time = slice_at. All other fields keep their shipped
     contracts."""
     kind: str
-    """The stream's resolved envelope value (§ Kind vocabulary): the
+    """The stream's resolved envelope entity value (§ Kind vocabulary): the
     stream's own `kind_label` when declared, else the record kind's
     (state-changes) or owner kind's (membership-events) `kind_labels`
     label, else the bare kind name verbatim. Presentation only — routing

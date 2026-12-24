@@ -87,7 +87,7 @@ def _config(text: str, surface: str) -> StreamConfig:
 
 def _after(event: StreamEvent) -> dict[str, object]:
     """The event's after-image, as its JSONL object carries it."""
-    return cast("dict[str, object]", render_jsonl_object(event)["after"])
+    return cast("dict[str, object]", render_jsonl_object(event, "entity")["after"])
 
 
 def _created(

@@ -15,7 +15,7 @@ and the stream's JSONL files. A base export is not read: it is shaped by kind.
 
 A name that was raised and kept stands in `docs/qa/naming/approved.txt`, one a
 line: `<world> <mode> <name> # <reason>`. The name is `table`, `table.column` or
-`topic.field`; each of the three parts may be a pattern (`* stream *.kind`).
+`topic.field`; each of the three parts may be a pattern (`* stream *.entity`).
 `scan` passes over it and the reviewer's page lists it, so it is not raised
 again. A name of this world that no export has is stale. A description has no
 approval: an engine word in one is rewritten.

@@ -6,14 +6,14 @@ streams:
     contains_events:
       - seq: 1
         op: join
-        kind: bed
+        entity: bed
         record_id: b001           # the owner (the bed) is the message key
         after.subject_kind: patient
         after.subject_id: p001
         after.claim: inpatient
       - seq: 2
         op: leave
-        kind: bed
+        entity: bed
         record_id: b001
         after.subject_kind: patient
         after.subject_id: p001

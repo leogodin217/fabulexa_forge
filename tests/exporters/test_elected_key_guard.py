@@ -188,7 +188,7 @@ def _dim_customers(emit_dir: Path, notices: list[Notice]) -> list[tuple[object, 
 
 def _message_key(event: StreamEvent) -> object:
     """The event's message key `presentation_id`, as its JSONL object carries it."""
-    key = cast("dict[str, object]", render_jsonl_object(event)["key"])
+    key = cast("dict[str, object]", render_jsonl_object(event, "entity")["key"])
     return key["presentation_id"]
 
 

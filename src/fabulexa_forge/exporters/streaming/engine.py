@@ -25,7 +25,7 @@ compose; every instant prints in the form `ts` has
 (`render_wire_instant_expr`). A kind stream's `created_sim_time` field publishes
 the event's own records row's creation instant, rendered at the same seam.
 Naming, wire types and vocabulary — after-image output keys and types,
-member-kind values, the envelope `kind` — resolve through `presentation.py`,
+member-kind values, the envelope entity value — resolve through `presentation.py`,
 the single naming authority also read by the driver's Debezium value-schema
 builders (design doc § Output-name resolution, § Kind vocabulary). Row
 selection (`where`) resolves through `selection.py`'s
@@ -3253,7 +3253,7 @@ def _iter_kind_streams_inner(
     the cell is NULL; `_cell_identity_values`); every reference entry renders
     through `identity` (§ Message-key election, § Identity projection);
     absent `keys`, every surface is 'record_id' and rendering is unchanged. The
-    after-image's payload keys and the envelope `kind` resolve through the
+    after-image's payload keys and the envelope entity value resolve through the
     kind vocabulary and each stream's own `rename` / `kind_label`
     (§ Output-name resolution, § Kind vocabulary); route_table is
     unaffected.
@@ -3402,7 +3402,7 @@ def _iter_membership_streams_inner(
     election (§ Message-key election, § Identity projection); absent
     `keys`, every surface is 'record_id' and rendering is unchanged. The
     after-image's payload keys, its `<f>_kind` values, and the envelope
-    `kind` resolve through the kind vocabulary and each stream's own
+    entity value resolve through the kind vocabulary and each stream's own
     `rename` / `kind_label` (§ Output-name resolution, § Kind vocabulary);
     route_table is unaffected.
 

@@ -663,7 +663,7 @@ def resolve_stream_envelope_kind(
     kind_vocabulary: Mapping[str, str],
     subject_kind: str,
 ) -> str:
-    """Resolve one stream's envelope `kind` value, first match wins.
+    """Resolve one stream's envelope entity value, first match wins.
 
     Args:
         kind_label: The stream's own declared `kind_label`, or None.

@@ -6,14 +6,14 @@ streams:
       # every after-image is the owner's identity and the row's join_index -- no element field
       - seq: 1
         op: join
-        kind: bed
+        entity: bed
         record_id: b001
         after:
           record_id: b001
           join_index: 0
       - seq: 2
         op: leave
-        kind: bed
+        entity: bed
         record_id: b001
         after:
           record_id: b001

@@ -1344,3 +1344,82 @@ def test_stream_config_keys_kind_existence_not_checked_at_parse_time() -> None:
         _make_stream_config(keys={"no_such_kind": "presentation_id"})
     )
     assert cfg.keys == {"no_such_kind": "presentation_id"}
+
+
+# ---------------------------------------------------------------------------
+# StreamConfig.envelope — the JSONL envelope's entity field
+# ---------------------------------------------------------------------------
+
+
+def _load_envelope(tmp_path: Path, envelope_yaml: str) -> StreamConfig:
+    """Load a one-stream config whose `envelope:` value is `envelope_yaml`."""
+    yaml_text = textwrap.dedent(f"""\
+        content: state-changes
+        streams:
+          - name: patients
+            kind: patient
+            properties: []
+        envelope: {envelope_yaml}
+    """)
+    return load_stream_config(_write_config(tmp_path, yaml_text))
+
+
+def test_stream_config_envelope_absent_is_none() -> None:
+    """Absent `envelope` block -> None (the format's published field name)."""
+    assert StreamConfig.model_validate(_make_stream_config()).envelope is None
+
+
+@pytest.mark.parametrize(
+    ("written", "expected"),
+    [("object_type", "object_type"), ("kind", "kind"), ('"false"', "false")],
+)
+def test_stream_config_envelope_entity_names_the_field(
+    tmp_path: Path, written: str, expected: str
+) -> None:
+    """A string is the field's name, the quoted text "false" included."""
+    config = _load_envelope(tmp_path, f"{{entity: {written}}}")
+    assert config.envelope is not None
+    assert config.envelope.entity == expected
+
+
+def test_stream_config_envelope_entity_false_drops_the_field(tmp_path: Path) -> None:
+    """`entity: false` parses as the boolean false."""
+    config = _load_envelope(tmp_path, "{entity: false}")
+    assert config.envelope is not None
+    assert config.envelope.entity is False
+
+
+def test_stream_config_envelope_without_entity_refused_at_load(tmp_path: Path) -> None:
+    """`envelope: {}` lacks its required key; the error names it."""
+    with pytest.raises(ConfigError, match=r"envelope\.entity\s+Field required"):
+        _load_envelope(tmp_path, "{}")
+
+
+@pytest.mark.parametrize("written", ["true", "0", "0.0", "1", "null", "[entity]"])
+def test_stream_config_envelope_entity_neither_name_nor_false_refused_at_load(
+    tmp_path: Path, written: str
+) -> None:
+    """Only a string or false is an entity: `0` is not read as false."""
+    with pytest.raises(ConfigError, match="must be a field name, or false"):
+        _load_envelope(tmp_path, f"{{entity: {written}}}")
+
+
+def test_stream_config_envelope_entity_empty_refused_at_load(tmp_path: Path) -> None:
+    """`entity: ""` names no field."""
+    with pytest.raises(ConfigError, match="envelope.entity.*non-empty"):
+        _load_envelope(tmp_path, '{entity: ""}')
+
+
+@pytest.mark.parametrize("reserved", ["seq", "op", "ts", "key", "after"])
+def test_stream_config_envelope_entity_reserved_name_refused_at_load(
+    tmp_path: Path, reserved: str
+) -> None:
+    """A name the envelope already has is refused, the error naming it."""
+    with pytest.raises(ConfigError, match=f"envelope.entity '{reserved}' is a field"):
+        _load_envelope(tmp_path, f"{{entity: {reserved}}}")
+
+
+def test_stream_config_envelope_unknown_key_refused_at_load(tmp_path: Path) -> None:
+    """The block names the entity field only."""
+    with pytest.raises(ConfigError, match="Extra inputs are not permitted"):
+        _load_envelope(tmp_path, "{entity: object_type, seq: position}")

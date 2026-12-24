@@ -2,7 +2,7 @@
 # tools/qa/naming_review.py; one a line: <world> <mode> <name> # <reason>. Each part may be a pattern.
 # The owner's list of 2026-12-23 decided the names of the seven worlds; a name kept there stands here.
 
-* stream *.kind # the envelope's own field: which type of thing the message is about
+* stream *.entity # the envelope's own field: which type of thing the message is about
 * stream *_kind # beside an id that may point into several tables: which one
 
 nhs * *specialty_queue* # patients do queue, for a consultant or a bed of a specialty

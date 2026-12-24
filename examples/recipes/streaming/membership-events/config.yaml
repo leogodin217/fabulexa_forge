@@ -21,7 +21,7 @@
 #   - `priority` is a scalar element field: `priority`
 #
 # The topic gets a domain name, `bed_waits`: the engine's kind (`engine__queue`)
-# stays on the envelope `kind`, but never names a topic.
+# stays on the envelope `entity`, but never names a topic.
 #
 # Bed world (recipe emit) -- queue q002 serves the beds:
 #   p001 priority 2: joined day 1, left day 2 (to take bed b001) -> join + leave

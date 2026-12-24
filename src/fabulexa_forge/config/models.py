@@ -10,7 +10,7 @@ import math
 import re
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, time
-from typing import TYPE_CHECKING, Annotated, Literal, TypeAlias
+from typing import TYPE_CHECKING, Annotated, Final, Literal, TypeAlias
 
 from pydantic import (
     AfterValidator,
@@ -2849,7 +2849,7 @@ class KindStream(StrictBaseModel):
     names, never output keys: renaming any-kind `<p>` to `<r>` yields `<r>` /
     `<r>_kind`, and a key `<p>_kind` is refused."""
     kind_label: str | None = None
-    """This stream's envelope `kind` value, verbatim, overriding the
+    """This stream's envelope entity value, verbatim, overriding the
     kind_labels / kind-name default. Non-empty when present. Feed
     presentation, not a kind claim — shareable across streams; must not
     equal a different kind's rendered name (business pass)."""
@@ -2990,7 +2990,7 @@ class MembershipStream(StrictBaseModel):
     reference field's entry renames its expanded `<f>_kind` / `<f>_id`
     pair in place. The Debezium `event` column is not addressable."""
     kind_label: str | None = None
-    """This stream's envelope `kind` value (the owner-kind slot), verbatim.
+    """This stream's envelope entity value (the owner-kind slot), verbatim.
     Non-empty when present."""
 
     @model_validator(mode="after")
@@ -3188,6 +3188,53 @@ class KafkaConfig(StrictBaseModel):
         return self
 
 
+_JSONL_FIXED_FIELDS: Final = ("seq", "op", "ts", "key", "after")
+"""The JSONL envelope fields whose names the format fixes; the author-named
+entity field takes none of them."""
+
+
+class StreamEnvelope(StrictBaseModel):
+    """The JSONL envelope's author-named fields."""
+
+    entity: str | Literal[False]
+    """The name of the field that carries the stream's kind label; False drops
+    the field."""
+
+    @field_validator("entity", mode="before")
+    @classmethod
+    def entity_is_name_or_false(cls, value: object) -> object:
+        """entity is a string or the boolean false. A number is refused:
+        Pydantic alone reads `0` as `Literal[False]`.
+
+        Raises:
+            ValueError: The value is neither a string nor false.
+        """
+        if value is not False and not isinstance(value, str):
+            raise ValueError(
+                "envelope.entity must be a field name, or false to drop the"
+                f" field; got {value!r}"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def entity_name_free(self) -> Self:
+        """A named entity field is non-empty and equals none of the envelope's
+        fixed fields.
+
+        Raises:
+            ValueError: The name is empty, or is seq, op, ts, key or after.
+        """
+        if self.entity is False:
+            return self
+        _require_nonempty_str(self.entity, "envelope.entity")
+        if self.entity in _JSONL_FIXED_FIELDS:
+            raise ValueError(
+                f"envelope.entity {self.entity!r} is a field the JSONL envelope"
+                f" already has (reserved: {', '.join(_JSONL_FIXED_FIELDS)})"
+            )
+        return self
+
+
 class StreamConfig(StrictBaseModel):
     """Streaming delivery envelope: content and the declared streams."""
 
@@ -3221,10 +3268,14 @@ class StreamConfig(StrictBaseModel):
     rebase / debezium / clock. Inert unless --sink kafka."""
     kind_labels: dict[str, str] | None = None
     """Kind -> domain label, applied at every kind-name-as-value site: the
-    envelope `kind` default, membership `<f>_kind` values, and an any-kind
+    envelope entity default, membership `<f>_kind` values, and an any-kind
     property's `<p>_kind` value. No two keys share a label (parse time);
     kind existence and masquerade-refusal are gated at validation time.
     Absent: verbatim kind names."""
+    envelope: StreamEnvelope | None = None
+    """The run's JSONL envelope naming, one for every stream; absent, the field that
+    carries the kind label has the format's published name, `entity`. Inert under
+    `--fmt debezium`, whose envelope has no such field."""
 
     @model_validator(mode="after")
     def kind_labels_well_formed(self) -> Self:

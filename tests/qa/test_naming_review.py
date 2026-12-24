@@ -39,7 +39,7 @@ def data(tmp_path: Path) -> Path:
     manifest.write_text(json.dumps({"tables": [table]}), encoding="utf-8")
     feed = tmp_path / "feed"
     feed.mkdir()
-    message = {"seq": 1, "kind": "stay", "after": {"beds": "4"}}
+    message = {"seq": 1, "entity": "stay", "after": {"beds": "4"}}
     (feed / "stay.jsonl").write_text(json.dumps(message) + "\n", encoding="utf-8")
     return tmp_path
 
@@ -62,7 +62,7 @@ def test_scan_finds_engine_words_in_names_and_descriptions(
     out = capsys.readouterr().out
     assert "dimensional fact_stay.run: name: run" in out
     assert "dimensional fact_stay.ward_id: description: seize" in out
-    assert "stream stay.kind: name: kind" in out
+    assert "stream stay.entity: name: entity" in out
     assert "3 engine words" in out
 
 
@@ -73,7 +73,7 @@ def test_an_approved_name_is_not_raised_again(
     of this world that nothing has is stale, one for every world is not."""
     approved = (
         "# why names stay\n"
-        "* stream *.kind # the envelope's\n"
+        "* stream *.entity # the envelope's\n"
         "* source *.gone # any world's\n"
         "ward dimensional fact_stay.run # a ward's own word\n"
         "ward dimensional fact_stay.ward_id # does not cover its text\n"

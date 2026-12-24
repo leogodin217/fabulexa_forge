@@ -133,22 +133,22 @@ class TestDefaultByteIdentity:
             )
 
         by_op = _events_by_op(events, "w1")
-        assert render_jsonl_object(by_op["c"]) == {
+        assert render_jsonl_object(by_op["c"], "entity") == {
             "seq": 1,
             "op": "c",
             "ts": 0,
-            "kind": "widget",
+            "entity": "widget",
             "key": {"record_id": "w1"},
             "after": {
                 "record_id": "w1",
                 "status": "new",
             },
         }
-        assert render_jsonl_object(by_op["u"]) == {
+        assert render_jsonl_object(by_op["u"], "entity") == {
             "seq": 3,
             "op": "u",
             "ts": 100,
-            "kind": "widget",
+            "entity": "widget",
             "key": {"record_id": "w1"},
             "after": {
                 "record_id": "w1",
@@ -157,11 +157,11 @@ class TestDefaultByteIdentity:
         }
 
         w2_delete = _events_by_op(events, "w2")["d"]
-        assert render_jsonl_object(w2_delete) == {
+        assert render_jsonl_object(w2_delete, "entity") == {
             "seq": 4,
             "op": "d",
             "ts": 200,
-            "kind": "widget",
+            "entity": "widget",
             "key": {"record_id": "w2"},
             "after": None,
         }
@@ -200,10 +200,16 @@ class TestPresentationIdElection:
         """Every op's key map is {"presentation_id": <elected value>}."""
         events = self._events(tmp_path)
         by_op = _events_by_op(events, "w1")
-        assert render_jsonl_object(by_op["c"])["key"] == {"presentation_id": "W_001"}
-        assert render_jsonl_object(by_op["u"])["key"] == {"presentation_id": "W_001"}
+        assert render_jsonl_object(by_op["c"], "entity")["key"] == {
+            "presentation_id": "W_001"
+        }
+        assert render_jsonl_object(by_op["u"], "entity")["key"] == {
+            "presentation_id": "W_001"
+        }
         w2_delete = _events_by_op(events, "w2")["d"]
-        assert render_jsonl_object(w2_delete)["key"] == {"presentation_id": "W_002"}
+        assert render_jsonl_object(w2_delete, "entity")["key"] == {
+            "presentation_id": "W_002"
+        }
 
     def test_tombstone_and_debezium_before_carry_the_same_one_entry(
         self, tmp_path: Path
@@ -213,7 +219,7 @@ class TestPresentationIdElection:
         events = self._events(tmp_path)
         w2_delete = _events_by_op(events, "w2")["d"]
 
-        jsonl_key = render_jsonl_object(w2_delete)["key"]
+        jsonl_key = render_jsonl_object(w2_delete, "entity")["key"]
         anchor = make_anchor()
         ts_ms = rebased_epoch_ms(w2_delete.event_sim_time, anchor)
         envelope = render_debezium_message(
@@ -259,7 +265,7 @@ class TestPresentationIdElection:
         assert list(create.after.keys()) == ["id", "status"]
         assert create.after["id"] == "W_001"
 
-        jsonl_key = render_jsonl_object(create)["key"]
+        jsonl_key = render_jsonl_object(create, "entity")["key"]
         assert jsonl_key == {"id": "W_001"}
 
     def test_debezium_value_schema_follows_elect_after_image_columns(
@@ -463,7 +469,7 @@ class TestRenameAddressesElectedSurface:
         assert renamed_create.after["id"] == default_create.after["record_index"]
         assert renamed_create.after["status"] == default_create.after["status"]
 
-        jsonl_key = render_jsonl_object(renamed_create)["key"]
+        jsonl_key = render_jsonl_object(renamed_create, "entity")["key"]
         assert jsonl_key == {"id": renamed_create.key_value}
 
         w2_delete = _events_by_op(renamed_events, "w2")["d"]
@@ -651,7 +657,7 @@ class TestMembershipOwnerRenameAddressesElectedSurface:
         assert join.after is not None
         assert join.after["person_id"] == "P_001"
 
-        jsonl_key = render_jsonl_object(join)["key"]
+        jsonl_key = render_jsonl_object(join, "entity")["key"]
         assert jsonl_key == {"person_id": "P_001"}
 
         lines = (
@@ -894,7 +900,7 @@ class TestMultiSurfaceIdentityPublication:
         create = _events_by_op(events, "w1")["c"]
         assert create.key_column == "nhs_number"
         assert create.key_value == "W_001"
-        jsonl_key = render_jsonl_object(create)["key"]
+        jsonl_key = render_jsonl_object(create, "entity")["key"]
         assert jsonl_key == {"nhs_number": "W_001"}
 
 

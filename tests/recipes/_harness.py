@@ -339,7 +339,7 @@ class StreamExpectation(BaseModel):
     nor ``true`` ``1``.
 
     Field language (one flat YAML map per expected event):
-      - ``seq`` / ``op`` / ``ts`` / ``kind`` — matched against the top-level field.
+      - ``seq`` / ``op`` / ``ts`` / ``entity`` — matched against the top-level field.
       - ``record_id`` — matched against the message key (``key.record_id``).
       - ``after`` — a mapping is a subset match against the after-image; the scalar
         ``null`` asserts the after-image is JSON null (the delete tombstone).
