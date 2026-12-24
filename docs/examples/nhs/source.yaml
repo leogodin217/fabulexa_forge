@@ -1,6 +1,7 @@
 # ExportConfig: NHS acute trust, source mode (the trust's app database)
 # =============================================================================
-# uv run fabulexa-forge export <emit_dir> docs/examples/nhs/source.yaml <out>.duckdb --fmt duckdb
+# fabulexa-forge export bundle source.yaml <out>.duckdb --fmt duckdb
+# (run from the folder this file is in, with the bundle in bundle/)
 #
 # What it teaches: the operational database a warehouse is built from. Things
 # are tables at their current state (patients, wards, consultants, diaries),
@@ -8,11 +9,9 @@
 # consultant assignments are junctions with a start and an end, the specialty
 # queues show who waited for what, and `versions` audits every tracked change.
 #
-# Written from `fabulexa-forge init --mode source` on the nhs emit built at
-# composite 4a284c048 (base format 19), its ATLAS.md and the export-config
-# skill. Every count below was queried on that emit (row_census, or run.duckdb
-# opened read-only).
-# Counts checked on composite fdd34de09 (base format 20): rows moved (composite #221: the maternity stream, three obstetric consultants, one survey invitation per patient); the counts below are of that emit.
+# A first draft of a config like this one comes from `fabulexa-forge init bundle
+# --mode source`, and bundle/ATLAS.md describes the world. Every count below was queried
+# on the bundle (row_census in base.json, or run.duckdb opened read-only).
 #
 # The world (ATLAS.md): patients arrive in two streams (maternity patients on
 # one of their own), are routed by
@@ -22,7 +21,7 @@
 # capacity; the consultants of a specialty share one priority queue, and so do
 # its wards) and for three kinds of booking diary.
 #
-# Source mode declares its own output shape (docs/architecture/source.md): each
+# Source mode declares its own output shape: each
 # `tables[]` entry is a state table (current state, one row per record) over a
 # `kind:`, or a junction over a `membership:`; `events:` is the one polymorphic
 # audit log. The shape here is the trust's operational database: its patient
@@ -54,8 +53,8 @@
 #   their versions sources) because engine__queue is commented out there.
 #   specialty_queues ships, so both ignores are gone and the reference joins.
 #
-# Tables (rows on the fdd34de09 emit)
-# -----------------------------------
+# Tables (rows in the bundle)
+# ---------------------------
 #   patients                  15,359  records__patient; 76 deactivated (died in
 #                                     hospital: inpatient_spell.deceased)
 #   consultants                   33  records__consultant

@@ -1,11 +1,10 @@
 # ExportConfig — parent-child bundle, base mode (flat state at the tape's end)
 # ============================================================
-# `fabulexa-forge export <emit_dir> docs/examples/parent-child/base.yaml <out> --fmt duckdb`
+# fabulexa-forge export bundle base.yaml <out> --fmt duckdb
+# (run from the folder this file is in, with the bundle in bundle/)
 #
-# Every count below was queried on the emit built at composite 4a284c048
-# (world parent-child, base format 19): its sidecar's row_census first, then
-# read-only SELECTs against run.duckdb.
-# Counts checked on composite fdd34de09 (base format 20): no row moved.
+# Every count below was queried on the bundle (row_census in base.json, or
+# run.duckdb opened read-only).
 #
 # WHAT THIS SHOWS: the bundle's own shape. parent-child is the smallest world,
 # built for learning how a membership reference reads in the base layer: five
@@ -36,11 +35,10 @@
 #
 #   EXCLUDE  nothing. Base ships every records kind, and the two engine kinds
 #            ship empty: that they are empty is a fact of this world (no
-#            decision is recorded, nothing is matched), and expected-empty.yaml
-#            allowlists both with their census lines. Base writes no
+#            decision is recorded, nothing is matched). Base writes no
 #            membership-category table at all (no junctions in a flat
 #            projection), so the three empty collections above reach no
-#            output and need no allowlist entry.
+#            output.
 #   RENAME   the two domain kinds: records__group -> groups (`group` is a
 #            reserved word in SQL; `groups` is not) and records__member ->
 #            members. Their identity columns take domain names: record_id ->
@@ -58,8 +56,8 @@
 #            and columns: base is kind-shaped, and an empty kind has no domain
 #            meaning to name. The structural columns keep the bundle's names
 #            on every table (created_sim_time, active, deactivated_at).
-#            origin and origin_number are left out, as base does by default
-#            (docs/architecture/origin-columns.md): a founded group tells
+#            origin and origin_number are left out, as base does by default:
+#            a founded group tells
 #            itself by its created_sim_time after the start.
 #   KEYS     no `keys:` block. Every table presents both identity surfaces the
 #            bundle carries: the id-space record_id (64-hex-digit strings, so

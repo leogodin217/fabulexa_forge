@@ -1,14 +1,11 @@
 # ExportConfig: retail, dimensional mode (TechMart's e-commerce analytics star)
 # ============================================================================
-# uv run fabulexa-forge export docs/examples/retail/bundle docs/examples/retail/dimensional.yaml <out>.duckdb --fmt duckdb
+# fabulexa-forge export bundle dimensional.yaml <out>.duckdb --fmt duckdb
+# (run from the folder this file is in, with the bundle in bundle/)
 #
-# Written from `fabulexa-forge init --mode dimensional` on the 4a284c048 retail
-# emit, its ATLAS.md and the export-config skill. Every count below was queried
-# on that emit (row_census, or run.duckdb opened read-only).
-# Counts checked on composite 140088cdf (base format 20; the retail of tag
-# base-format-20-freeze-5): rows moved (composite #220, the deals email list and
-# its Black Friday deal visits; #223, prices and margins by category); the counts
-# below are of that emit.
+# A first draft of a config like this one comes from `fabulexa-forge init bundle
+# --mode dimensional`, and bundle/ATLAS.md describes the world. Every count below was queried
+# on the bundle (row_census in base.json, or run.duckdb opened read-only).
 #
 # The world (ATLAS.md): TechMart Electronics, an online consumer-electronics
 # shop, over nearly three years (2022-03-01 to 2025-01-01). Customers arrive at

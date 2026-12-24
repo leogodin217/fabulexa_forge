@@ -1,11 +1,11 @@
 # ExportConfig: ride-sharing, dimensional mode (the marketplace analytics star)
 # =============================================================================
-# uv run fabulexa-forge export docs/examples/ride-sharing/bundle docs/examples/ride-sharing/dimensional.yaml <out>.duckdb --fmt duckdb
+# fabulexa-forge export bundle dimensional.yaml <out>.duckdb --fmt duckdb
+# (run from the folder this file is in, with the bundle in bundle/)
 #
-# Written from `fabulexa-forge init --mode dimensional` on the 4a284c048
-# ride-sharing emit, its ATLAS.md and the export-config skill. Every count below
-# was first queried on that emit (row_census, or run.duckdb opened read-only).
-# Counts checked on composite fdd34de09 (base format 20): rows moved (composite #221, 10,000 generated riders); the counts below are of that emit.
+# A first draft of a config like this one comes from `fabulexa-forge init bundle
+# --mode dimensional`, and bundle/ATLAS.md describes the world. Every count below was queried
+# on the bundle (row_census in base.json, or run.duckdb opened read-only).
 #
 # What it teaches: how long riders wait for a driver, and when, read against
 # the fleet's supply; and a per-parent arrival: each rider makes their own
@@ -62,15 +62,15 @@
 #   dimension over the trips, so every trip fact joins dim_trip.
 # - fact_trip: one row per trip. rider_id is the fk init proposed over the trip's own rider link
 #   (via reference, path prop__rider). A trip's place in its rider's chain is
-#   not shipped: it is origin_number, which says how the data was made
-#   (docs/architecture/origin-columns.md), and a learner numbers the chain
+#   not shipped: it is origin_number, which says how the data was made,
+#   and a learner numbers the chain
 #   with ROW_NUMBER over rider_id and requested_at.
 #   pickup_zone_id and driver_id are membership fks over trip.roles__bound,
 #   each narrowed by its role (`where: elem__role_name`). surge_tier is
 #   slice_only (refused here) and run__trip is 1 on every trip: neither ships.
 # - fact_trip_state: the trip's timeline, one row per interval over
 #   state__trip (6,937 rows), shipped as status, as in the app database. Not
-#   the producer's status property (5,909 rows): it never records `matching`,
+#   the trip's own status property (5,909 rows): it never records `matching`,
 #   so its timeline silently drops every wait. state__trip records it 1,028
 #   times and agrees with it at every other instant.
 # - fact_match_wait: membership grain over engine__queue.waiters, one row per
@@ -84,7 +84,7 @@
 #   acquired_delay 0, the on_acquired rule, enqueued_at, which equals the
 #   join) do not ship.
 # - fact_driver_assignment: membership grain over driver.capacity__holders,
-#   one row per hold (1,531), keyed on the contract's row key (driver,
+#   one row per hold (1,531), keyed on the table's row key (driver,
 #   sequence_number). A hold opens when the trip enters en_route and closes when
 #   the trip ends (1,528 closed, 3 open at the horizon).
 # - fact_driver_busy: history_interval over driver.capacity__allocated (1,009

@@ -1,11 +1,10 @@
 # CorruptConfig — security-logs bundle, the data-quality hunt
 # ============================================================
-# uv run fabulexa-forge corrupt <emit_dir> --config docs/examples/security-logs/corrupt.yaml --out <corrupt_dir>
-# uv run fabulexa-forge export <corrupt_dir> docs/examples/security-logs/source.yaml <out>.duckdb --fmt duckdb
+# fabulexa-forge corrupt bundle --config corrupt.yaml --out <corrupt_dir>
+# fabulexa-forge export <corrupt_dir> source.yaml <out>.duckdb --fmt duckdb
+# (run from the folder this file is in, with the bundle in bundle/)
 #
-# Every count below was queried on, or written by `corrupt` over, the emit
-# built at composite 65e40fad5 (world security-logs, base format 20), and
-# checked on fdd34de09: no row moved, and `corrupt` writes the same defects.
+# Every count below was queried on the bundle, or written by `corrupt` over it.
 #
 # Teaches: a SIEM's own data is dirty before any attacker touches it. At about
 #   1 % of each large table and a handful of rows of each small one, this

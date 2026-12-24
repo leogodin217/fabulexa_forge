@@ -122,7 +122,9 @@ not only what it adds — the bump becomes a port, run as its own line of work:
   arrival with `uv run python tools/qa/emit_facts.py <emit_dir> --title T --out
   PAGE.md` (its version, branches, table census, and each type's tracked columns,
   capacity, gating, queue sharing and origins, read through the reader), and the
-  config headers quote that page or a query on the emit. Each rewritten README and
+  config headers quote that page or a query on the emit. The headers speak to the person
+  who downloaded the pack: which commit an emit was built at, what moved and what is left
+  out on purpose go to [`qa/example-configs.md`](qa/example-configs.md). Each rewritten README and
   overlay is checked on its exports with `uv run python tools/qa/readme_sql.py
   --export CONFIG=X.duckdb [--export ...] [--corrupted CONFIG=Y.duckdb ...]
   --readme FILE.md`: every SQL block runs on the export its `-- on the <config>

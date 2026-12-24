@@ -1,6 +1,7 @@
 # ExportConfig: Cascade Coffee Supply, the flat records (base.yaml)
 # =============================================================================
-# uv run fabulexa-forge export <emit_dir> docs/examples/cascade-coffee-supply/base.yaml <out>.duckdb --fmt duckdb
+# fabulexa-forge export bundle base.yaml <out>.duckdb --fmt duckdb
+# (run from the folder this file is in, with the bundle in bundle/)
 #
 # What it is for: checking an answer. One flat table a kind, as it stands at the end
 # of the data, under source.yaml's names and ids, with the columns source.yaml leaves
@@ -9,18 +10,10 @@
 #
 # Author decisions
 # ----------------
-# - A learner downloads this file beside the others, so it keeps to what a learner may see.
-#   Left out, on purpose:
-#     origin, origin_number   which step made a row, on every table
-#     outside_cause           the type, conversations.news_of and
-#                             conversation_members.told_about, which point at it
-#   Whoever teaches with this world reads all of it in the published emit
-#   (run.duckdb, base.json). No page a learner gets says that something is left out.
-# - mode: source, where the other worlds' base.yaml is mode: base. Base mode ships
-#   every column of a kind it ships but origin and origin_number, which it leaves out
-#   by default: it can leave out a kind, never any other one column (here
-#   conversations.news_of). Source mode can. What changes with it: a table's identity is `id` as in
-#   source.yaml, references are `_id`, and there are no `_key` columns.
+# - mode: source, where the other worlds' base.yaml is mode: base. Source mode names
+#   each column, so these tables keep source.yaml's words: a table's identity is `id`,
+#   references are `_id`, and there are no `_key` columns. origin and origin_number (which
+#   step made a row) are in no table.
 # - No audit log and no junctions: those are source.yaml's.
 # - The three engine kinds with 0 rows (commitment, decision, pairing) are not
 #   declared.

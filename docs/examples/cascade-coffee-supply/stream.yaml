@@ -1,7 +1,8 @@
 # StreamConfig: Cascade Coffee Supply, the live feed
 # =============================================================================
-# uv run fabulexa-forge stream <emit_dir> docs/examples/cascade-coffee-supply/stream.yaml --fmt jsonl --sink file --out <dir> --fast
-# uv run fabulexa-forge stream <emit_dir> docs/examples/cascade-coffee-supply/stream.yaml --fmt debezium --sink kafka
+# fabulexa-forge stream bundle stream.yaml --fmt jsonl --sink file --out <dir> --fast
+# fabulexa-forge stream bundle stream.yaml --fmt debezium --sink kafka
+# (run from the folder this file is in, with the bundle in bundle/)
 #
 # What it teaches: the app database (source.yaml) going live, as change data
 # capture. The nine topics are order to cash and what it sets off: a customer orders, the

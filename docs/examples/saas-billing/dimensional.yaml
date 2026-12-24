@@ -1,6 +1,7 @@
 # ExportConfig: saas-billing, dimensional mode (the billing-input warehouse)
 # =============================================================================
-# uv run fabulexa-forge export <emit_dir> docs/examples/saas-billing/dimensional.yaml <out>.duckdb --fmt duckdb
+# fabulexa-forge export bundle dimensional.yaml <out>.duckdb --fmt duckdb
+# (run from the folder this file is in, with the bundle in bundle/)
 #
 # What it teaches: billing from inputs. Five years of a B2B SaaS vendor's
 # companies, their negotiated terms, seats, usage sessions, credits, rate
@@ -11,14 +12,9 @@
 # versions and as term versions) and an author-supplied side table that
 # nothing checks (custom_tier).
 #
-# Written from `fabulexa-forge init --mode dimensional` on the saas-billing
-# emit built at composite 4a284c048 (base format 19), its ATLAS.md and the
-# export-config skill. Every count below was queried on that emit (row_census,
-# or run.duckdb opened read-only).
-# Counts checked on composite fdd34de09 (base format 20): rows moved (composite
-# #220: a cancelling month before every cancellation, no offboarding state, the
-# data ends 2030-12-31 23:59:59.999999999, every user renamed); the counts below
-# are of that emit.
+# A first draft of a config like this one comes from `fabulexa-forge init bundle
+# --mode dimensional`, and bundle/ATLAS.md describes the world. Every count below was queried
+# on the bundle (row_census in base.json, or run.duckdb opened read-only).
 #
 # The world (ATLAS.md): companies arrive in one stream (533; 83 enterprise,
 # 189 professional, 261 starter) and run the account lifecycle: onboarding,
@@ -75,8 +71,7 @@
 #            the row's own record (an fk with no path) so the account joins
 #            dim_company and fact_credit the way the exercises read it. A
 #            second `from: presentation_id` would carry the same value but
-#            leave the reference gate unable to tell which column is
-#            dim_account's key, and every fk into it would go unchecked.
+#            leave a reader unable to tell which column is dim_account's key.
 #   SCD-2    dim_company: company.status (1,624 rows / 533 = 3.0x;
 #            onboarding 533, active 533, cancelling 284, cancelled 274);
 #            renewal reviews never touch it. dim_user_status: user.status
@@ -92,8 +87,7 @@
 #            the instant the key is unique (the closest two changes of one
 #            user are 28 seconds apart), so the whole warehouse loads month
 #            by month. The key is [id, valid_from] and nothing more: the
-#            SCD-2 gate reads the key less valid_from as the entity a
-#            history is partitioned by. The *_date_key columns carry the day.
+#            key less valid_from is the entity a history belongs to. The *_date_key columns carry the day.
 #            dim_account_terms: the four tracked commercial terms
 #            (seat_price 3,092 rows / 533 = 5.8x, term_commit 931, shipped
 #            as committed_spend_usd, allowance_override 929, shipped as
@@ -117,7 +111,7 @@
 #            cancelled).
 #   SEATS    users arrive per company. A seat's place in its company's
 #            arrival order is not shipped: it is origin_number, which says
-#            how the data was made (docs/architecture/origin-columns.md), and
+#            how the data was made, and
 #            a learner numbers a company's seats with ROW_NUMBER over
 #            account_id and created_at.
 #   USAGE    engine__decision: 432,720 rows, every one a user_lifecycle
@@ -140,13 +134,11 @@
 #            engine__pairing and both roles__output collections are empty
 #            (0 rows each) and the model needs none of them.
 #   SUPPLEMENT custom_tier (28 rows, custom_tier.csv): negotiated
-#            per-company ladders, derived on this emit by one rule. The
+#            per-company ladders, derived from the bundle by one rule. The
 #            companies are the four enterprise companies with the largest
 #            summed usage volume (the usage decisions' context `volume`,
 #            user -> company): CMP-00311 4,559,407, CMP-00079 3,061,260,
-#            CMP-00016 2,405,088, CMP-00077 2,043,759 (units, rounded; on the
-#            65e40fad5 emit the ladders were derived from, the same four in
-#            the same order, and the same review dates). Each
+#            CMP-00016 2,405,088, CMP-00077 2,043,759 (units, rounded). Each
 #            ladder opens on one of its company's renewal-review dates (the
 #            day it entered `reviewed`): on the first review (CMP-00311
 #            2029-03-05, CMP-00079 2027-06-03, CMP-00077 2026-10-31),

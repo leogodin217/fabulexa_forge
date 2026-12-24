@@ -1,12 +1,11 @@
 # ExportConfig: ride-sharing marketplace, dimensional mode (the marketplace analytics star)
 # ========================================================================================
-# uv run fabulexa-forge export docs/examples/ride-sharing-marketplace/bundle docs/examples/ride-sharing-marketplace/dimensional.yaml <out>.duckdb --fmt duckdb
+# fabulexa-forge export bundle dimensional.yaml <out>.duckdb --fmt duckdb
+# (run from the folder this file is in, with the bundle in bundle/)
 #
-# Written from `fabulexa-forge init --mode dimensional` on the 4a284c048
-# ride-sharing-marketplace emit, its ATLAS.md and the export-config skill.
-# Every count below was queried on that emit (row_census, or run.duckdb opened
-# read-only).
-# Counts checked on composite fdd34de09 (base format 20): rows moved (composite #221: rider status, the surge rule); the counts below are of that emit.
+# A first draft of a config like this one comes from `fabulexa-forge init bundle
+# --mode dimensional`, and bundle/ATLAS.md describes the world. Every count below was queried
+# on the bundle (row_census in base.json, or run.duckdb opened read-only).
 #
 # What it teaches: wait and match success by zone and hour; surge, read from
 # the two pressures and acted out by the two pulls on each zone's signups
@@ -129,7 +128,7 @@
 #     (mean 7.0 minutes) and 575 give up (mean 10.0 minutes). Outcomes are
 #     read from the state a trip leaves into penalty: waiting (abandoned,
 #     575), enroute (the driver declined, 2,024), arrived (no-show, 452);
-#     on_trip -> completed is a completed ride (3,896; the producer's word
+#     on_trip -> completed is a completed ride (3,896; the bundle's word
 #     for that state is tally). Every request that
 #     resolves ends in idle (2 are still in flight at the horizon); 4,495
 #     idles were followed by a new request, and 2,452 riders are idle at

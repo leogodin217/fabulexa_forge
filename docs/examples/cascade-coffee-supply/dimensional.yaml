@@ -1,6 +1,7 @@
 # ExportConfig: Cascade Coffee Supply, dimensional mode (the data warehouse)
 # =============================================================================
-# uv run fabulexa-forge export <emit_dir> docs/examples/cascade-coffee-supply/dimensional.yaml <out>.duckdb --fmt duckdb
+# fabulexa-forge export bundle dimensional.yaml <out>.duckdb --fmt duckdb
+# (run from the folder this file is in, with the bundle in bundle/)
 #
 # What it teaches: one company in one warehouse, for five levels of learner. Seven
 # tables are a tidy star; the rest holds what a plain star does not: a funnel, an
@@ -58,7 +59,7 @@
 #   roles__bound (each repeats a column or a hold), and engine__commitment,
 #   engine__decision and engine__pairing (0 rows).
 # - Not shipped, and in source.yaml: prospects, applicants, the old site cards, who was in
-#   which conversation, regions. In the published emit alone: outside_cause.
+#   which conversation, regions.
 # - department and job_role are two columns of dim_employee.
 # - origin stays out of every table.
 # - No measure a learner can work out: a customer's running balance, days to pay,

@@ -1,6 +1,7 @@
 # CorruptConfig — NHS bundle, light realism pass
 # ============================================================
-# `fabulexa-forge corrupt docs/examples/nhs/bundle --config docs/examples/nhs/corrupt.yaml --out <corrupt_dir>`
+# fabulexa-forge corrupt bundle --config corrupt.yaml --out <corrupt_dir>
+# (run from the folder this file is in, with the bundle in bundle/)
 #
 # What it teaches: the clean emit's zero-mess signature (no NULL outside open
 # intervals, no duplicate rows, no lost events) is itself the strongest
@@ -9,18 +10,15 @@
 # and the app-database exports stay analysable. The output is a corrupted base
 # emit every exporter reads; compose it with any export config:
 #
-#   fabulexa-forge corrupt docs/examples/nhs/bundle --config docs/examples/nhs/corrupt.yaml --out /tmp/nhs-corrupt
-#   fabulexa-forge export /tmp/nhs-corrupt docs/examples/nhs/dimensional.yaml /tmp/nhs-messy --fmt duckdb
+#   fabulexa-forge corrupt bundle --config corrupt.yaml --out /tmp/nhs-corrupt
+#   fabulexa-forge export /tmp/nhs-corrupt dimensional.yaml /tmp/nhs-messy --fmt duckdb
 #
 # `defects.json` in the output dir is the deterministic answer key naming
 # every injected defect, its class and the checks it breaks.
 #
-# The dose (sized against the nhs emit built at composite 4a284c048: 15,481
-# patients, of whom 6,614 arrived as emergencies; 9,668 bookings; nine
-# journeys per patient, each a `state__<journey>` series in `history` that
-# opens with a creation row). The counts below are those `corrupt` wrote over
-# the emit built at composite fdd34de09 (base format 20: 15,359 patients, 6,566
-# of them emergencies; 9,580 bookings), whose rows these are:
+# The dose, with the counts `corrupt` writes over the bundle (15,359 patients, of
+# whom 6,566 arrived as emergencies; 9,580 bookings; nine journeys per patient, each
+# a `state__<journey>` series in `history` that opens with a creation row):
 #   1. Incomplete demographics, missing not at random: ethnicity coding is
 #      famously patchy, and patchiest for emergency arrivals. 6% of patients
 #      (921) lose `ethnic_category`, the draw weighted 3x toward
