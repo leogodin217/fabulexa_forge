@@ -1293,10 +1293,10 @@ JOIN dimensional.dim_work_order w ON w.work_order_id::VARCHAR = e.item_id;
 WITH first AS (
   SELECT w.priority, c.drive_time_band = 'over_the_mountains' AS far,
     round(epoch(e.promise - w.logged_at) / 86400) AS days,
-    CASE WHEN w.priority = 'priority' THEN p.priority_arrival_window_days
+    CASE WHEN w.priority = 'priority' THEN p.priority_arrival_target_days
       WHEN w.priority = 'normal' AND c.drive_time_band <> 'over_the_mountains'
-        THEN p.normal_arrival_window_days
-      ELSE p.low_arrival_window_days END AS window_days
+        THEN p.normal_arrival_target_days
+      ELSE p.low_arrival_target_days END AS window_days
   FROM (SELECT item_id, arg_min(new::TIMESTAMP, occurred_at) AS promise FROM edits
     WHERE item_type = 'work_order' AND key = 'promised_by' GROUP BY 1) e
   JOIN dimensional.dim_work_order w ON w.work_order_id::VARCHAR = e.item_id
@@ -1310,9 +1310,27 @@ SELECT bool_and(days = window_days) FILTER (WHERE NOT far),
   bool_and(days = window_days) FILTER (WHERE far) AND count(*) FILTER (WHERE far) > 0
 FROM first;
 
+-- @ source.yaml, base.yaml
+-- > Whether the box being picked and packed holds {only part of the order, because the rest is out of
+--   stock}. {It turns false once that box is packed}; {while the rest is on its way, `status` says
+--   awaiting_stock}.
+WITH flips AS (
+  SELECT f.item_id, f.new, s.old AS from_status, s.new AS to_status
+  FROM edits f LEFT JOIN edits s
+    ON s.item_type = 'order' AND s.key = 'status' AND s.item_id = f.item_id AND s.occurred_at = f.occurred_at
+  WHERE f.item_type = 'order' AND f.key = 'is_partial_shipment'
+)
+SELECT
+  (SELECT bool_and(back_ordered > 0 AND back_ordered < lines) FROM (
+    SELECT order_id, count(*) AS lines, count(*) FILTER (WHERE back_ordered) AS back_ordered
+    FROM source.order_lines WHERE order_id IN (SELECT item_id FROM flips) GROUP BY 1)),
+  bool_and(from_status = 'packed') FILTER (WHERE new = 'false'),
+  bool_and(to_status = 'awaiting_stock') FILTER (WHERE new = 'false')
+FROM flips;
+
 -- @ dimensional.yaml
 -- > {those of the machine's own territory, or of the next one when they cannot get to it in time}
-SELECT bool_and(w.asks_team IN (t.field_team, t.next_team))
+SELECT bool_and(w.assigned_team IN (t.field_team, t.next_team))
 FROM dimensional.dim_work_order w JOIN dimensional.dim_equipment q USING (equipment_id)
 JOIN dimensional.dim_place s ON s.place_id = q.site_id
 JOIN dimensional.dim_city c ON c.city_id = s.city_id

@@ -59,7 +59,7 @@
 #            pickup_zone_id, dropoff_zone_id, home_city, base_zone_id,
 #            current_zone_id, account_id, neighborhood, matched_at,
 #            released_at, rider_id, driver_id, rider_share, driver_share,
-#            rider_pull, driver_pull); created_sim_time is the
+#            rider_signup_multiplier, driver_logon_multiplier); created_sim_time is the
 #            row's creation instant under the table's own word; each table's
 #            identity and integer key take domain names.
 #   ORIGIN   origin and origin_number are left out, as base does by default.
@@ -205,8 +205,8 @@ base:
       name: zones
       description: >-
         One city zone at the end of the data: the place it covers, its shares of
-        the city's signups and log-ons, and its two pressure signals' and two
-        pulls' last values.
+        the city's signups and log-ons, and the last values of its demand and
+        supply levels and its two multipliers.
       columns:
         record_index: zone_key
         presentation_id: zone_id
@@ -215,10 +215,10 @@ base:
         prop__dest_weight: dest_weight
         prop__rider_share: rider_share
         prop__driver_share: driver_share
-        prop__rider_pull: rider_pull
-        prop__driver_pull: driver_pull
-        prop__demand_pressure: demand_pressure
-        prop__supply_pressure: supply_pressure
+        prop__rider_pull: rider_signup_multiplier
+        prop__driver_pull: driver_logon_multiplier
+        prop__demand_pressure: demand_level
+        prop__supply_pressure: supply_level
         prop__place_city: neighborhood
         prop__place_subdivision: state
         prop__place_postal_code: postal_code
@@ -233,8 +233,8 @@ base:
         prop__driver_share: The zone's share of the city's driver log-ons.
         prop__rider_pull: Surge's last factor on the zone's rider signups (1.0 none).
         prop__driver_pull: Surge's last factor on the zone's driver log-ons (1.0 none).
-        prop__demand_pressure: The demand signal's last value (1.0 is neutral).
-        prop__supply_pressure: The supply signal's last value (1.0 is neutral).
+        prop__demand_pressure: The demand level's last value (1.0 is neutral).
+        prop__supply_pressure: The supply level's last value (1.0 is neutral).
 
     - table: records__engine__pairing
       name: matches

@@ -65,10 +65,10 @@
 #            ws01-ws10, dmz01-dmz03, ext01-ext04) and `generated` (104 bulk-
 #            provisioned workstations, ws11 up). dim_fleet_host keeps the
 #            generated fleet only (its fleet_host_id is the host's host_id, so
-#            a join to it tells the fleet from the managed hosts; dim_host
+#            a join to it tells the fleet from the named hosts; dim_host
 #            ships no origin column);
 #            dim_account carries an FK into it, NULL on the 13 accounts owned
-#            by a managed host.
+#            by a named host.
 #   DROPPED  host generator internals no device logs (breadth,
 #            auth_reliability, home_service, stale_service, subnet_octet,
 #            failed_attempts, pending_dst_zone, pending_dst_port, last_octet)
@@ -138,9 +138,8 @@ dimensional:
       scd: type1
       description: >-
         One workstation of the bulk-provisioned fleet, a part of dim_host: the
-        104 machines that are not managed by hand. The 17 that are (ten
-        workstations, the service boxes and the external hosts) are in
-        dim_host alone.
+        104 machines set up in bulk. The 17 that are not (ten workstations, the
+        service boxes and the external hosts) are in dim_host alone.
       source:
         grain: records
         kind: host
@@ -184,15 +183,15 @@ dimensional:
           fk: {to: dim_fleet_host, via: reference, path: [prop__owner]}
           description: >-
             The owning host when it is a fleet workstation; join to
-            dim_fleet_host.fleet_host_id. NULL when the owner is a managed
-            host, not one of the fleet.
+            dim_fleet_host.fleet_host_id. NULL when the owner is not
+            one of the fleet.
         - name: owner_hostname
           from: prop__owner_host
           description: >-
             Hostname of the owning host, kept as a readable label; join on
             owner_host_id.
-        - {name: owner_first, from: prop__owner_first}
-        - {name: owner_last, from: prop__owner_last}
+        - {name: owner_first_name, from: prop__owner_first}
+        - {name: owner_last_name, from: prop__owner_last}
 
     # --- dim: server — the 42-server estate; SCD-2 for the port window ---
     - name: dim_server

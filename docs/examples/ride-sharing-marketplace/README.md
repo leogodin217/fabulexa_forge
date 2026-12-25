@@ -5,8 +5,8 @@ riders and drivers, 2,454 riders request 6,949 trips and 2,040 drivers log on
 to carry them, and 6,374 matches tie one rider to one driver for one trip.
 Nothing about wait, match success or surge is written into the data: each
 emerges from the moment-to-moment balance of riders waiting and drivers free
-in each zone, which the zones publish as two pressure signals and answer
-with two pulls on their own signups and log-ons.
+in each zone, which the zones publish as a demand and a supply level and
+answer with two multipliers on their own signups and log-ons.
 
 Six configs read the same data. The warehouse (`dimensional.yaml`) holds the
 matches and every timeline that explains them; the app database
@@ -37,7 +37,7 @@ configs, and `get` prints commands that run on it where it is. `demo.yaml`,
 
 | Config | Shape | What it teaches |
 |---|---|---|
-| `dimensional.yaml` | The analytics star: `dim_rider`, `dim_driver`, `dim_zone` (with each zone's shares), `dim_date`, `fact_match`, the two state histories (`fact_rider_state_history`, `fact_driver_state_history`), where each driver was (`fact_driver_zone`), the two surge signals (`fact_zone_demand_pressure`, `fact_zone_supply_pressure`), the surge's two pulls (`fact_zone_rider_pull`, `fact_zone_driver_pull`) and `fact_rider_loyalty` | Wait and match success by zone and hour, surge and its response, supply deserts and where their drivers go, loyalty churn |
+| `dimensional.yaml` | The analytics star: `dim_rider`, `dim_driver`, `dim_zone` (with each zone's shares), `dim_date`, `fact_match`, the two state histories (`fact_rider_state_history`, `fact_driver_state_history`), where each driver was (`fact_driver_zone`), the two surge signals (`fact_zone_demand_level`, `fact_zone_supply_level`), the surge's two multipliers (`fact_zone_rider_signup_multiplier`, `fact_zone_driver_logon_multiplier`) and `fact_rider_loyalty` | Wait and match success by zone and hour, surge and its response, supply deserts and where their drivers go, loyalty churn |
 | `source.yaml` | The platform's app database: `riders`, `drivers`, `zones`, `matches` and the `versions` audit log | The state tables show each row as it stood at the end of the data; every timeline is in the audit log |
 | `base.yaml` | The answer key: one table per kind, every column of the same table in `source.yaml` but `updated_at`, and more, the same ids (`riders`, `drivers`, `zones`, `matches`, and the empty `engine__decision`) | Checking a student's answer row by row |
 | `stream.yaml` | The live feed: `marketplace.rider`, `marketplace.driver`, `marketplace.zone` and `marketplace.match` | The app database going live, in the same words |
@@ -167,14 +167,14 @@ match, with `fact_match.rider_id`, `fact_match.driver_id`,
 abandoned requests (`waiting` then `penalty`); none is still waiting at the
 end of the data.
 
-## Lesson two: surge, from the two pressures
+## Lesson two: surge, from demand and supply
 
 Each zone publishes a demand signal (its riders still waiting for a driver,
 through a transfer curve) and a supply signal (its free drivers through the
-same curve), each 1.0 when neutral. `fact_zone_demand_pressure` and
-`fact_zone_supply_pressure` hold one row per interval a value held. Read the
-one against the other: where demand pressure outruns supply pressure, waiting
-riders outnumber free drivers and the zone surges.
+same curve), each 1.0 when neutral. `fact_zone_demand_level` and
+`fact_zone_supply_level` hold one row per interval a value held. Read the
+one against the other: where the demand level is above the supply level,
+waiting riders outnumber free drivers and the zone surges.
 Both values are numbers already, so the casts below change nothing. An
 interval still open at the end of the data has no `exited_at`; the queries
 here count it up to that instant, 2026-02-08:
@@ -183,17 +183,17 @@ here count it up to that instant, 2026-02-08:
 -- on the dimensional.yaml export
 select zone_name,
        count(*) as surge_intervals,
-       round(sum(epoch(least(coalesce(fact_zone_demand_pressure.exited_at, timestamp '2026-02-08'),
-                             coalesce(fact_zone_supply_pressure.exited_at, timestamp '2026-02-08'))
-                       - greatest(fact_zone_demand_pressure.entered_at,
-                                  fact_zone_supply_pressure.entered_at))) / 3600, 1) as surge_hours,
-       max(cast(demand_pressure as double) / cast(supply_pressure as double)) as peak_surge
-from fact_zone_demand_pressure
-join fact_zone_supply_pressure using (zone_id)
+       round(sum(epoch(least(coalesce(fact_zone_demand_level.exited_at, timestamp '2026-02-08'),
+                             coalesce(fact_zone_supply_level.exited_at, timestamp '2026-02-08'))
+                       - greatest(fact_zone_demand_level.entered_at,
+                                  fact_zone_supply_level.entered_at))) / 3600, 1) as surge_hours,
+       max(cast(demand_level as double) / cast(supply_level as double)) as peak_surge
+from fact_zone_demand_level
+join fact_zone_supply_level using (zone_id)
 join dim_zone using (zone_id)
-where fact_zone_demand_pressure.entered_at < coalesce(fact_zone_supply_pressure.exited_at, timestamp '2026-02-08')
-  and fact_zone_supply_pressure.entered_at < coalesce(fact_zone_demand_pressure.exited_at, timestamp '2026-02-08')
-  and cast(demand_pressure as double) > cast(supply_pressure as double)
+where fact_zone_demand_level.entered_at < coalesce(fact_zone_supply_level.exited_at, timestamp '2026-02-08')
+  and fact_zone_supply_level.entered_at < coalesce(fact_zone_demand_level.exited_at, timestamp '2026-02-08')
+  and cast(demand_level as double) > cast(supply_level as double)
 group by zone_name
 order by zone_name;
 ```
@@ -209,18 +209,19 @@ Result:
 The zone that surges most is the zone that matches least: Riverside's riders
 outrun its drivers more than three times as long as Downtown's. That is not
 all of the surge. A zone with no free driver surges even when nobody waits,
-and then both pressures read 1.0: the pulls below are lifted 53 hours in
-Downtown, 115 in Midtown and 139 in Riverside, about three to four times the
-hours the pressures show. The pressures say why a zone surges; the pulls say
-when.
+and then both levels read 1.0: the multipliers below are at work for 53
+hours in Downtown, 115 in Midtown and 139 in Riverside, about three to four
+times the hours the levels show. The levels say why a zone surges; the
+multipliers say when.
 
 The market answers. Each zone makes its own riders and drivers at its share
 of the city's rates (`dim_zone.rider_share`, `dim_zone.driver_share`), and
-surge scales both: `fact_zone_rider_pull.rider_pull` drops below 1.0 to damp
-a surging zone's signups and `fact_zone_driver_pull.driver_pull` rises above
-1.0 to pull drivers in. The two pulls move together, so the hours a zone's
-driver pull is lifted are the hours its rider pull is damped. Set the shares
-each zone made against the shares it was given:
+surge scales both: `fact_zone_rider_signup_multiplier.rider_signup_multiplier`
+drops below 1.0 to damp a surging zone's signups and
+`fact_zone_driver_logon_multiplier.driver_logon_multiplier` rises above 1.0 to
+pull drivers in. The two multipliers move together, so the hours a zone's
+driver log-ons are lifted are the hours its rider signups are damped. Set the
+shares each zone made against the shares it was given:
 
 ```sql
 -- on the dimensional.yaml export
@@ -229,28 +230,28 @@ select zone_name,
        round(riders / sum(riders) over (), 3) as rider_share_made,
        driver_share,
        round(drivers / sum(drivers) over (), 3) as driver_share_made,
-       pulled_hours
+       boosted_hours
 from dim_zone
 join (select pickup_zone_id as zone_id, count(*) as riders from dim_rider group by 1) using (zone_id)
 join (select base_zone_id as zone_id, count(*) as drivers from dim_driver group by 1) using (zone_id)
 join (select zone_id,
              round(sum(epoch(coalesce(exited_at, timestamp '2026-02-08') - entered_at))
-                   filter (where cast(driver_pull as double) > 1) / 3600, 1) as pulled_hours
-      from fact_zone_driver_pull
+                   filter (where cast(driver_logon_multiplier as double) > 1) / 3600, 1) as boosted_hours
+      from fact_zone_driver_logon_multiplier
       group by 1) using (zone_id)
 order by zone_name;
 ```
 
 Result:
 
-| zone_name | rider_share | rider_share_made | driver_share | driver_share_made | pulled_hours |
+| zone_name | rider_share | rider_share_made | driver_share | driver_share_made | boosted_hours |
 |---|---:|---:|---:|---:|---:|
 | Downtown | 0.4 | 0.411 | 0.4 | 0.372 | 53.0 |
 | Midtown | 0.35 | 0.352 | 0.35 | 0.361 | 115.0 |
 | Riverside | 0.25 | 0.237 | 0.25 | 0.267 | 139.0 |
 
-Riverside, pulled longest, made fewer riders and more drivers than its
-share; Downtown, pulled least, the reverse.
+Riverside, boosted longest, made fewer riders and more drivers than its
+share; Downtown, boosted least, the reverse.
 
 Where do the deserts come from? A trip leaves its driver in the rider's
 drop-off zone, and not every driver goes straight home. `fact_driver_zone`
@@ -472,7 +473,7 @@ exercise.
 ## What the configs cannot show
 
 - Why a driver declined or a rider gave up: no reason is recorded.
-- A price: the pressures are the surge's inputs, not a fare.
+- A price: the levels are the surge's inputs, not a fare.
 
 ## Pointers
 

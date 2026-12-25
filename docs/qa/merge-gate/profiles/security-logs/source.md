@@ -8,7 +8,7 @@
 | event_entities | 325939 | 4 | 325939 |
 | firewall_rules | 9 | 10 | 9 |
 | fleet_hosts | 104 | 9 | 104 |
-| managed_hosts | 17 | 9 | 17 |
+| named_hosts | 17 | 9 | 17 |
 | security_events | 438499 | 5 | 438499 |
 | servers | 42 | 10 | 42 |
 | versions | 172 | 6 | 172 |
@@ -18,7 +18,7 @@
 - accounts.deactivated_at: 100 % NULL
 - firewall_rules.deactivated_at: 100 % NULL
 - fleet_hosts.deactivated_at: 100 % NULL
-- managed_hosts.deactivated_at: 100 % NULL
+- named_hosts.deactivated_at: 100 % NULL
 - servers.deactivated_at: 92.9 % NULL
 
 ## Columns over 30 % NULL
@@ -35,7 +35,7 @@
 
 - deactivated_at (TIMESTAMP): 100.0 %
 
-### managed_hosts
+### named_hosts
 
 - deactivated_at (TIMESTAMP): 100.0 %
 

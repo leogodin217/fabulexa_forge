@@ -32,34 +32,35 @@ FROM requests r GROUP BY zone_id, zone_name;
 
 CREATE VIEW ending AS SELECT max(updated_at) AS ends_at FROM source.zones;
 
--- Each stretch over which none of a zone's pressures and pulls changed.
+-- Each stretch over which none of a zone's levels and multipliers changed.
 CREATE TABLE surge AS
 WITH changes AS (
-  SELECT zone_id, entered_at AS from_at FROM dimensional.fact_zone_demand_pressure
-  UNION SELECT zone_id, entered_at FROM dimensional.fact_zone_supply_pressure
-  UNION SELECT zone_id, entered_at FROM dimensional.fact_zone_driver_pull
-  UNION SELECT zone_id, entered_at FROM dimensional.fact_zone_rider_pull
+  SELECT zone_id, entered_at AS from_at FROM dimensional.fact_zone_demand_level
+  UNION SELECT zone_id, entered_at FROM dimensional.fact_zone_supply_level
+  UNION SELECT zone_id, entered_at FROM dimensional.fact_zone_driver_logon_multiplier
+  UNION SELECT zone_id, entered_at FROM dimensional.fact_zone_rider_signup_multiplier
 ), stretches AS (
   SELECT zone_id, from_at,
     lead(from_at, 1, ends_at) OVER (PARTITION BY zone_id ORDER BY from_at) AS until_at
   FROM changes, ending
 )
-SELECT c.*, zone_name, demand_pressure AS demand, supply_pressure AS supply, rider_pull, driver_pull,
+SELECT c.*, zone_name, demand_level AS demand, supply_level AS supply,
+  rider_signup_multiplier, driver_logon_multiplier,
   epoch(until_at - from_at) / 3600 AS hours
 FROM stretches c JOIN dimensional.dim_zone USING (zone_id)
-ASOF JOIN dimensional.fact_zone_demand_pressure d ON d.zone_id = c.zone_id AND d.entered_at <= c.from_at
-ASOF JOIN dimensional.fact_zone_supply_pressure s ON s.zone_id = c.zone_id AND s.entered_at <= c.from_at
-ASOF JOIN dimensional.fact_zone_driver_pull p ON p.zone_id = c.zone_id AND p.entered_at <= c.from_at
-ASOF JOIN dimensional.fact_zone_rider_pull r ON r.zone_id = c.zone_id AND r.entered_at <= c.from_at
+ASOF JOIN dimensional.fact_zone_demand_level d ON d.zone_id = c.zone_id AND d.entered_at <= c.from_at
+ASOF JOIN dimensional.fact_zone_supply_level s ON s.zone_id = c.zone_id AND s.entered_at <= c.from_at
+ASOF JOIN dimensional.fact_zone_driver_logon_multiplier p ON p.zone_id = c.zone_id AND p.entered_at <= c.from_at
+ASOF JOIN dimensional.fact_zone_rider_signup_multiplier r ON r.zone_id = c.zone_id AND r.entered_at <= c.from_at
 WHERE from_at < until_at;
 
 CREATE VIEW surge_hours AS
 SELECT zone_name, sum(hours) FILTER (WHERE demand > supply) AS shown,
-  sum(hours) FILTER (WHERE driver_pull > 1) AS pulled
+  sum(hours) FILTER (WHERE driver_logon_multiplier > 1) AS pulled
 FROM surge GROUP BY 1;
 
 -- On each full hour of the data: who waits in a zone and who is online there without a trip,
--- counted from the state histories, beside the pressures the zone then took.
+-- counted from the state histories, beside the levels the zone then took.
 CREATE TABLE on_the_hour AS
 WITH idle_drivers AS (
   SELECT z.zone_id, greatest(d.entered_at, z.entered_at) AS from_at,
@@ -70,7 +71,7 @@ WITH idle_drivers AS (
   SELECT pickup_zone_id AS zone_id, entered_at AS from_at, coalesce(next_at, 'infinity') AS until_at
   FROM steps JOIN dimensional.dim_rider USING (rider_id) WHERE dispatch_state = 'waiting'
 )
-SELECT zone_id, at_hour, demand, supply, rider_pull, driver_pull,
+SELECT zone_id, at_hour, demand, supply, rider_signup_multiplier, driver_logon_multiplier,
   (SELECT count(*) FROM waiting w
     WHERE w.zone_id = s.zone_id AND from_at < at_hour AND until_at >= at_hour) AS riders,
   (SELECT count(*) FROM idle_drivers i
@@ -196,17 +197,17 @@ FROM stays;
 -- @ README-overview.md
 -- > {When it runs hot, the zone slows its rider sign-ups and draws in more drivers}.
 SELECT sum(riders) < 0.6 * sum(calm_riders) AND sum(drivers) > 1.5 * sum(calm_drivers) FROM (
-  SELECT *, avg(riders) FILTER (WHERE driver_pull = 1) OVER w AS calm_riders,
-    avg(drivers) FILTER (WHERE driver_pull = 1) OVER w AS calm_drivers
+  SELECT *, avg(riders) FILTER (WHERE driver_logon_multiplier = 1) OVER w AS calm_riders,
+    avg(drivers) FILTER (WHERE driver_logon_multiplier = 1) OVER w AS calm_drivers
   FROM (
-    SELECT zone_id, at_hour, driver_pull,
+    SELECT zone_id, at_hour, driver_logon_multiplier,
       (SELECT count(*) FROM source.riders WHERE pickup_zone_id = o.zone_id
         AND created_at >= at_hour AND created_at < at_hour + INTERVAL 1 HOUR) AS riders,
       (SELECT count(*) FROM source.drivers WHERE base_zone_id = o.zone_id
         AND created_at >= at_hour AND created_at < at_hour + INTERVAL 1 HOUR) AS drivers
     FROM on_the_hour o
   ) WINDOW w AS (PARTITION BY zone_id, hour(at_hour))
-) WHERE driver_pull > 1;
+) WHERE driver_logon_multiplier > 1;
 
 -- The exercise has one answer: the zone with the lowest match rate is clear of the next.
 -- @ README-overview.md
@@ -249,9 +250,9 @@ SELECT min(created_at) = TIMESTAMP '2026-01-09' FROM base.zones;
 SELECT
   (SELECT bool_and(r.status = s.status) AND count(*) = 2454 FROM source.riders r
     JOIN statuses s ON s.rider_id = r.rider_id AND s.next_status IS NULL),
-  (SELECT list_sort(list(DISTINCT key)) = ['active', 'current_zone_id', 'deactivated_at', 'demand_pressure',
-      'dispatch_state', 'driver_pull', 'loyalty_band', 'request_count', 'ride_count', 'rider_pull',
-      'status', 'supply_pressure']
+  (SELECT list_sort(list(DISTINCT key)) = ['active', 'current_zone_id', 'deactivated_at', 'demand_level',
+      'dispatch_state', 'driver_logon_multiplier', 'loyalty_band', 'request_count', 'ride_count', 'rider_signup_multiplier',
+      'status', 'supply_level']
     FROM (SELECT unnest(json_keys(changes)) AS key FROM source.versions WHERE event = 'update'));
 
 -- The state tables' columns that base lacks; every table of source but its audit log is there.
@@ -380,24 +381,24 @@ FROM on_the_hour;
 -- @ README.md
 -- > hold {one row per interval a value held}.
 SELECT bool_and(value IS DISTINCT FROM last_value) FROM (
-  SELECT demand_pressure AS value, lag(demand_pressure) OVER w AS last_value
-  FROM dimensional.fact_zone_demand_pressure WINDOW w AS (PARTITION BY zone_id ORDER BY entered_at)
+  SELECT demand_level AS value, lag(demand_level) OVER w AS last_value
+  FROM dimensional.fact_zone_demand_level WINDOW w AS (PARTITION BY zone_id ORDER BY entered_at)
   UNION ALL
-  SELECT supply_pressure, lag(supply_pressure) OVER (PARTITION BY zone_id ORDER BY entered_at)
-  FROM dimensional.fact_zone_supply_pressure
+  SELECT supply_level, lag(supply_level) OVER (PARTITION BY zone_id ORDER BY entered_at)
+  FROM dimensional.fact_zone_supply_level
 );
 
 -- @ README.md
--- > {where demand pressure outruns supply pressure, waiting riders outnumber free drivers and the zone
---   surges}.
-SELECT bool_and(riders > drivers AND driver_pull > 1) FILTER (WHERE demand > supply)
+-- > {where the demand level is above the supply level, waiting riders outnumber free drivers
+--   and the zone surges}.
+SELECT bool_and(riders > drivers AND driver_logon_multiplier > 1) FILTER (WHERE demand > supply)
   AND bool_and(riders <= drivers) FILTER (WHERE demand <= supply)
 FROM on_the_hour;
 
 -- @ README.md
 -- > {Both values are numbers already}, so the casts below change nothing.
 SELECT count(*) = 2 AND bool_and(data_type = 'DOUBLE') FROM duckdb_columns()
-WHERE database_name = 'dimensional' AND column_name IN ('demand_pressure', 'supply_pressure');
+WHERE database_name = 'dimensional' AND column_name IN ('demand_level', 'supply_level');
 
 -- @ README.md
 -- > the queries here count it up to that instant, {}:
@@ -414,11 +415,11 @@ SELECT arg_max(zone_name, shown) = arg_min(zone_name, match_rate)
 FROM surge_hours JOIN by_zone USING (zone_name);
 
 -- @ README.md
--- > {A zone with no free driver surges even when nobody waits, and then both pressures read 1.0}: the
---   pulls below are lifted {} hours in Downtown, {} in Midtown and {} in Riverside, {about three to four
---   times the hours the pressures show}.
+-- > {A zone with no free driver surges even when nobody waits, and then both levels read 1.0}: the
+--   multipliers below are at work for {} hours in Downtown, {} in Midtown and {} in Riverside, {about three to four
+--   times the hours the levels show}.
 SELECT
-  (SELECT bool_and(driver_pull > 1) FILTER (WHERE drivers = 0 AND riders = 0)
+  (SELECT bool_and(driver_logon_multiplier > 1) FILTER (WHERE drivers = 0 AND riders = 0)
       AND bool_and(demand = 1 AND supply = 1) FILTER (WHERE drivers = 0 AND riders = 0)
       AND count(*) FILTER (WHERE drivers = 0 AND riders = 0) > 0 FROM on_the_hour),
   max(pulled) FILTER (WHERE zone_name = 'Downtown'), max(pulled) FILTER (WHERE zone_name = 'Midtown'),
@@ -427,20 +428,20 @@ SELECT
 FROM surge_hours;
 
 -- @ README.md
--- > {The pressures say why a zone surges; the pulls say when}.
-SELECT bool_and((driver_pull > 1) = (drivers = 0)) AND count(*) FILTER (WHERE driver_pull > 1 AND demand <= supply) > 0
+-- > {The levels say why a zone surges; the multipliers say when}.
+SELECT bool_and((driver_logon_multiplier > 1) = (drivers = 0)) AND count(*) FILTER (WHERE driver_logon_multiplier > 1 AND demand <= supply) > 0
 FROM on_the_hour;
 
 -- @ README.md
--- > `fact_zone_rider_pull.rider_pull` {drops below 1.0 to damp a surging zone's signups} and
---   `fact_zone_driver_pull.driver_pull` {rises above 1.0 to pull drivers in}. {The two pulls move together,
---   so the hours a zone's driver pull is lifted are the hours its rider pull is damped}.
-SELECT min(rider_pull) < 1 AND max(rider_pull) = 1, max(driver_pull) > 1 AND min(driver_pull) = 1,
-  bool_and((driver_pull > 1) = (rider_pull < 1))
+-- > `fact_zone_rider_signup_multiplier.rider_signup_multiplier` {drops below 1.0 to damp a surging zone's signups} and
+--   `fact_zone_driver_logon_multiplier.driver_logon_multiplier` {rises above 1.0 to pull drivers in}. {The two multipliers move together,
+--   so the hours a zone's driver log-ons are lifted are the hours its rider signups are damped}.
+SELECT min(rider_signup_multiplier) < 1 AND max(rider_signup_multiplier) = 1, max(driver_logon_multiplier) > 1 AND min(driver_logon_multiplier) = 1,
+  bool_and((driver_logon_multiplier > 1) = (rider_signup_multiplier < 1))
 FROM surge;
 
 -- @ README.md
--- > {Riverside, pulled longest, made fewer riders and more drivers than its share}; {Downtown, pulled
+-- > {Riverside, boosted longest, made fewer riders and more drivers than its share}; {Downtown, boosted
 --   least, the reverse}.
 SELECT arg_max(zone_name, pulled) = 'Riverside'
     AND bool_and(riders < rider_share AND drivers > driver_share) FILTER (WHERE zone_name = 'Riverside'),
@@ -643,7 +644,7 @@ SELECT count(*) = 0 FROM duckdb_columns() WHERE database_name IN ('source', 'dim
   AND (column_name LIKE '%reason%' OR column_name LIKE '%cause%');
 
 -- @ README.md
--- > {A price}: the pressures are the surge's inputs, not a fare.
+-- > {A price}: the levels are the surge's inputs, not a fare.
 SELECT count(*) = 0 FROM duckdb_columns() WHERE database_name IN ('source', 'dimensional', 'base', 'bundle')
   AND (column_name LIKE '%price%' OR column_name LIKE '%fare%' OR column_name LIKE '%amount%');
 
@@ -793,23 +794,23 @@ SELECT count(*) FILTER (WHERE exited_at IS NULL) = count(DISTINCT driver_id)
 FROM (SELECT *, max(entered_at) OVER (PARTITION BY driver_id) AS last_entry FROM dimensional.fact_driver_zone);
 
 -- @ dimensional.yaml
--- > {How many riders in the zone are waiting for a driver}, as a factor {updated on the hour}: {} with none,
+-- > {How many riders in the zone are waiting for a driver}, as a level {updated on the hour}: {} with none,
 --   {} more for each, {} at most. {A rider with a driver on the way no longer counts}.
 SELECT count(*) = 2157 AND bool_and(demand = least(1 + 0.5 * riders, 3)),
-  (SELECT bool_and(entered_at = date_trunc('hour', entered_at)) FROM dimensional.fact_zone_demand_pressure),
+  (SELECT bool_and(entered_at = date_trunc('hour', entered_at)) FROM dimensional.fact_zone_demand_level),
   max(demand) FILTER (WHERE riders = 0),
   max(demand) FILTER (WHERE riders = 1) - max(demand) FILTER (WHERE riders = 0),
-  (SELECT max(demand_pressure) FROM dimensional.fact_zone_demand_pressure),
+  (SELECT max(demand_level) FROM dimensional.fact_zone_demand_level),
   (SELECT count(*) > 0 FROM on_the_hour o WHERE demand = 1 AND EXISTS (
     FROM steps s JOIN dimensional.dim_rider r USING (rider_id) WHERE dispatch_state = 'enroute'
       AND r.pickup_zone_id = o.zone_id AND s.entered_at < at_hour AND s.next_at > at_hour))
 FROM on_the_hour;
 
 -- @ dimensional.yaml
--- > {How many drivers in the zone are online without a trip}, as a factor {updated on the hour}: {} with none,
+-- > {How many drivers in the zone are online without a trip}, as a level {updated on the hour}: {} with none,
 --   {} more for each, {} at most.
 SELECT count(*) = 2157 AND bool_and(supply = least(1 + 0.5 * drivers, 3)),
-  (SELECT bool_and(entered_at = date_trunc('hour', entered_at)) FROM dimensional.fact_zone_supply_pressure),
+  (SELECT bool_and(entered_at = date_trunc('hour', entered_at)) FROM dimensional.fact_zone_supply_level),
   max(supply) FILTER (WHERE drivers = 0),
   max(supply) FILTER (WHERE drivers = 1) - max(supply) FILTER (WHERE drivers = 0),
   max(supply) FILTER (WHERE drivers >= 4)
@@ -817,12 +818,12 @@ FROM on_the_hour;
 
 -- @ dimensional.yaml
 -- > The factor on the zone's rider signups ({} none; {below 1.0 surge is turning riders away}).
-SELECT max(rider_pull) FILTER (WHERE drivers > 0), max(rider_pull) FILTER (WHERE drivers = 0) < 1
+SELECT max(rider_signup_multiplier) FILTER (WHERE drivers > 0), max(rider_signup_multiplier) FILTER (WHERE drivers = 0) < 1
 FROM on_the_hour;
 
 -- @ dimensional.yaml
 -- > The factor on the zone's driver log-ons ({} none; {above 1.0 surge is pulling drivers in}).
-SELECT max(driver_pull) FILTER (WHERE drivers > 0), min(driver_pull) FILTER (WHERE drivers = 0) > 1
+SELECT max(driver_logon_multiplier) FILTER (WHERE drivers > 0), min(driver_logon_multiplier) FILTER (WHERE drivers = 0) > 1
 FROM on_the_hour;
 
 -- @ dimensional.yaml
@@ -884,7 +885,7 @@ JOIN (SELECT item_id AS driver_id, max(occurred_at) AS last_change FROM source.v
   WHERE item_type = 'driver' GROUP BY 1) USING (driver_id);
 
 -- @ source.yaml
--- > {When a pressure signal or a pull last changed}.
+-- > {When a level or a multiplier last changed}.
 SELECT count(*) = 3 AND bool_and(updated_at = last_change) FROM source.zones
 JOIN (SELECT item_id AS zone_id, max(occurred_at) AS last_change FROM source.versions
   WHERE item_type = 'zone' GROUP BY 1) USING (zone_id);
@@ -948,14 +949,14 @@ SELECT count(*) FILTER (WHERE event = 'update' AND json_exists(changes, '$.curre
 FROM source.versions WHERE item_type = 'driver';
 
 -- @ source.yaml
--- > its share of the city's signups and log-ons, {its two pressure signals} (the inputs of its local surge) and
---   {its two pulls} (the surge's response).
-SELECT count(*) FILTER (WHERE column_name LIKE '%pressure') = 2, count(*) FILTER (WHERE column_name LIKE '%pull') = 2
+-- > its share of the city's signups and log-ons, {its demand and supply levels} (the inputs of its local surge) and
+--   {its two multipliers} (the surge's response).
+SELECT count(*) FILTER (WHERE column_name LIKE '%level') = 2, count(*) FILTER (WHERE column_name LIKE '%multiplier') = 2
 FROM duckdb_columns() WHERE database_name = 'source' AND table_name = 'zones';
 
 -- @ base.yaml
--- > and {its two pressure signals'} and {two pulls'} last values.
-SELECT count(*) FILTER (WHERE column_name LIKE '%pressure') = 2, count(*) FILTER (WHERE column_name LIKE '%pull') = 2
+-- > and the last values of its {demand and supply levels} and {its two multipliers}.
+SELECT count(*) FILTER (WHERE column_name LIKE '%level') = 2, count(*) FILTER (WHERE column_name LIKE '%multiplier') = 2
 FROM duckdb_columns() WHERE database_name = 'base' AND table_name = 'zones';
 
 -- @ source.yaml
@@ -967,31 +968,31 @@ FROM source.zones;
 -- @ source.yaml
 -- > Surge's factor on the zone's rider signups ({} none, {below 1.0 damped}). {Its changes in versions are the
 --   response series}.
-SELECT max(rider_pull), min(rider_pull) < 1,
-  (SELECT count(*) FROM source.versions WHERE item_type = 'zone' AND json_exists(changes, '$.rider_pull')) = count(*)
-FROM dimensional.fact_zone_rider_pull;
+SELECT max(rider_signup_multiplier), min(rider_signup_multiplier) < 1,
+  (SELECT count(*) FROM source.versions WHERE item_type = 'zone' AND json_exists(changes, '$.rider_signup_multiplier')) = count(*)
+FROM dimensional.fact_zone_rider_signup_multiplier;
 
 -- @ source.yaml
 -- > Surge's factor on the zone's driver log-ons ({} none, {above 1.0 lifted}).
-SELECT min(driver_pull), max(driver_pull) > 1 FROM dimensional.fact_zone_driver_pull;
+SELECT min(driver_logon_multiplier), max(driver_logon_multiplier) > 1 FROM dimensional.fact_zone_driver_logon_multiplier;
 
 -- @ source.yaml
--- > {The zone's riders still waiting for a driver}, as a factor ({} with none, {} more for each, {} at most).
+-- > {The zone's riders still waiting for a driver}, as a level ({} with none, {} more for each, {} at most).
 --   {Its changes in versions are the demand series}.
 SELECT bool_and(demand = least(1 + 0.5 * riders, 3)), max(demand) FILTER (WHERE riders = 0),
   max(demand) FILTER (WHERE riders = 1) - max(demand) FILTER (WHERE riders = 0), max(demand),
-  (SELECT count(*) FROM source.versions WHERE item_type = 'zone' AND json_exists(changes, '$.demand_pressure'))
-    = (SELECT count(*) FROM dimensional.fact_zone_demand_pressure)
+  (SELECT count(*) FROM source.versions WHERE item_type = 'zone' AND json_exists(changes, '$.demand_level'))
+    = (SELECT count(*) FROM dimensional.fact_zone_demand_level)
 FROM on_the_hour;
 
 -- @ source.yaml
--- > {The zone's available drivers, on the same scale}. {Read against demand_pressure for where waiting riders
+-- > {The zone's available drivers, on the same scale}. {Read against demand_level for where waiting riders
 --   outnumber free drivers}; {a zone with no available driver surges even when nobody waits and both read
---   1.0}, so {the pulls show every surge}.
+--   1.0}, so {the multipliers show every surge}.
 SELECT bool_and(supply = least(1 + 0.5 * drivers, 3)),
   bool_and((demand > supply) = (riders > drivers)),
-  bool_and(driver_pull > 1 AND demand = 1 AND supply = 1) FILTER (WHERE drivers = 0 AND riders = 0),
-  bool_and((driver_pull > 1) = (drivers = 0))
+  bool_and(driver_logon_multiplier > 1 AND demand = 1 AND supply = 1) FILTER (WHERE drivers = 0 AND riders = 0),
+  bool_and((driver_logon_multiplier > 1) = (drivers = 0))
 FROM on_the_hour;
 
 -- @ base.yaml
@@ -1045,18 +1046,18 @@ SELECT max(run) FROM base.drivers HAVING min(run) = max(run);
 
 -- @ base.yaml
 -- > Surge's last factor on the zone's rider signups ({} none).
-SELECT max(rider_pull) FROM dimensional.fact_zone_rider_pull;
+SELECT max(rider_signup_multiplier) FROM dimensional.fact_zone_rider_signup_multiplier;
 
 -- @ base.yaml
 -- > Surge's last factor on the zone's driver log-ons ({} none).
-SELECT min(driver_pull) FROM dimensional.fact_zone_driver_pull;
+SELECT min(driver_logon_multiplier) FROM dimensional.fact_zone_driver_logon_multiplier;
 
 -- @ base.yaml
--- > The demand signal's last value ({} is neutral).
+-- > The demand level's last value ({} is neutral).
 SELECT max(demand) FROM on_the_hour WHERE riders = 0;
 
 -- @ base.yaml
--- > The supply signal's last value ({} is neutral).
+-- > The supply level's last value ({} is neutral).
 SELECT max(supply) FROM on_the_hour WHERE drivers = 0;
 
 -- @ base.yaml
@@ -1076,15 +1077,15 @@ SELECT bool_and(match_type = 'ride_match') FROM base.matches;
 -- @ README.md
 -- no query: what the repository holds, or the names of tables and headings
 -- > Six configs read the same data
--- > and answer with two pulls on their own signups and log-ons
--- > as two pressure signals
+-- > and answer with two multipliers on their own signups and log-ons
+-- > as a demand and a supply level
 -- > the two state histories
 -- > the two surge signals
--- > the surge's two pulls
+-- > the surge's two multipliers
 -- > double-recorded matches
 -- > Double-recorded matches.
 -- > Lesson one: how long do riders wait
--- > Lesson two: surge, from the two pressures
+-- > Lesson two: surge, from demand and supply
 -- > Lesson three: who rides again?
 
 -- @ README.md

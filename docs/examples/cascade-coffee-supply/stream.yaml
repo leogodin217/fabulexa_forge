@@ -38,9 +38,6 @@
 
 content: state-changes
 
-kind_labels:
-  support_case: case
-
 keys:
   account: presentation_id
   contact: record_index
@@ -80,6 +77,7 @@ streams:
        state__bill_paying, run__bill_paying]
     rename:
       presentation_id: account_id
+      promised_to_settle: has_promise_to_pay
       state__ownership: owner_status
       state__account_standing: status
       from_prospect: prospect_id
@@ -122,7 +120,7 @@ streams:
       amount: amount_cents
       delivery_charge: delivery_charge_cents
       invoice: invoice_id
-      still_to_send: rest_to_follow
+      still_to_send: is_partial_shipment
 
   - name: cascade.order_line
     kind: order_line
@@ -235,7 +233,7 @@ streams:
       machine_is: reported_condition
       came_in_by: channel
       seen_to_by: last_handled_by
-      charge_taken_off: delivery_charge_taken_off
+      charge_taken_off: delivery_charge_waived
 
   - name: cascade.work_order
     kind: work_order
@@ -255,8 +253,9 @@ streams:
       assigned_technician: technician_id
       truck: truck_id
       spoke_to: dispatcher_id
+      asks_team: assigned_team
       needs_part: needs_product_id
-      part_is_in: part_has_come_in
+      part_is_in: part_arrived
       finished_on: finished_at
     render:
       promised_by: {instant: timestamp}

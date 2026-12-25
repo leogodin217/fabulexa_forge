@@ -217,7 +217,7 @@ dimensional:
             The section's number.
         - {name: name, from: prop__name}
         - {name: serviceable, from: prop__serviceable}
-        - {name: cannot_wait, from: prop__cannot_wait}
+        - {name: is_critical, from: prop__cannot_wait}
         - {name: kept_in, from: prop__kept_in}
 
     - name: dim_product
@@ -431,7 +431,7 @@ dimensional:
             When it came in.
         - {name: opened_date_key, date_ref: {source: created_sim_time}}
         - {name: business_name, from: prop__business_name}
-        - {name: business_type, from: prop__business_type}
+        - {name: account_type, from: prop__business_type}
         - {name: city_id, fk: {to: dim_city, via: reference, path: [prop__in_city]}}
         - name: raised_by_account_id
           fk: {to: dim_account, via: reference, path: [prop__raised_for]}
@@ -727,15 +727,15 @@ dimensional:
           derived: {duration: {from: prop__quote_validity, unit: days}}
           description: >-
             How long a quote stays open, in days.
-        - name: low_arrival_window_days
+        - name: low_arrival_target_days
           derived: {duration: {from: prop__low_arrival_window, unit: days}}
           description: >-
             How soon a technician is promised on a low-priority job, in days.
-        - name: normal_arrival_window_days
+        - name: normal_arrival_target_days
           derived: {duration: {from: prop__normal_arrival_window, unit: days}}
           description: >-
             How soon a technician is promised on a normal-priority job, in days.
-        - name: priority_arrival_window_days
+        - name: priority_arrival_target_days
           derived: {duration: {from: prop__priority_arrival_window, unit: days}}
           description: >-
             How soon a technician is promised on a priority job, in days.
@@ -1256,7 +1256,7 @@ dimensional:
           fk: {to: dim_conversation, via: reference, path: [prop__ticket]}
           description: >-
             The conversation it is dealt with in.
-        - {name: delivery_charge_taken_off, from: prop__charge_taken_off}
+        - {name: delivery_charge_waived, from: prop__charge_taken_off}
         - name: status
           from: prop__state__case_handling
           description: >-
@@ -1544,7 +1544,7 @@ dimensional:
           description: >-
             When the customer was told a technician would be there at the latest. It
             moves when a missing part comes in, so this is the last promise.
-        - name: asks_team
+        - name: assigned_team
           from: prop__asks_team
           description: >-
             The technicians who are asked to do it, as in `dim_employee.work_queue`:

@@ -47,7 +47,7 @@
 #   joins specialty_queues.id.
 # - kind_labels: engine__decision -> clinical_event, engine__booking ->
 #   appointment, diagnostic -> diagnostic_test. They name the item_type of the
-#   audit log and the values of every *_type column (appointments.book_type,
+#   audit log and the values of every *_type column (appointments.diary_type,
 #   clinical_event_resources.resource_type).
 # - The proposal ignores capacity__queue on consultants and wards (and on
 #   their versions sources) because engine__queue is commented out there.
@@ -105,7 +105,7 @@
 #   holds each move). working_window and min_lead_days are NULL on every row (24/7
 #   diaries, no minimum lead): faithful, not filled.
 # - specialty_queues: one per consultant specialty (7, obstetrics'
-#   501 among them) and one per ward specialty (5); waiting_for says which (consultant or ward), main_specialty
+#   501 among them) and one per ward specialty (5); waiting_for says which (consultant or ward), main_specialty_code
 #   whose, priority_rule is priority on every row. on_full (queue on every
 #   row: a request that finds nobody free waits) is not shipped.
 # - clinical_events: one immutable row per decision a pathway made: id, when
@@ -128,8 +128,8 @@
 #   resource_id joins; role is the binding's role name. joined_at (the event's
 #   own time on every row), left_at (NULL on every row) and pick_index (equal
 #   to join_index on every row) are dropped.
-# - appointments: one row per booking: who (patient_id), which diary (book_id
-#   joins the table book_type names: outpatient_clinic 5,364, cancer_clinic
+# - appointments: one row per booking: who (patient_id), which diary (diary_id
+#   joins the table diary_type names: outpatient_clinic 5,364, cancer_clinic
 #   2,346, operating_list 1,870), requested_at, appointment_at, status
 #   (attended 8,389, no_show 1,012, confirmed 179) and updated_at (when status
 #   last changed). requested_at is created_sim_time (prop__requested_at equals
@@ -299,6 +299,7 @@ source:
       kind: consultant
       rename:
         prop__entity_code: consultant_code
+        prop__main_specialty: main_specialty_code
         prop__capacity__units: case_capacity
         prop__capacity__allocated: active_cases
         prop__capacity__retiring: closing_to_new_patients
@@ -327,6 +328,8 @@ source:
       ignore: [prop__capacity__units]
       rename:
         prop__entity_code: ward_code
+        prop__main_specialty: main_specialty_code
+        prop__cost_per_bed_day: cost_per_bed_day_gbp
         prop__capacity__allocated: occupied_beds
         prop__capacity__retiring: closing_to_new_patients
         prop__capacity__queue: specialty_queue_id
@@ -335,6 +338,7 @@ source:
         exceeds total_beds.
       descriptions:
         presentation_id: The ward's code in the trust; join target of ward_stays.ward_id.
+        prop__cost_per_bed_day: Cost of one occupied bed for one day on this ward, in pounds.
         prop__capacity__allocated: How many of the ward's beds are taken now.
         prop__capacity__retiring: >-
           Whether the ward is taking no new patients while those already in its
@@ -345,19 +349,27 @@ source:
 
     - name: theatres
       kind: theatre
-      rename: {prop__entity_code: theatre_code}
+      rename: {prop__entity_code: theatre_code, prop__main_specialty: main_specialty_code}
 
     - name: diagnostic_tests
       kind: diagnostic
-      rename: {prop__entity_code: test_code}
+      rename:
+        prop__entity_code: test_code
+        prop__main_specialty: main_specialty_code
+        prop__cost: cost_gbp
+      descriptions: {prop__cost: "Cost of performing the test, in pounds."}
 
     - name: procedures
       kind: procedure
-      rename: {prop__entity_code: opcs4_code}
+      rename:
+        prop__entity_code: opcs4_code
+        prop__main_specialty: main_specialty_code
+        prop__tariff: tariff_gbp
+      descriptions: {prop__tariff: "National tariff price for the procedure's HRG, in pounds."}
 
     - name: medications
       kind: medication
-      rename: {prop__entity_code: medication_code}
+      rename: {prop__entity_code: medication_code, prop__main_specialty: main_specialty_code}
 
     # ---- the three booking diaries -------------------------------------------
     - name: outpatient_clinics
@@ -370,6 +382,7 @@ source:
         prop__booking__window: working_window
         prop__booking__next_opening: next_opening_at
         prop__booking__retiring: closing_to_new_patients
+        prop__main_specialty: main_specialty_code
       render: &diary_render
         prop__booking__slot_interval: {duration: minutes}
         prop__booking__horizon: {duration: days}
@@ -413,7 +426,7 @@ source:
       rename:
         prop__serves: waiting_for
         prop__discipline: priority_rule
-        prop__shared__main_specialty: main_specialty
+        prop__shared__main_specialty: main_specialty_code
       description: >-
         One waiting queue a specialty's consultants, or a specialty's wards,
         share: a patient who finds every one of them taken waits here.
@@ -424,7 +437,7 @@ source:
         prop__serves: What its patients wait for, a consultant or a bed on a ward.
         prop__discipline: >-
           The order waiting patients are taken in: priority (sickest first).
-        prop__shared__main_specialty: The specialty whose consultants or wards share it.
+        prop__shared__main_specialty: Code of the specialty whose consultants or wards share it.
 
     # ---- the clinical event log --------------------------------------------
     - name: clinical_events
@@ -486,8 +499,8 @@ source:
       rename:
         created_sim_time: requested_at
         prop__subject: patient_id
-        prop__supply: book_id
-        ref_kind__supply: book_type
+        prop__supply: diary_id
+        ref_kind__supply: diary_type
         prop__opening_at: appointment_at
       render:
         prop__opening_at: {instant: timestamp}
@@ -500,9 +513,9 @@ source:
         prop__subject: The patient booked; join to patients.id.
         prop__supply: >-
           The diary the appointment was booked in; join to the table
-          book_type names.
+          diary_type names.
         ref_kind__supply: >-
-          Which diary table book_id joins: outpatient_clinic,
+          Which diary table diary_id joins: outpatient_clinic,
           cancer_clinic or operating_list.
         prop__opening_at: >-
           The appointment slot. Confirmed appointments can open after the
@@ -624,6 +637,7 @@ source:
       - kind: consultant
         rename:
           entity_code: consultant_code
+          main_specialty: main_specialty_code
           capacity__units: case_capacity
           capacity__allocated: active_cases
           capacity__retiring: closing_to_new_patients
@@ -632,6 +646,8 @@ source:
         ignore: [capacity__units]
         rename:
           entity_code: ward_code
+          main_specialty: main_specialty_code
+          cost_per_bed_day: cost_per_bed_day_gbp
           capacity__allocated: occupied_beds
           capacity__retiring: closing_to_new_patients
           capacity__queue: specialty_queue_id
@@ -644,6 +660,7 @@ source:
           booking__window: working_window
           booking__next_opening: next_opening_at
           booking__retiring: closing_to_new_patients
+          main_specialty: main_specialty_code
       - kind: cancer_clinic
         rename: *diary_audit_rename
       - kind: operating_list

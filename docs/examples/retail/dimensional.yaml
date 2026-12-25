@@ -34,7 +34,7 @@
 #   infrastructure  1 record, the storefront host. status and error_rate: 119
 #                   history rows each, written together at the same 119
 #                   instants (59 degraded intervals, 60 healthy): each of the
-#                   five incidents flaps in and out before it holds. deal_day:
+#                   five incidents flaps in and out before it holds. is_deal_day:
 #                   7 rows, true from midnight to midnight on each Black
 #                   Friday (2022-11-25, 2023-11-24, 2024-11-29).
 #   engine__decision  128,865: every customer action, each by one customer in
@@ -75,7 +75,7 @@
 #   (identity_naming_style, designator: inputs to how product_name was
 #   minted) does not ship. added_at and retired_at keep the catalogue's drift:
 #   minted SKUs arrive through the run, and the gaming line retires.
-# - dim_storefront is Type 2 over status, error_rate and deal_day: 125
+# - dim_storefront is Type 2 over status, error_rate and is_deal_day: 125
 #   versions of the one host, 119 for the five incidents and 6 for the three
 #   Black Fridays' deals starting and ending. It is the warehouse's incident
 #   and deals timeline; an action joins the version open at its occurred_at.
@@ -97,8 +97,8 @@
 # - fact_product_comparison: membership grain over engine__decision.bindings
 #   where the role is compared_products (8,090 rows, two per comparison). A
 #   comparison binds two products, so a single product_id on the action would
-#   drop one: the binding is the grain. Keyed (action_id, pick_index); here
-#   join_index equals pick_index on every row. A collection fact can carry
+#   drop one: the binding is the grain. Keyed (action_id, position); here
+#   join_index equals position on every row. A collection fact can carry
 #   its owner's own number only through a dimension over that owner, so
 #   dim_product_comparison holds the 4,045 comparisons, one row each.
 # - The shopping-session state journey (state__shopping_session, 401,157 rows)
@@ -136,7 +136,7 @@
 #   fact_customer_action + dim_date: Black Friday. 504 visits on 2024-11-29
 #     against 43 to 58 on each of the five days before it; 379 of the 504 are
 #     deal visits, so ordinary traffic that day is 125. dim_storefront's
-#     deal_day marks the same day.
+#     is_deal_day marks the same day.
 #   fact_product_comparison + dim_product: which products are weighed against
 #     which.
 #
@@ -194,7 +194,7 @@ dimensional:
         - name: price_segment
           from: prop__segment
           description: "Willingness-to-buy band: budget, mainstream or premium."
-        - name: household_income
+        - name: household_income_usd
           from: prop__income
           description: "Household income in whole dollars."
         - name: age_at_signup
@@ -227,7 +227,7 @@ dimensional:
         - {name: product_line, from: prop__identity_line}
         - {name: market_tier, from: prop__identity_tier}
         - {name: price_cents, from: prop__price_cents}
-        - name: popularity
+        - name: popularity_weight
           from: prop__popularity
           description: "The weight with which shoppers view, compare, cart and buy the product."
         - name: margin_pct
@@ -254,7 +254,7 @@ dimensional:
         - name: error_rate
           from: prop__error_rate
           description: "The host's error rate over the version."
-        - name: deal_day
+        - name: is_deal_day
           from: prop__deal_day
           description: "True while the store runs its Black Friday deals (each Black Friday, from midnight to midnight), false otherwise."
         - {name: valid_from, derived: {scd_window: valid_from}}
@@ -325,12 +325,12 @@ dimensional:
         kind: engine__decision
         property: bindings
         where: {elem__role_name: compared_products}
-      key: [action_id, pick_index]
+      key: [action_id, position]
       columns:
         - name: action_id
           fk: {to: dim_product_comparison, via: reference}
           description: "The comparison action; joins dim_product_comparison.action_id and fact_customer_action.action_id."
-        - name: pick_index
+        - name: position
           from: elem__pick_index
           description: "Which side of the comparison: 0 or 1."
         - name: customer_id

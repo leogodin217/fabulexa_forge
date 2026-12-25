@@ -29,6 +29,7 @@
 | fact_fft_response | 1861 | 4 | 1861 |
 | fact_hai_status | 15445 | 5 | 15359 |
 | fact_medication_administration | 5889 | 6 | 2843 |
+| fact_operation | 1747 | 6 | 1747 |
 | fact_outpatient | 10699 | 6 | 10699 |
 | fact_pathway_state | 187135 | 8 | 15359 |
 | fact_patient_intake | 17333 | 6 | 17333 |
@@ -37,7 +38,6 @@
 | fact_procedure | 3623 | 6 | 3623 |
 | fact_specialty_queue_wait | 42 | 9 | 2 |
 | fact_surgical_pathway | 10869 | 8 | 10869 |
-| fact_theatre_session | 1747 | 6 | 1747 |
 | fact_waiting_list_deterioration | 416 | 6 | 416 |
 | fact_ward_stay | 2843 | 7 | 10 |
 

@@ -40,7 +40,7 @@
 #            table names the student used: host -> hosts, account ->
 #            accounts, server -> servers, fw_rule -> firewall_rules,
 #            engine__decision -> security_events. (Source splits the hosts
-#            into managed_hosts and fleet_hosts; base keeps one hosts table.)
+#            into named_hosts and fleet_hosts; base keeps one hosts table.)
 #            Columns lose the prop__ prefix;
 #            created_sim_time -> created_at; each lifecycle's engine-written
 #            state and run columns become <lifecycle>_state / <lifecycle>_run.
@@ -140,8 +140,8 @@ base:
         prop__account_type: account_type
         prop__owner_host: owner_hostname
         ref_index__owner: owner_key
-        prop__owner_first: owner_first
-        prop__owner_last: owner_last
+        prop__owner_first: owner_first_name
+        prop__owner_last: owner_last_name
       descriptions:
         record_index: Compact integer key for this account.
         created_sim_time: Time the row was created.

@@ -29,7 +29,7 @@
 #                                    retirements)
 #   retail.storefront_host      125  the incident timeline: 1 c, 124 u (118
 #                                    status and error_rate changes, 6
-#                                    deal_day changes on the Black Fridays)
+#                                    is_deal_day changes on the Black Fridays)
 #
 # - retail.customer_action: the customer_actions row: customer_id (the
 #   customer who acted: the action's subject is always a customer, so no kind
@@ -51,7 +51,7 @@
 # - retail.product: the products row. A product never changes after it is
 #   listed; its `d` is its retirement.
 # - retail.storefront_host: status and error_rate, the five incidents as
-#   they flap in and recover, and deal_day, true on each Black Friday. The health lifecycle's state (equal to status
+#   they flap in and recover, and is_deal_day, true on each Black Friday. The health lifecycle's state (equal to status
 #   at every change) and run are out of scope; domain and primary_ip
 #   (constant) are not projected.
 #
@@ -102,7 +102,7 @@ streams:
       presentation_id: customer_id
       tier: loyalty_tier
       segment: price_segment
-      income: household_income
+      income: household_income_usd
       age: age_at_signup
       total_purchases: purchase_session_count
 
@@ -116,6 +116,7 @@ streams:
       identity_brand: brand
       identity_line: product_line
       identity_tier: market_tier
+      popularity: popularity_weight
       margin: margin_pct
 
   - name: retail.storefront_host
@@ -125,3 +126,4 @@ streams:
     ignore: [state__storefront_health, run__storefront_health]
     rename:
       presentation_id: storefront_host_id
+      deal_day: is_deal_day
