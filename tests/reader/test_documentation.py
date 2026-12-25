@@ -39,17 +39,19 @@ _TRUNK_BRANCH: dict[str, object] = {
     "slice_at": 0,
 }
 
+_HISTORY_COLUMNS: list[dict[str, object]] = [
+    {"name": "fork_path", "type": "VARCHAR"},
+    {"name": "kind", "type": "VARCHAR"},
+    {"name": "record_id", "type": "VARCHAR"},
+    {"name": "property", "type": "VARCHAR"},
+    {"name": "sim_time", "type": "BIGINT"},
+    {"name": "value", "type": "VARCHAR"},
+]
+
 _HISTORY_TABLE: dict[str, object] = {
     "name": "history",
     "category": "fixed",
-    "columns": [
-        {"name": "fork_path", "type": "VARCHAR"},
-        {"name": "kind", "type": "VARCHAR"},
-        {"name": "record_id", "type": "VARCHAR"},
-        {"name": "property", "type": "VARCHAR"},
-        {"name": "sim_time", "type": "BIGINT"},
-        {"name": "value", "type": "VARCHAR"},
-    ],
+    "columns": _HISTORY_COLUMNS,
     "rows": 0,
 }
 
@@ -383,6 +385,54 @@ def test_column_doc_unknown_column_raises_column_not_found() -> None:
     sidecar = _build_sidecar([_HISTORY_TABLE])
     with pytest.raises(ColumnNotFoundError):
         sidecar.documentation().column_doc("history", "phantom")
+
+
+# ---------------------------------------------------------------------------
+# structural_columns
+# ---------------------------------------------------------------------------
+
+
+def test_structural_columns_are_those_the_tables_have() -> None:
+    """Once each in the pinned block's order, a reference's column under its
+    template with the text unbound; a column one table of the family lacks is
+    marked, and a payload column or a family without a table gives nothing."""
+    sidecar = _build_sidecar(
+        [
+            _HISTORY_TABLE,
+            _records_table(
+                "ticket",
+                [
+                    {"name": "prop__agent", "type": "VARCHAR"},
+                    identity_column("ref_index__agent", "BIGINT"),
+                ],
+            ),
+            _records_table("agent", []),
+        ]
+    )
+
+    columns = sidecar.documentation().structural_columns()
+
+    assert [(c.family, c.name) for c in columns] == [
+        *(("history", str(col["name"])) for col in _HISTORY_COLUMNS),
+        ("records", "fork_path"),
+        ("records", "record_id"),
+        ("records", "created_sim_time"),
+        ("records", "active"),
+        ("records", "deactivated_at"),
+        ("records", "last_mutation_sim_time"),
+        ("records", "record_index"),
+        ("records", "ref_index__<name>"),
+    ]
+    assert [c.name for c in columns if not c.in_every_table] == ["ref_index__<name>"]
+    assert columns[-1].doc == ColumnDoc(
+        description=(
+            "Creation-order index of the record referenced by the sibling "
+            "prop__<name> column, resolved at the emitted slice; NULL "
+            "together with it."
+        ),
+        unit=None,
+        origin="contract",
+    )
 
 
 # ---------------------------------------------------------------------------

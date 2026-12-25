@@ -480,6 +480,13 @@ are bound by nothing, and are left verbatim — exactly the contract's
 module literal — the same hardcoding class as the structural-temporal
 mappings and the conformance checks' pinned column lists (§ Rationale).
 
+**The structural columns an emit has.** `structural_columns()` answers each pinned
+column that a declared table carries, once, by family and in the pinned order, with
+its text and unit unbound: a reference's column stands under its template
+(`ref_index__<name>`), so the answer names nothing of the world. `in_every_table`
+says whether every table of the family has it. The dataset packs' columns page reads
+it ([`datasets.md`](datasets.md) § The columns page).
+
 **Table prose and the scenario.** `table_description` answers
 `tables[].description` verbatim, `None` when absent; the fixed `history`
 table answers `None` by construction — the contract carries its meaning as

@@ -4,11 +4,13 @@
 Repo-side only — never shipped in the wheel; run through this repo's own
 venv (`uv run python tools/build_dataset_pack.py <name> --out DIR`), since it
 imports `open_emit`. Builds `<out>/<name>.tar.gz` from
-`docs/examples/<name>/`: `bundle/{run.duckdb,base.json,ATLAS.md}` plus the
-manifest entry's `configs` YAMLs (export, stream and corrupt configs) at the
-example directory's root, every config-relative file an export config
-names (file supplements, `readme_overlay`), and every `README-*.md` beside the
-configs, named by one or not (cascade-coffee-supply's README-traps.md).
+`docs/examples/<name>/`: `bundle/{run.duckdb,base.json,ATLAS.md}`, the page
+`bundle/COLUMNS.md` it generates from the bundle (`columns_page.py`: what the
+columns every raw table has mean), plus the manifest entry's `configs` YAMLs
+(export, stream and corrupt configs) at the example directory's root, every
+config-relative file an export config names (file supplements,
+`readme_overlay`), and every `README-*.md` beside the configs, named by one or
+not (cascade-coffee-supply's README-traps.md).
 
 Print, never edit: the stamped fields (sha256, size_bytes,
 base_format_version) are printed as a paste-ready YAML fragment for the
@@ -33,6 +35,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from columns_page import render_columns_page
+
 from fabulexa_forge.config.loader import (
     load_corrupt_config,
     load_export_config,
@@ -41,7 +45,7 @@ from fabulexa_forge.config.loader import (
 )
 from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.datasets.manifest import load_manifest
-from fabulexa_forge.errors import ConfigError
+from fabulexa_forge.errors import ConfigError, RebaseError
 from fabulexa_forge.exporters.supplements import load_supplements
 from fabulexa_forge.reader import ReaderError, open_emit
 
@@ -54,6 +58,7 @@ if TYPE_CHECKING:
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _BUNDLE_FILES = ("run.duckdb", "base.json")
 _ATLAS_FILE = "ATLAS.md"
+_COLUMNS_FILE = "COLUMNS.md"
 _PAGES = "README-*.md"
 _FILE_MODE = 0o644
 _HASH_CHUNK_SIZE = 65536
@@ -290,34 +295,37 @@ def _packed_config_members(
     return list(members.items())
 
 
-def _open_bundle_version(bundle_dir: Path) -> int:
-    """Open the bundle through open_emit and return its base_format_version.
+def _read_bundle(bundle_dir: Path) -> tuple[int, str]:
+    """Open the bundle through open_emit; return its version and its page.
 
     Args:
         bundle_dir: The example's `bundle/` directory.
 
     Returns:
-        The opened sidecar's base_format_version.
+        The opened sidecar's base_format_version, and the text of its
+        COLUMNS.md.
 
     Raises:
         PackBuildError: open_emit refuses the bundle (version refusal
-            included), rendering the reader's own diagnostic.
+            included), or its calendar cannot be read; the message is the
+            refusal's own.
     """
     try:
         with open_emit(bundle_dir) as emit:
-            return emit.sidecar.base_format_version
-    except ReaderError as exc:
+            sidecar = emit.sidecar
+            return sidecar.base_format_version, render_columns_page(sidecar)
+    except (ReaderError, RebaseError) as exc:
         raise PackBuildError(str(exc)) from exc
 
 
-def _member_tarinfo(archive_path: str, source_path: Path) -> tarfile.TarInfo:
+def _member_tarinfo(archive_path: str, size: int) -> tarfile.TarInfo:
     """Build a normalized TarInfo for one archive member.
 
     Normalization: mtime 0, uid/gid 0, uname/gname empty, mode 0644 — pinned
     so the same input tree always produces byte-identical archive bytes.
     """
     info = tarfile.TarInfo(name=archive_path)
-    info.size = source_path.stat().st_size
+    info.size = size
     info.mtime = 0
     info.mode = _FILE_MODE
     info.type = tarfile.REGTYPE
@@ -329,7 +337,7 @@ def _member_tarinfo(archive_path: str, source_path: Path) -> tarfile.TarInfo:
 
 
 def _write_deterministic_archive(
-    out_path: Path, members: list[tuple[str, Path]]
+    out_path: Path, members: list[tuple[str, Path | bytes]]
 ) -> None:
     """Write a deterministic gzip-compressed tar archive.
 
@@ -339,14 +347,19 @@ def _write_deterministic_archive(
 
     Args:
         out_path: The archive file to write.
-        members: (archive_path, source_path) pairs.
+        members: (archive_path, source) pairs; a source is a file's path, or
+            the bytes of a generated member.
     """
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tar_buffer = io.BytesIO()
     with tarfile.open(fileobj=tar_buffer, mode="w") as archive:
-        for archive_path, source_path in sorted(members, key=lambda pair: pair[0]):
-            info = _member_tarinfo(archive_path, source_path)
-            with source_path.open("rb") as fileobj:
+        for archive_path, source in sorted(members, key=lambda pair: pair[0]):
+            if isinstance(source, bytes):
+                info = _member_tarinfo(archive_path, len(source))
+                archive.addfile(info, io.BytesIO(source))
+                continue
+            info = _member_tarinfo(archive_path, source.stat().st_size)
+            with source.open("rb") as fileobj:
                 archive.addfile(info, fileobj)
     with (
         out_path.open("wb") as raw,
@@ -372,7 +385,8 @@ def build_pack(
     Driven by the entry's authored fields: `configs` names the YAMLs packed;
     the entry's stamped fields (sha256, size_bytes, base_format_version) are
     ignored on read and recomputed. Archive layout: bundle/run.duckdb,
-    bundle/base.json, bundle/ATLAS.md (with `atlas`), the configs
+    bundle/base.json, bundle/ATLAS.md (with `atlas`), the generated
+    bundle/COLUMNS.md (always), the configs
     (export, stream, corrupt) and the example's `README-*.md` pages at the
     archive root, and (for an export config) any file supplement's source at its
     config-relative path — all member paths relative, no wrapper directory.
@@ -410,9 +424,12 @@ def build_pack(
     bundle_dir = example_dir / "bundle"
     bundle_paths = _resolve_bundle_paths(bundle_dir, atlas)
     config_members = _packed_config_members(entry, example_dir)
-    base_format_version = _open_bundle_version(bundle_dir)
+    base_format_version, columns_page = _read_bundle(bundle_dir)
 
-    members = [(f"bundle/{name}", path) for name, path in bundle_paths.items()]
+    members: list[tuple[str, Path | bytes]] = [
+        (f"bundle/{name}", path) for name, path in bundle_paths.items()
+    ]
+    members.append((f"bundle/{_COLUMNS_FILE}", columns_page.encode("utf-8")))
     members.extend(config_members)
     _write_deterministic_archive(out_path, members)
 

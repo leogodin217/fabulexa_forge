@@ -13,7 +13,9 @@
 #
 # The packed configs are frozen at release time while the code moves, so a
 # change that breaks a published pack's config turns this red: re-release the
-# pack (tools/build_dataset_pack.py) before merging. That is why this runs on
+# pack (tools/build_dataset_pack.py) before merging. A pack also carries the
+# raw bundle and its pages (bundle/ATLAS.md, bundle/COLUMNS.md); their bytes are
+# held by the sha256 and nothing here reads them. That is why this runs on
 # every PR rather than behind a path filter; the weekly run catches a release
 # asset vanishing without any commit here.
 name: Datasets
