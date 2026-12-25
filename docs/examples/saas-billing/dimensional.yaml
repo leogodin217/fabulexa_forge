@@ -26,8 +26,8 @@
 # runs; a seat cycles between active and using, and at the instant its company
 # is cancelled every seat closes into offboarded.
 #
-# NAME MAPPING. The inherited-complex-query track (fabulexa_complex_queries)
-# queries twelve warehouse names plus the custom_tier supplement. Eleven
+# NAME MAPPING, for queries written on an earlier billing warehouse. It had
+# twelve tables plus the custom_tier supplement. Eleven names
 # are kept and one renamed (fact_lifecycle_interval); the company is the one commercial record, so the account tables
 # read it too.
 #

@@ -43,8 +43,8 @@ that run on it where it is. This README stays in the repository.
 export writes no empty table; its `base:` entry (`engine__pairing`, the
 world declares no match) covers a bare `mode: base` config, which this world
 does not commit. `dimensional.yaml`'s header records what it keeps, what it
-leaves out and why, with counts from the emit, and maps the twelve warehouse
-names the complex-query track uses onto this export.
+leaves out and why, with counts from the emit, and maps the twelve table
+names of an earlier billing warehouse onto this export.
 
 ## Running it
 

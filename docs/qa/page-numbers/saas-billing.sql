@@ -1090,7 +1090,7 @@ SELECT count(*) = 0 FROM dimensional.custom_tier t WHERE NOT EXISTS (
 -- > No source, base, stream, mixer or corrupt config is committed for it.
 -- > An author-supplied side table that nothing checks
 -- > the world declares no match
--- > maps the twelve warehouse names
+-- > maps the twelve table names of an earlier billing warehouse
 -- > an export never writes over an earlier one
 -- > no `rebase:` is needed.
 -- > in ten ordered stages from billable seats to credits

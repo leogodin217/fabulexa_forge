@@ -2098,7 +2098,7 @@ WHERE allocation_reason NOT LIKE 'inpatient_spell:admission_triage%';
 -- @ README.md
 -- no query: what the repository and the commands hold and do, or a name, checked by reading
 -- > Six configs read the same data.
--- > maps the older nhs warehouse's 31 table names onto this one
+-- > maps the 31 table names of an earlier nhs warehouse onto this one
 -- > Every command reads one emit
 -- > (Type 2,
 -- > the three diary dims
@@ -2136,11 +2136,8 @@ WHERE allocation_reason NOT LIKE 'inpatient_spell:admission_triage%';
 -- > The 4-hour clock's end for admitted patients
 
 -- @ README-overlay.md
--- no query: the older warehouse and practice track, which are not in this repository
--- > an older build (base format 12) and differs from this export**: its all-pathway journey table
---   `fact_pathway_state` keeps its name here but its `episode_id` is three columns (`patient_id`,
---   `pathway_type`, `pathway_number`), its one appointment-book dimension is three here
--- > every clock below is computed from two instants. The mapping of its 31 table names
+-- no query: an earlier warehouse and practice track, which are not in this repository
+-- > it maps the 31 table names of an earlier one onto this one
 -- > Three of that track's documented limitations
 -- > The old track could only count assignments per bed
 

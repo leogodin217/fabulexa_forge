@@ -11,7 +11,7 @@ the spec below is what that query implements.
 The exercises themselves — a clean reference query and an inherited one per
 tier, the pinned conventions, and a grader that needs only the DuckDB CLI —
 live in [fabulexa_complex_queries](https://github.com/leogodin217/fabulexa_complex_queries),
-which also publishes this warehouse as a ready-made DuckDB file so the track
+which also has a ready-made billing warehouse as a DuckDB file, so the track
 can be run without forge.
 
 At a glance: 533 companies (83 enterprise, 189 professional, 261 starter;

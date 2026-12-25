@@ -122,9 +122,9 @@
 #   the decision bindings, the consultant holds (13,130), the bed holds (2,843)
 #   and the bookings (9,580) that fact_* tables above already carry.
 #
-# Names: the older nhs warehouse of the Complex Queries repo (31 tables) and this one
-# ----------------------------------------------------------------------------------
-# Rule: a name is kept when the table's grain and
+# Names: an earlier nhs warehouse (31 tables) and this one
+# --------------------------------------------------------
+# For queries written on the earlier one. Rule: a name is kept when the table's grain and
 # meaning hold on this bundle; a name that no longer fits is renamed, and its
 # replacements are listed. Count = this config's rows.
 #
