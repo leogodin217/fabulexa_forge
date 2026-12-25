@@ -1,6 +1,6 @@
 """Tests for tools/build_dataset_pack.py.
 
-Loaded via importlib.util.spec_from_file_location — tools/ is not a package.
+Loaded through `load_tool` — tools/ is not a package.
 Fixture emits are built through the existing tests/_support and
 tests/reader emit helpers; no fixture writes a base.json by hand.
 """
@@ -8,10 +8,8 @@ tests/reader emit helpers; no fixture writes a base.json by hand.
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import sys
 import tarfile
-import types
 from pathlib import Path
 
 import duckdb
@@ -23,13 +21,14 @@ from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.config.loader import load_corrupt_config
 from fabulexa_forge.config.models import CorruptConfig
 from fabulexa_forge.datasets.models import DatasetEntry, DatasetManifest
+from fabulexa_forge.reader import open_emit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from qa._gate_runs import load_tool  # noqa: E402
 from reader._emit_helpers import MINIMAL_TYPES  # noqa: E402
 from reader._emit_helpers import write_minimal_emit as write_reader_emit  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_TOOL_PATH = _REPO_ROOT / "tools" / "build_dataset_pack.py"
 
 _DIMENSIONAL_TABLE_YAML = """\
 dimensional:
@@ -84,17 +83,7 @@ operations:
 """
 
 
-def _load_tool() -> types.ModuleType:
-    """Load tools/build_dataset_pack.py as a module (tools/ is not a package)."""
-    spec = importlib.util.spec_from_file_location("build_dataset_pack", _TOOL_PATH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-pack_builder = _load_tool()
+pack_builder = load_tool("tools/build_dataset_pack.py", "build_dataset_pack")
 
 
 def _entry(
@@ -157,7 +146,8 @@ def _write_unsupported_version_example(
 
 
 def test_build_success_archive_contents_exact(tmp_path: Path) -> None:
-    """The archive contains exactly the bundle triple + configs, no wrapper dir."""
+    """The archive contains exactly the bundle triple, the generated COLUMNS.md
+    and the configs, no wrapper dir."""
     example_dir = tmp_path / "example"
     _write_full_example(example_dir)
     (example_dir / "exports").mkdir()
@@ -171,10 +161,30 @@ def test_build_success_archive_contents_exact(tmp_path: Path) -> None:
         names = sorted(m.name for m in archive.getmembers())
     assert names == [
         "bundle/ATLAS.md",
+        "bundle/COLUMNS.md",
         "bundle/base.json",
         "bundle/run.duckdb",
         "dimensional.yaml",
     ]
+
+
+def test_columns_page_is_the_one_rendered_from_the_bundle(tmp_path: Path) -> None:
+    """bundle/COLUMNS.md is rendered from the bundle packed beside it; a file of
+    that name left in the example's bundle directory is not packed."""
+    example_dir = tmp_path / "example"
+    _write_full_example(example_dir)
+    (example_dir / "bundle" / "COLUMNS.md").write_text("stale", encoding="utf-8")
+    out_path = tmp_path / "out.tar.gz"
+
+    pack_builder.build_pack(_entry(), example_dir, out_path)
+
+    with tarfile.open(out_path, mode="r:gz") as archive:
+        member = archive.extractfile("bundle/COLUMNS.md")
+        assert member is not None
+        page = member.read().decode("utf-8")
+    with open_emit(example_dir / "bundle") as emit:
+        assert page == pack_builder.render_columns_page(emit.sidecar)
+    assert page.startswith("# The columns every table has\n")
 
 
 # ---------------------------------------------------------------------------
@@ -298,7 +308,8 @@ def test_missing_atlas_md_names_it(tmp_path: Path) -> None:
 
 
 def test_no_atlas_packs_a_bundle_without_one(tmp_path: Path) -> None:
-    """A world published without an atlas packs the rest of its bundle."""
+    """A world published without an atlas packs the rest of its bundle, and the
+    generated COLUMNS.md."""
     example_dir = tmp_path / "example"
     _write_full_example(example_dir)
     (example_dir / "bundle" / "ATLAS.md").unlink()
@@ -308,7 +319,12 @@ def test_no_atlas_packs_a_bundle_without_one(tmp_path: Path) -> None:
 
     with tarfile.open(out_path, mode="r:gz") as archive:
         names = sorted(m.name for m in archive.getmembers())
-    assert names == ["bundle/base.json", "bundle/run.duckdb", "dimensional.yaml"]
+    assert names == [
+        "bundle/COLUMNS.md",
+        "bundle/base.json",
+        "bundle/run.duckdb",
+        "dimensional.yaml",
+    ]
 
 
 def test_no_atlas_refuses_a_bundle_that_has_one(tmp_path: Path) -> None:
@@ -409,6 +425,7 @@ def test_inline_only_supplement_adds_no_member(tmp_path: Path) -> None:
         names = sorted(m.name for m in archive.getmembers())
     assert names == [
         "bundle/ATLAS.md",
+        "bundle/COLUMNS.md",
         "bundle/base.json",
         "bundle/run.duckdb",
         "dimensional.yaml",
@@ -670,6 +687,7 @@ def test_corrupt_config_packs_at_root_and_loads(tmp_path: Path) -> None:
         archive.extractall(extract_dir, filter="data")
     assert names == [
         "bundle/ATLAS.md",
+        "bundle/COLUMNS.md",
         "bundle/base.json",
         "bundle/run.duckdb",
         "corrupt.yaml",

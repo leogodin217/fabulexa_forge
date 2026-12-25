@@ -1,8 +1,9 @@
 # Dataset Distribution
 
 The package's dataset-distribution surface: real producer-emitted example
-datasets — a bundle (`run.duckdb` + `base.json` + `ATLAS.md`) beside authored
-export / corrupt / stream configs — published as self-contained packs on GitHub
+datasets — a bundle (`run.duckdb` + `base.json` + `ATLAS.md`, and a generated
+page on its columns, `COLUMNS.md`) beside authored export / corrupt / stream
+configs — published as self-contained packs on GitHub
 Releases, named by a manifest baked into the wheel, and reachable through
 `fabulexa-forge datasets list|get` without a repo checkout. The audience
 installs the package rather than cloning the repo, and the example bundles are
@@ -17,7 +18,8 @@ no second interpretation of the bundle.
 renderer, [`fetch.py`](../../src/fabulexa_forge/datasets/fetch.py) fetch /
 verify / extract), CLI verb in [`cli.py`](../../src/fabulexa_forge/cli.py),
 repo-side pack builder in
-[`tools/build_dataset_pack.py`](../../tools/build_dataset_pack.py). Tests in
+[`tools/build_dataset_pack.py`](../../tools/build_dataset_pack.py) with the
+columns page in [`tools/columns_page.py`](../../tools/columns_page.py). Tests in
 [`tests/datasets/`](../../tests/datasets/) and
 [`tests/test_cli_datasets.py`](../../tests/test_cli_datasets.py).
 
@@ -143,8 +145,8 @@ substitutes to the path as given — never absolutized. Behavior cases:
 ### Pack
 
 - Layout: `bundle/run.duckdb`, `bundle/base.json`, `bundle/ATLAS.md` (but for a
-  world published without one, § Pack builder), the
-  manifest-named config YAMLs — export, stream and corrupt configs alike — at
+  world published without one, § Pack builder), the generated `bundle/COLUMNS.md`
+  (§ The columns page), the manifest-named config YAMLs — export, stream and corrupt configs alike — at
   the archive root, and every config-relative file an export config names
   (file supplements, `readme_overlay`) at its config-relative path, and every
   `README-*.md` beside the configs. A stream or
@@ -232,6 +234,37 @@ stderr, exit 1. It never talks to the network.
   so the pack is how it reaches a teacher. The world's `README.md` speaks of the repo and
   is not packed.
 
+### The columns page
+
+`base.json` describes every column that belongs to the world, and by design none
+that all tables share: `record_index`, `origin`, `ref_index__<name>`, the columns
+of `history`. The contract holds those texts, and a pack does not carry the
+contract. So the builder writes a page for whoever opens `run.duckdb` and knows
+neither forge nor the contract
+([`tools/columns_page.py`](../../tools/columns_page.py)).
+
+- **Place.** `bundle/COLUMNS.md`, beside the file its reader has open, in every
+  pack, `--no-atlas` ones included. It is generated at build time and is no input: a
+  file of that name in the example's `bundle/` is not packed. The packs of
+  `datasets-v13` were built before it and have none.
+- **No second copy of a text.** Each column's sentence is the one an export's README
+  gives (`STRUCTURAL_DESCRIPTIONS`), its definition is the contract's
+  (`Documentation.structural_columns()`), both read where forge keeps them. The page
+  adds what neither says: how the raw tables join, how a time becomes a date (with the
+  dataset's own start), a note on a column where the raw table needs one, and the
+  meaning of the definitions' own words. A test fails when a definition uses one of
+  forge's guarded words (`tests/_support/word_guard.py`) that the page does not
+  explain.
+- **What `history` leaves out.** The contract's end-of-instant rule
+  (`contract/base-format.md` § `history`), which no column's text holds: a state
+  passed through in no time leaves no row.
+- **Only the columns this bundle has,** by their form (`ref_index__<name>`), never by
+  instance. The page names no table, type or property of the world. That is what lets
+  Cascade, published without an atlas, carry it: two worlds of one shape with other
+  names have the same page (tested).
+- **Deterministic.** A pure function of the sidecar: which shared columns there are,
+  the calendar, the branch.
+
 Publishing a dataset is: author configs in `docs/examples/<name>/` → run the
 pack builder → upload the archive to the release → commit the manifest entry
 → update README.md's catalog block (between `<!-- datasets:begin -->` and
@@ -296,6 +329,7 @@ pre-validated in the wheel:
 | Version agreement — every entry's `base_format_version` equals `SUPPORTED_BASE_FORMAT_VERSION` | Hygiene test — [`tests/datasets/test_manifest_hygiene.py`](../../tests/datasets/test_manifest_hygiene.py) |
 | Command/config coherence — every `{dir}/`-prefixed `.yaml` reference in a command (`=`-attached forms included) names a file in that entry's `configs` | Hygiene test — same module |
 | Pack completeness — bundle triple present; every `configs` file exists in the example dir | Pack builder |
+| The columns page — `bundle/COLUMNS.md` is in every pack, rendered from the bundle beside it | Pack builder |
 | Pack version — the pack's `base.json` version equals the supported constant | Pack builder (via `open_emit`) |
 | Config loadability — every packed config loads through the loader its top-level shape names | Pack builder |
 | Supplement completeness — every packed export config's file supplements exist under the dataset directory and do not escape it | Pack builder (via `load_supplements`) |

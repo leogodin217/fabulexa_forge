@@ -258,6 +258,12 @@ fabulexa-forge datasets get <name> [--dir DIR] [--force]
 pack from GitHub Releases, verifies its checksum and size, extracts it, and prints
 ready-to-run example commands.
 
+A pack holds the configs and, in `bundle/`, the raw data: `run.duckdb`, its description
+`base.json`, `ATLAS.md` (what the world is; `cascade-coffee-supply` has none, on purpose)
+and `COLUMNS.md`, which explains the columns every raw table has, such as `record_index`,
+and what the `history` table leaves out. The packs of `datasets-v13` were built before
+`COLUMNS.md` and do not have it.
+
 The published packs, from the catalog this version ships (a test keeps this block equal
 to `src/fabulexa_forge/datasets/manifest.yaml`):
 

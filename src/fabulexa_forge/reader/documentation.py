@@ -48,6 +48,26 @@ class ColumnDoc:
 
 
 @dataclass(frozen=True)
+class StructuralColumn:
+    """One structural column the emit has, whatever tables carry it.
+
+    Attributes:
+        family: The pinned block's table family ("history", "records",
+            "membership").
+        name: The column's key in the pinned block: its own name, or the
+            template (`ref_index__<name>`, `ref_kind__<name>`) that every
+            column of its form answers under.
+        doc: The pinned text and unit, `<name>` and `<kind>` left standing.
+        in_every_table: Whether every table of the family has such a column.
+    """
+
+    family: str
+    name: str
+    doc: ColumnDoc
+    in_every_table: bool
+
+
+@dataclass(frozen=True)
 class EnumOption:
     """One declared allowed value of a closed-domain property."""
 
@@ -369,6 +389,39 @@ class Documentation:
         if col.description is None and col.unit is None:
             return None
         return ColumnDoc(description=col.description, unit=col.unit, origin="sidecar")
+
+    def structural_columns(self) -> tuple[StructuralColumn, ...]:
+        """The structural columns this emit's tables have, once each.
+
+        Read from the declared columns, so a column no table has is left
+        out. Names no table, kind or property of the emit: a reference's
+        columns answer under their template.
+
+        Returns:
+            The columns, by family and then by column in the pinned block's
+            order.
+        """
+        tables: dict[str, list[set[str]]] = {}
+        for table in self._sidecar.tables():
+            family = _pinned_family_for_category(table.category)
+            if family is not None:
+                tables.setdefault(family, []).append(
+                    {
+                        structural_lookup_key(family, col.name)[0]
+                        for col in table.columns
+                    }
+                )
+        return tuple(
+            StructuralColumn(
+                family=family,
+                name=name,
+                doc=ColumnDoc(description=text, unit=unit, origin="contract"),
+                in_every_table=all(name in names for names in tables[family]),
+            )
+            for family, pinned in _STRUCTURAL_COLUMN_DOCS.items()
+            for name, (text, unit) in pinned.items()
+            if any(name in names for names in tables.get(family, ()))
+        )
 
     def enum_options(self, kind: str, prop: str) -> tuple[EnumOption, ...]:
         """The ordered declared value objects of one closed-domain property.
