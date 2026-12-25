@@ -76,7 +76,11 @@ name of a property. Where a record points to another, `prop__<name>` holds the o
 `record_id` and `ref_index__<name>` holds its `record_index`; join on either. Which
 table that is stands in `base.json`: the entry of `prop__<name>` has the type under
 `references`. If it has none, the row itself says the type, in `ref_kind__<name>`.
-With orders that point to customers:
+Do not guess the table from the property's name: a `prop__customer` may point to
+`records__account`.
+
+The tables in this example stand for yours: orders whose `prop__customer` has
+`"references": "customer"`.
 
 ```sql
 SELECT o.record_id AS order_id, c.record_id AS customer_id

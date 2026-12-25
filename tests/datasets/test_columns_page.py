@@ -228,6 +228,7 @@ def test_the_join_query_finds_the_record_pointed_to(
         result = con.execute(_sql(full_page, "ref_index__customer")).fetchall()
 
     assert sorted(result) == [("o01", "k01"), ("o02", "k02"), ("o03", "k01")]
+    assert "The tables in this example stand for yours" in full_page
 
 
 # ---------------------------------------------------------------------------
