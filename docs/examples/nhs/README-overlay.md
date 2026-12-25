@@ -19,15 +19,10 @@ what that query implements.
 The exercises themselves (one canonical layered reference query, the monthly
 performance pack, and the maintenance exercises against it) live in
 [fabulexa_complex_queries](https://github.com/leogodin217/fabulexa_complex_queries),
-which also publishes an nhs warehouse as a ready-made DuckDB file so the
-track can be run without forge. **That vendored file is an older build
-(base format 12) and differs from this export**: its all-pathway journey
-table `fact_pathway_state` keeps its name here but its `episode_id` is
-three columns (`patient_id`, `pathway_type`, `pathway_number`), its one
-appointment-book dimension is three here, and its derived clock columns (minutes or hours from arrival,
-referral or order) are gone, since every clock below is computed from two
-instants. The mapping of its 31 table names onto this warehouse (kept or
-renamed, with reasons) is the table in `dimensional.yaml`'s header.
+which also has a ready-made nhs warehouse as a DuckDB file, so the track can
+be run without forge. If you wrote queries for an nhs warehouse with other
+names, the table in `dimensional.yaml`'s header may have them: it maps the 31
+table names of an earlier one onto this one (kept or renamed, with reasons).
 
 The metric catalog descends from the retired
 [nhs_sql_practice_data](https://github.com/leogodin217/nhs_sql_practice_data)

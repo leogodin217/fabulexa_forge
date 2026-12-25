@@ -72,7 +72,7 @@ layouts. Loading is offline and deterministic.
   installed user.
 - An empty catalog may declare an **`empty_reason`** (valid only when `datasets`
   is empty): one line saying why nothing is listed. The shipped catalog lists the
-  eight packs of the `datasets-v12` release, base format 20; the `datasets-v11`
+  eight packs of the `datasets-v13` release, base format 20; the `datasets-v11`
   release holds the base format 15 packs, for forge commits before the re-vendor
   (tag `base-format-15`).
 

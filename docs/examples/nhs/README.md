@@ -22,7 +22,7 @@ trust's app database (`source.yaml`) carry the care; the answer key
 mixer preset (`demo.yaml`) replay the app database as it changes; and
 `corrupt.yaml` breaks the data the way a real trust's data arrives. Open
 `dimensional.yaml` first: its header is the world's census and maps the
-older nhs warehouse's 31 table names onto this one.
+31 table names of an earlier nhs warehouse onto this one.
 
 ## The bundle
 
@@ -80,9 +80,9 @@ NHS metric catalog with its national targets, the shape of the monthly
 performance pack's reference query, the deliberate ambiguities, three bed
 queries that must return nothing, how the specialty queue waits read, and
 the known traps. The exercises themselves live in the
-fabulexa_complex_queries repo, whose ready-made nhs warehouse is an older
-build that differs from this export; `dimensional.yaml`'s header maps its
-table names onto this one.
+fabulexa_complex_queries repo, which also has a ready-made nhs warehouse for
+them. `dimensional.yaml`'s header maps the table names of an earlier nhs
+warehouse onto this one.
 
 ## The corrupted extract
 
