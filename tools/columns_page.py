@@ -36,9 +36,9 @@ _INTRO = """\
 # The columns every table has
 
 `run.duckdb` holds the raw data of this dataset. Its tables share a set of columns,
-such as `record_id` and `record_index`, and this page explains them. All other
-columns, and what each table holds, are described in `base.json`, the file beside
-it: find the table by its name under `tables`, then the column under `columns`."""
+such as `record_id` and `record_index`, and this page explains them. For the other
+columns, and for what each table holds, look in `base.json`, the file beside it: find
+the table by its name under `tables`, then the column under `columns`."""
 
 _TABLES_HEADER = """\
 ## The tables
@@ -71,11 +71,12 @@ A column that starts with `prop__` holds a property of the record itself."""
 _JOINS = """\
 ## Joining tables
 
-`record_id` is unique in its `records__` table. Where a record points to another,
-`prop__<name>` holds the other's `record_id` and `ref_index__<name>` holds its
-`record_index`; join on either. Which table that is stands in `base.json`: the entry
-of `prop__<name>` has the type under `references`. If it has none, the row itself
-says the type, in `ref_kind__<name>`. With orders that point to customers:
+`record_id` is unique in its `records__` table. On this page `<name>` stands for the
+name of a property. Where a record points to another, `prop__<name>` holds the other's
+`record_id` and `ref_index__<name>` holds its `record_index`; join on either. Which
+table that is stands in `base.json`: the entry of `prop__<name>` has the type under
+`references`. If it has none, the row itself says the type, in `ref_kind__<name>`.
+With orders that point to customers:
 
 ```sql
 SELECT o.record_id AS order_id, c.record_id AS customer_id
@@ -86,9 +87,9 @@ JOIN records__customer c ON c.record_index = o.ref_index__customer;
 _TIMES = """\
 ## Times
 
-Every time on this page is a whole number of nanoseconds since the start of the
-data. A `prop__` column with `"unit": "ns"` in `base.json` is in nanoseconds too, but
-may hold a length of time instead of a moment."""
+Every time in the columns below is a whole number of nanoseconds since the start of
+the data. A `prop__` column with `"unit": "ns"` in `base.json` is in nanoseconds too,
+but may hold a length of time instead of a moment."""
 
 _TIMES_DATED = """\
 Here 0 is {start}, and the data ends at {end} ({zone}).
@@ -110,8 +111,9 @@ This dataset does not say on which date it starts. It ends at {end}."""
 _COLUMNS_INTRO = """\
 ## The columns
 
-The last column has the format's own definition, for when you need it to the
-letter. [Words in the definitions](#words-in-the-definitions) explains its terms."""
+The last column has the exact definition, from the specification that the makers of
+such datasets follow. [Words in the definitions](#words-in-the-definitions) explains
+its terms."""
 
 _FAMILY_HEADINGS: Mapping[str, str] = {
     "history": "### In `history`",
@@ -128,7 +130,9 @@ _NOTES: Mapping[tuple[str, str], str] = {
     ),
     ("history", "value"): (
         "Always text, so cast it to calculate with it. NULL is a value too: from"
-        " then on the property is empty."
+        " then on the property is empty. A property that points to a record has its"
+        " `record_id` here; one that can point to several types has the type and a"
+        " colon before it."
     ),
     ("records", "origin"): (
         "`base.json` lists what the values stand for: under `types`, the type,"
@@ -145,7 +149,8 @@ _NOTES: Mapping[tuple[str, str], str] = {
     ),
     ("membership", "record_id"): (
         "That record keeps the list; what was on it is in the columns that start"
-        " with `member__` and `elem__`."
+        " with `member__` and `elem__`. A column `member__<name>__id` holds a"
+        " `record_id`, and `member__<name>__kind` beside it the type of that record."
     ),
 }
 """What a reader of the raw tables needs beyond the plain sentence, by (family,
@@ -166,15 +171,16 @@ step on the way. Four things leave no row:
 - **The same value written again,** such as a state entered anew from itself.
 - **A property that is not followed.** `history` has the properties marked
   `"history_tracked": true` in `base.json`, each from the moment its record began. Of
-  the others you have the last value only, in the `records__` table.
+  the other `prop__` columns you have the last value only, in the `records__` table.
 
-So the value at any moment is exact: it is in the last row at or before that moment.
-But counting rows does not count events."""
+So what a followed property was at any moment is exact: it is in the last row at or
+before that moment. But counting rows does not count events."""
 
 _HISTORY_GAPS_MEMBERSHIP = """\
-To count how often something waited or was taken, count the rows of the
-`membership__` table that holds it, where there is one. Something that came and
-went at the same moment has no row there either."""
+The lists that records keep are not in `history` at all; they are the `membership__`
+tables. To see how often something waited or was taken, those are the better source,
+but no exact count either: something that came and went at the same moment has no row,
+and a link whose details changed has one row for each version of it."""
 
 _WORDS_HEADER = "## Words in the definitions"
 
@@ -191,7 +197,7 @@ _WORDS: tuple[tuple[str, tuple[str, ...], str], ...] = (
         "cause",
         ("cause",),
         "What `origin_number` counts within: the rows with the same origin or, where"
-        " another record made the row, those that this record made in that step.",
+        " these came from other records, those of them that came from one record.",
     ),
     (
         "collection, element",
@@ -211,8 +217,14 @@ _WORDS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     (
         "dense, 0-based, ordinal",
         ("dense", "0-based", "ordinal"),
-        "Numbered 0, 1, 2 and so on, with no number left out. *Not dense*: some"
-        " numbers are left out.",
+        "Numbered 0, 1, 2 and so on, with no number left out. *Not dense*: numbers"
+        " may be left out.",
+    ),
+    (
+        "domain",
+        ("domain",),
+        "What the data is about. Whether an account is open, say, is the domain's"
+        " on/off state.",
     ),
     (
         "emit",
@@ -229,8 +241,8 @@ _WORDS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     (
         "lifecycle",
         ("lifecycle",),
-        "Here only whether the record has ended. What state it is in is a property,"
-        " in a column that starts with `prop__state__`.",
+        "Here only whether the record has ended. If its type goes through states, the"
+        " state is in a column that starts with `prop__state__`.",
     ),
     (
         "listed row, declared by name",
@@ -248,6 +260,12 @@ _WORDS: tuple[tuple[str, tuple[str, ...], str], ...] = (
         ("origin entry",),
         "One of the ways in which records of a type come about, as `base.json` lists"
         " them under `types`, the type, `origins`.",
+    ),
+    (
+        "positional key",
+        ("positional key",),
+        "A number that is the row's place in an order, so that you can look the row"
+        " up by it.",
     ),
     (
         "presentation surrogate identity, minted",

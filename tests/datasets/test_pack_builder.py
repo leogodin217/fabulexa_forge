@@ -359,6 +359,22 @@ def test_unsupported_version_refuses_naming_found_version(tmp_path: Path) -> Non
         pack_builder.build_pack(_entry(), example_dir, tmp_path / "out.tar.gz")
 
 
+def test_unreadable_calendar_is_a_build_refusal(tmp_path: Path) -> None:
+    """A start the page cannot put on a calendar refuses the build by name."""
+    example_dir = tmp_path / "example"
+    _write_full_example(example_dir)
+    (example_dir / "bundle" / "run.duckdb").unlink()
+    write_sidecar(
+        example_dir / "bundle",
+        types=MINIMAL_TYPES,
+        rows={},
+        extra={"runtime": {"timezone": "UTC", "start_datetime": "2024-01-01T00:00:00"}},
+    )
+
+    with pytest.raises(pack_builder.PackBuildError, match="start_datetime is naive"):
+        pack_builder.build_pack(_entry(), example_dir, tmp_path / "out.tar.gz")
+
+
 # ---------------------------------------------------------------------------
 # Loader gate + supplement-file carriage
 # ---------------------------------------------------------------------------

@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
 columns_page = load_tool("tools/columns_page.py", "columns_page")
 
-_PLACED_IN = "In nanoseconds, see [Times](#times)."
+_IN_NANOSECONDS = "In nanoseconds, see [Times](#times)."
 
 
 def _page(emit_dir: Path) -> str:
@@ -92,7 +92,8 @@ def test_every_column_has_forge_s_sentence_and_the_contract_s_definition(
     full_dir: Path, full_page: str
 ) -> None:
     """Each structural column of the bundle has a row under its family: the
-    sentence an export's README gives, its unit, and the contract's text."""
+    sentence an export's README gives, the page's own note, the unit, and the
+    contract's text."""
     with open_emit(full_dir) as emit:
         columns = emit.sidecar.documentation().structural_columns()
     rows = _rows(full_page)
@@ -102,8 +103,14 @@ def test_every_column_has_forge_s_sentence_and_the_contract_s_definition(
     for column in columns:
         name = column.name if column.in_every_table else f"{column.name} (some tables)"
         says, definition = rows[column.family, name]
-        assert says.startswith(STRUCTURAL_DESCRIPTIONS[column.family, column.name])
-        assert says.endswith(_PLACED_IN) == (column.doc.unit == "ns")
+        key = (column.family, column.name)
+        assert says == " ".join(
+            [
+                STRUCTURAL_DESCRIPTIONS[key],
+                *([columns_page._NOTES[key]] if key in columns_page._NOTES else []),
+                *([_IN_NANOSECONDS] if column.doc.unit == "ns" else []),
+            ]
+        )
         assert definition.replace("`", "") == column.doc.description
 
 
@@ -115,7 +122,7 @@ def test_a_column_or_table_the_bundle_lacks_is_not_on_the_page(tmp_path: Path) -
     assert {family for family, _ in rows} == {"history", "records"}
     assert ("records", "record_index") in rows
     assert not [name for _, name in rows if "(some tables)" in name]
-    assert "| `membership__`" not in page
+    assert "membership__" not in page
     assert "presentation" not in page
     assert "does not say on which date it starts. It ends at 0 nanoseconds" in page
 
@@ -124,8 +131,14 @@ def test_the_page_says_what_history_leaves_out(full_page: str) -> None:
     """The contract's end-of-instant rule, which no column's text holds."""
     section = full_page.split("## What `history` leaves out\n", 1)[1].split("\n## ")[0]
 
-    assert "**A state passed through in no time.**" in section
+    assert re.findall(r"^- \*\*(.+?)[.,]\*\*", section, re.M) == [
+        "A state passed through in no time",
+        "A change taken back at the same moment",
+        "The same value written again",
+        "A property that is not followed",
+    ]
     assert "counting rows does not count events" in section
+    assert "a link whose details changed has one row for each version" in section
 
 
 def test_a_placeholder_name_is_in_backticks(full_page: str) -> None:

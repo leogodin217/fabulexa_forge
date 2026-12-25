@@ -45,7 +45,7 @@ from fabulexa_forge.config.loader import (
 )
 from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.datasets.manifest import load_manifest
-from fabulexa_forge.errors import ConfigError
+from fabulexa_forge.errors import ConfigError, RebaseError
 from fabulexa_forge.exporters.supplements import load_supplements
 from fabulexa_forge.reader import ReaderError, open_emit
 
@@ -307,13 +307,14 @@ def _read_bundle(bundle_dir: Path) -> tuple[int, str]:
 
     Raises:
         PackBuildError: open_emit refuses the bundle (version refusal
-            included), rendering the reader's own diagnostic.
+            included), or its calendar cannot be read; the message is the
+            refusal's own.
     """
     try:
         with open_emit(bundle_dir) as emit:
             sidecar = emit.sidecar
             return sidecar.base_format_version, render_columns_page(sidecar)
-    except ReaderError as exc:
+    except (ReaderError, RebaseError) as exc:
         raise PackBuildError(str(exc)) from exc
 
 
