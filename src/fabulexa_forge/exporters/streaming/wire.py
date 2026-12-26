@@ -26,6 +26,7 @@ from fabulexa_forge._sql import (
     is_numeric_type,
     render_wire_instant_expr,
 )
+from fabulexa_forge.anchor import is_counted
 from fabulexa_forge.config.models import (
     BoolParseElection,
     DecimalElection,
@@ -68,6 +69,9 @@ class WireType:
 
 STRING_WIRE = WireType(json="string", connect="string", read_as=None)
 """Text that passes as it is."""
+
+_COUNTED_WIRE = WireType(json="integer", connect="int64", read_as="BIGINT")
+"""An instant as a whole number: epoch time, or the raw count."""
 
 #: The integer types with a Connect type that holds them. The wider ones
 #: (UBIGINT, HUGEINT, UHUGEINT) have none and stay strings.
@@ -129,8 +133,9 @@ def wire_type_for_election(
     declared_type: str,
 ) -> WireType:
     """The wire type of an elected column: `decimal` exact; `duration` an
-    integer; `bool_parse` a boolean; `instant`, the creation instant's bare rendering
-    and `json_keys` strings.
+    integer; `bool_parse` a boolean; an `instant` and the creation instant's bare
+    rendering an integer where they are counted (epoch time, the raw count) and a
+    string elsewhere; `json_keys` a string.
 
     `read_as` is the election's source type: what the column's text is read as
     before the election renders it.
@@ -150,7 +155,11 @@ def wire_type_for_election(
     if isinstance(election, BoolParseElection):
         return WireType(json="boolean", connect="boolean", read_as="VARCHAR")
     if isinstance(election, InstantElection):
+        if is_counted(election.instant):
+            return _COUNTED_WIRE
         return WireType(json="string", connect="string", read_as="BIGINT")
+    if isinstance(election, str) and is_counted(election):
+        return _COUNTED_WIRE
     return STRING_WIRE
 
 

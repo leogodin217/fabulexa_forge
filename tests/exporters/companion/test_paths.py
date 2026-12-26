@@ -58,6 +58,8 @@ def _report() -> ExportReport:
                 references={},
                 window_bounds={},
                 computed_docs={},
+                counted_instants={},
+                counted_changes=(),
             ),
         )
     )

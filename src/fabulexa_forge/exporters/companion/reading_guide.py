@@ -17,14 +17,14 @@ import re
 from datetime import datetime
 from typing import TYPE_CHECKING, Final, Literal
 
-from fabulexa_forge.anchor import render_ts
+from fabulexa_forge.anchor import EPOCH_UNITS, is_epoch, render_ts
 from fabulexa_forge.exporters.date_dimension import DATE_DIMENSION_TABLE_NAME
 from fabulexa_forge.exporters.reserved_names import RESERVED_TABLE_NAMES
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from fabulexa_forge.anchor import EffectiveAnchor
+    from fabulexa_forge.anchor import EffectiveAnchor, TemporalRender
     from fabulexa_forge.exporters.companion.artifacts import WindowedArtifactState
     from fabulexa_forge.exporters.query_spec import TableForm, TableReport
 
@@ -74,6 +74,8 @@ NOT_EVERY_VALUE: Final = "(not every value has a row there)"
 COMPARE_AS_TEXT: Final = "(compare as text)"
 PRIMARY_KEY: Final = "primary key"
 UNIQUE: Final = "unique"
+EPOCH_COUNT: Final = "whole {unit} since 1970-01-01 00:00 UTC, rounded down"
+RAW_COUNT_UNIT: Final = "nanoseconds from the start of the data"
 VALUES: Final = "Values: {values}."
 
 # ---------------------------------------------------------------------------
@@ -186,6 +188,8 @@ _PICK_ONE_VERSION = (
     "- the values at the time of the fact: keep the version that began at or before"
     " the fact's time ({start}) and had not ended by then."
 )
+_LOG_COUNTED = "Some dates in {changes} are whole numbers: {dates}."
+_LOG_COUNTED_DATE = "{name} of {item_type} counts {unit}"
 _LOG_BESIDE_CURRENT_RECORDS = "Current records show only the latest values."
 _LOG_REPLAY = (
     "To see what an item the log covers looked like earlier, read its rows up to the"
@@ -208,6 +212,11 @@ _LISTS = (
 )
 _RAW_TIMES = (
     "A time given as a whole number counts nanoseconds from the start of the data."
+)
+
+_RAW_TIMES_BESIDE_EPOCH = (
+    "A time given as a whole number counts nanoseconds from the start of the data,"
+    " unless this file says that it counts from 1970."
 )
 
 # ---------------------------------------------------------------------------
@@ -265,6 +274,13 @@ def word_list(items: Sequence[str], conjunction: Literal["and", "or"]) -> str:
     if len(items) == 1:
         return items[0]
     return f"{', '.join(items[:-1])} {conjunction} {items[-1]}"
+
+
+def counted_unit(render: TemporalRender) -> str:
+    """What a date elected as a whole number counts, and from when."""
+    if is_epoch(render):
+        return EPOCH_COUNT.format(unit=EPOCH_UNITS[render])
+    return RAW_COUNT_UNIT
 
 
 def _is_range(windowed: WindowedArtifactState) -> bool:
@@ -369,15 +385,27 @@ def _history_paragraph(tables: Sequence[TableReport]) -> str:
 def _change_log_paragraph(
     tables: Sequence[TableReport], windowed: WindowedArtifactState | None
 ) -> str:
-    """The change log's paragraph, comparing it with current records only when
-    the export holds some, and telling how to look back only when the log is
-    whole: a range holds its own period's rows alone."""
+    """The change log's paragraph, saying what its whole-number dates count, comparing
+    it with current records only when the export holds some, and telling how to look
+    back only when the log is whole: a range holds its own period's rows alone."""
     log = next(table.name for table in tables if table.shape.form == "change_log")
     sentences = [
         _FORM_PARAGRAPHS["change_log"].format(
             log=code_span(log), changes=code_span(f"{log}.changes")
         )
     ]
+    dates = [
+        _LOG_COUNTED_DATE.format(
+            name=code_span(change.name),
+            item_type=code_span(change.item_type),
+            unit=counted_unit(change.render),
+        )
+        for table in tables
+        for change in table.counted_changes
+    ]
+    if dates:
+        changes = code_span(f"{log}.changes")
+        sentences.append(_LOG_COUNTED.format(changes=changes, dates="; ".join(dates)))
     if any(table.shape.form == "current_records" for table in tables):
         sentences.append(_LOG_BESIDE_CURRENT_RECORDS)
     if windowed is None or not _is_range(windowed):
@@ -433,6 +461,7 @@ def _closing_notes(
     windowed: WindowedArtifactState | None,
     lists: bool,
     raw_times: bool,
+    epoch_times: bool,
 ) -> list[str]:
     """The notes that close the section, in the README's order."""
     notes: list[str] = []
@@ -441,7 +470,7 @@ def _closing_notes(
     if lists:
         notes.append(_LISTS)
     if raw_times:
-        notes.append(_RAW_TIMES)
+        notes.append(_RAW_TIMES_BESIDE_EPOCH if epoch_times else _RAW_TIMES)
     return notes
 
 
@@ -477,7 +506,15 @@ def how_to_read(
     paragraphs.extend(
         _form_paragraph(form, tables, windowed) for form in _present_forms(tables)
     )
-    paragraphs.extend(_closing_notes(fmt, windowed, lists, raw_times))
+    epoch_times = any(
+        is_epoch(render)
+        for table in tables
+        for render in (
+            *table.counted_instants.values(),
+            *(change.render for change in table.counted_changes),
+        )
+    )
+    paragraphs.extend(_closing_notes(fmt, windowed, lists, raw_times, epoch_times))
     return "\n\n".join(paragraphs)
 
 

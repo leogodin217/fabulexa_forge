@@ -102,6 +102,8 @@ def _table(
         references=references or {},
         window_bounds={},
         computed_docs={},
+        counted_instants={},
+        counted_changes=(),
     )
 
 

@@ -394,7 +394,8 @@ keyed on `table`, disjoint across entries, the same posture the mode's
 scalar elects a lifecycle timestamp's rendering (`created_sim_time` → `date`,
 say); the typed forms address `prop__<p>` payload columns —
 `{date_parse: "<format>"}` (a VARCHAR temporal string, rendered as its
-format's denoted type), `{instant: <election>}` (a BIGINT sim-instant),
+format's denoted type), `{instant: <election>}` (a BIGINT sim-instant in any of the formats of
+[`date-formats.md`](date-formats.md)),
 `{decimal: [p, s]}` (DOUBLE → exact `DECIMAL`), `{json_keys: {…}}`
 (a JSON column published by named keys, or with named numbers rounded;
 [`json-keys.md`](json-keys.md)). The map is keyed on the same pre-default
@@ -732,10 +733,11 @@ gating are owned by [`declared-keys.md`](declared-keys.md).
 - **Single-branch, like every mode.** Base uses the derivations layer's single-branch
   guard; branch-aware export is parked pending a contract extension
   ([`README.md`](README.md) § Staged roadmap).
-- **No notice for a date shipped as nanoseconds.** Source, dimensional and streaming send
-  `instant-written-as-nanoseconds`; base ships the layer's own values unless `base.render`
-  says otherwise, and its README says that such a column is a moment
-  ([`notices.md`](notices.md) § Rationale).
+- **A date the config does not name ships as the layer holds it.** A bare base export names no
+  column, and its README says that such a column is a moment, in nanoseconds from the start of
+  the data. A date the sidecar marks (`time: instant`) that `base.rename` renames or describes
+  needs a format in `base.render`, or the export is refused
+  ([`date-formats.md`](date-formats.md) § The rule).
 - **CSV + DuckDB only.** No Parquet — the cross-mode writer boundary
   ([`writers.md`](writers.md)).
 

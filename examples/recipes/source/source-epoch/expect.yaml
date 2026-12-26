@@ -1,0 +1,15 @@
+world: billing
+tables:
+  invoices:
+    columns: [id, created_at, issued_on, due_on]
+    row_count: 2
+    contains_rows:
+      # 2024-01-01 is 1704067200; 22 days of 86400 seconds later, 1705968000
+      - id: i001
+        created_at: 1704153600
+        issued_on: 1704153600000
+        due_on: 1705968000
+      - id: i002
+        created_at: 1704240000
+        issued_on: 1704240000000
+        due_on: 1705449600

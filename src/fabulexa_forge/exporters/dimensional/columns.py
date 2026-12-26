@@ -526,6 +526,7 @@ def untyped_value_read(
         rendered = render_decimal_expr(double, precision, scale, "", "", "null")
     elif derived is not None and (
         derived.duration is not None
+        or derived.timestamp is not None
         or (derived.elapsed is not None and derived.elapsed.end_source == "value")
     ):
         read_as = "BIGINT"
@@ -1190,7 +1191,10 @@ def build_column_expr(
             source_expr = f'"{grain_alias}"."{derived.value_map.from_}"'
             return build_value_map_expr(col_decl, source_expr, source_col_type), []
         if derived.timestamp is not None:
-            source_expr = f'"{grain_alias}"."{derived.timestamp.source}"'
+            assert table_decl is not None, "table_decl required for timestamp column"
+            source_expr, _ = election_source(
+                table_decl, sidecar, grain_alias, derived.timestamp.source, "BIGINT"
+            )
             return build_timestamp_expr(col_decl, anchor, source_expr), []
         if derived.elapsed is not None:
             assert sidecar is not None, "sidecar required for elapsed column"
@@ -1267,6 +1271,7 @@ def build_column_expr(
             anchor_alias=grain_alias,
             source_grain=source_grain,
             sidecar=sidecar,
+            anchor=anchor,
         )
     raise AssertionError(f"no column mode set on '{col_decl.name}'")
 

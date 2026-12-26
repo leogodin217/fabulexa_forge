@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import ExportConfig
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
     from fabulexa_forge.exporters.query_spec import ColumnReference, ExportReport
+    from fabulexa_forge.exporters.source.events import SourceEventLogPlan
     from fabulexa_forge.incremental.windows import Window
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
@@ -65,6 +66,7 @@ from fabulexa_forge.exporters.history_notice import (
     report_uncastable_history_values,
 )
 from fabulexa_forge.exporters.horizon import WindowDelivery
+from fabulexa_forge.exporters.instant_formats import counted_instants
 from fabulexa_forge.exporters.json_keys import (
     JsonKeysRead,
     emit_unseen_json_keys,
@@ -79,6 +81,7 @@ from fabulexa_forge.exporters.partial_elections import (
     report_unpublishable_values,
 )
 from fabulexa_forge.exporters.query_spec import (
+    CountedChange,
     QuerySpec,
     TableShape,
     declare_keys_active,
@@ -172,6 +175,7 @@ def _compile_table_spec(
         `kind_values` stays empty — neither table shape carries a
         kind-name-as-value column. `shape` is the unit's (`source_shape`).
     """
+    columns = dict(unit.columns)
     if isinstance(unit, SourceStateTablePlan):
         sql = build_state_render_sql(
             sidecar, fork_path, unit, anchor, cell_sites=cell_sites
@@ -190,7 +194,30 @@ def _compile_table_spec(
         author_descriptions=unit.author_descriptions,
         author_table_description=unit.description,
         references=references,
+        counted_instants=counted_instants(
+            (columns[source], election) for source, election in unit.render
+        ),
     )
+
+
+def _counted_changes(log: "SourceEventLogPlan") -> tuple[CountedChange, ...]:
+    """The dates a log's `changes` carry as whole numbers, each once.
+
+    Args:
+        log: The resolved log, its sources' agreed `render` set.
+
+    Returns:
+        One entry per (item type, `changes` key), source then audited order.
+    """
+    found = (
+        CountedChange(source.item_type, name, render)
+        for source in log.sources
+        for name, render in counted_instants(
+            (dict(source.audited_properties)[bare], election)
+            for bare, election in source.render
+        ).items()
+    )
+    return tuple(dict.fromkeys(found))
 
 
 def build_source_query_specs(
@@ -262,6 +289,10 @@ def build_source_query_specs(
                 provenance=plan.events.provenance,
                 kind_values=plan.events.kind_values,
                 references=references[plan.events.name],
+                counted_instants=counted_instants(
+                    [("occurred_at", plan.events.render)]
+                ),
+                counted_changes=_counted_changes(plan.events),
             )
         )
     return tuple(specs)

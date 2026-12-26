@@ -13,8 +13,8 @@
 # `unit: ns`. Only the author knows that `terms` is a length of time (14
 # days), so it stays as nanoseconds here; `{duration: days}` would render it
 # (recipe source-duration). A sidecar may say which is which with `time:
-# instant` or `time: duration`: an instant left raw in the log then gets a
-# notice naming this setting, and `init` proposes it.
+# instant` or `time: duration`: an export that leaves such an instant without a
+# format is then refused, naming this setting, and `init` proposes one.
 #
 # Had the config declared an `invoices` table publishing `due_on`, the table
 # would have to elect the same rendering: one property reads one way in the

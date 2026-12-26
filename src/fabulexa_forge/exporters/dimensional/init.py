@@ -16,6 +16,7 @@ from collections import Counter
 from itertools import groupby
 from typing import TYPE_CHECKING
 
+from fabulexa_forge.anchor import RAW_COUNT, TemporalRender
 from fabulexa_forge.derivations.reference_resolution import build_reference_graph
 from fabulexa_forge.exporters.dimensional.fk import (
     find_membership_table,
@@ -26,14 +27,15 @@ from fabulexa_forge.exporters.init_annotations import (
     ORIGIN_LEFT_OUT,
     column_doc_text,
     comment_out,
+    formats_note,
     is_marked_length,
     origin_comment,
     propose_title,
     scenario_comment_lines,
     table_description,
 )
+from fabulexa_forge.exporters.instant_formats import is_marked_instant
 from fabulexa_forge.exporters.keys_init import propose_key_election, render_keys_block
-from fabulexa_forge.exporters.raw_instants import is_marked_instant
 from fabulexa_forge.exporters.slice_only import is_slice_only
 from fabulexa_forge.notices import Notice
 from fabulexa_forge.predicate_values import ROLES_ENGINE_WRITTEN
@@ -278,13 +280,17 @@ def _column_line(entry: str) -> str:
     return f"{_COLUMN_INDENT}- {entry}"
 
 
-def _payload_entry(name: str, column: ColumnSpec) -> str:
+def _payload_entry(sidecar: Sidecar, name: str, column: ColumnSpec) -> str:
     """The column entry that carries one payload column.
 
-    A column the sidecar marks an instant is rendered as a `timestamp`, which
-    is the raw integer where no anchor resolves; any other is carried as it is.
+    A column the sidecar marks an instant is rendered as a `timestamp`, or as
+    the raw count where the emit names no start date; any other is carried as it
+    is.
     """
     if is_marked_instant(column):
+        if sidecar.runtime() is None:
+            source = f"{{source: {column.name}, as: {RAW_COUNT}}}"
+            return f"{{name: {name}, derived: {{timestamp: {source}}}}}"
         return f"{{name: {name}, derived: {{timestamp: {{source: {column.name}}}}}}}"
     return f"{{name: {name}, from: {column.name}}}"
 
@@ -339,7 +345,7 @@ def _supply_candidates(sidecar: Sidecar, kind: str) -> list[str]:
         short = col.name.removeprefix(PROP_PREFIX)
         lines.append(
             _candidate_line(
-                _payload_entry(short, col),
+                _payload_entry(sidecar, short, col),
                 "the engine's supply timeline,"
                 f" {_versions_per_record(sidecar, kind, short)}; keep its changes"
                 " as a fact at grain history_interval",
@@ -637,6 +643,9 @@ def _records_stub(
     id_suffix = _column_entry_suffix([column_doc_text(sidecar, table_name, id_surface)])
     lines.append(_column_line(f"{{name: id, from: {id_surface}}}{id_suffix}"))
     lines += _origin_lines(origins)
+    if any(map(is_marked_instant, proposed)):
+        form: TemporalRender = "timestamp" if sidecar.runtime() else RAW_COUNT
+        lines.append(f"{_COLUMN_INDENT}# {formats_note(form)}, named by `as:`")
     for col in proposed:
         short = col.name.removeprefix(PROP_PREFIX)
         tracked_fragment = (
@@ -647,7 +656,7 @@ def _records_stub(
         suffix = _column_entry_suffix(
             [tracked_fragment, column_doc_text(sidecar, table_name, col.name)]
         )
-        lines.append(_column_line(f"{_payload_entry(short, col)}{suffix}"))
+        lines.append(_column_line(f"{_payload_entry(sidecar, short, col)}{suffix}"))
         if is_marked_length(col):
             lines.append(
                 _candidate_line(
@@ -872,7 +881,9 @@ def generate_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
     versions-per-record evidence, on type-1 and type-2 stubs alike); each
     as `{name: <p>, from: prop__<p>}` (a presentation column keeps its name).
     One the sidecar marks `time: instant` is `{name: <p>, derived: {timestamp:
-    {source: prop__<p>}}}` instead; under one marked `time: duration` stands a
+    {source: prop__<p>}}}` instead, with `as: nanoseconds_from_start` where the
+    emit names no start date, under one comment naming the other formats; under
+    one marked `time: duration` stands a
     commented `derived: duration` candidate, its unit the author's.
     Identity columns are never proposed except `id`; on a type with more than
     one origin entry, `origin` (its comment listing each origin id with its

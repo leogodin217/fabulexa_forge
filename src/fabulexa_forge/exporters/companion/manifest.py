@@ -17,8 +17,10 @@ Absent -> JSON `null` (the manifest's stable-field-set posture). Two fields
 are present only when used: `scenario_description_origin`
 (`"readme_overlay"`) appears when the overlay's `scenario` slot replaced or
 withheld the emit's narrative, and `columns[].time` (`"instant"` /
-`"duration"`) on a column that holds a marked time's nanoseconds, so a manifest
-without the slot, or of an emit without marks, is unchanged.
+`"duration"`) on a column that holds a marked time's nanoseconds or a moment as
+a whole number by election, so a manifest without the slot, or of an emit
+without marks, is unchanged. `columns[].since` stands beside it on a column in
+epoch time: the moment its `unit` counts from.
 The version bumps only for an always-present key added, removed, or redefined;
 an optional present-when-used key does not bump it (companion-artifacts.md).
 """
@@ -32,6 +34,7 @@ from typing import TYPE_CHECKING, Literal
 from fabulexa_forge import __version__
 from fabulexa_forge.anchor import anchor_to_json
 from fabulexa_forge.exporters.companion.dictionary import (
+    is_epoch_doc,
     resolve_column_doc,
     resolve_column_enum_options,
     resolve_scenario_description,
@@ -56,6 +59,9 @@ if TYPE_CHECKING:
 _MANIFEST_FORMAT_VERSION = 7
 """The manifest's own format version -- mode-definitional, like the event
 log's dense first id: every manifest of this design renders it identically."""
+
+_EPOCH_START = "1970-01-01T00:00:00Z"
+"""`columns[].since`'s one value: where epoch time counts from."""
 
 _SCENARIO_OVERLAY_ORIGIN = "readme_overlay"
 """`scenario_description_origin`'s one value: the overlay's `scenario` slot,
@@ -175,7 +181,8 @@ def _column_json(
     """One `columns` entry: name, type, its resolved documentation mirror,
     and the places its value may point, None for a column that references
     nothing. `time` stands beside `unit` only on a column that holds the
-    nanoseconds of a time the emit marks; no other entry has the key."""
+    nanoseconds of a time the emit marks, or a moment elected as a whole number;
+    `since` only on one in epoch time. No other entry has either key."""
     column_doc = resolve_column_doc(doc, table, name, type_text)
     enum_options = [
         {"value": option.value, "description": option.description}
@@ -190,6 +197,11 @@ def _column_json(
             {}
             if column_doc is None or column_doc.time is None
             else {"time": column_doc.time}
+        ),
+        **(
+            {"since": _EPOCH_START}
+            if column_doc is not None and is_epoch_doc(column_doc)
+            else {}
         ),
         "enum_options": enum_options or None,
         "references": [

@@ -15,14 +15,16 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import ColumnDecl, TableDecl
     from fabulexa_forge.reader.sidecar import Sidecar
 
+from fabulexa_forge.anchor import render_anchor_temporal_expr
 from fabulexa_forge.derivations.reference_resolution import (
     get_fork_path_from_sidecar,
     resolve_reference_path,
 )
-from fabulexa_forge.errors import ExportError
+from fabulexa_forge.errors import ExportError, InstantSourceIsBigint
 from fabulexa_forge.exporters.dimensional.fk import reference_path_join
 
 
@@ -54,13 +56,15 @@ def build_lookup_expr(
     anchor_alias: str,
     source_grain: str,
     sidecar: "Sidecar",
+    anchor: "EffectiveAnchor | None",
 ) -> tuple[str, list[str]]:
     """Build the SELECT expression + JOIN clauses for a `lookup:` column.
 
     Composes the reference-path derivation: resolves the hop chain and LEFT
     JOINs the relation with terminal_projection='prop__<property>'
     (`reference_path_join`). The SELECT projects the derivation's `resolved`
-    column aliased to col_decl.name. Fan-out-free: the relation is one row per
+    column aliased to col_decl.name, in the clause's `as` format when it names
+    one. Fan-out-free: the relation is one row per
     grain anchor row, and where a target's copies disagree the least value
     in VARCHAR order is read.
 
@@ -78,6 +82,7 @@ def build_lookup_expr(
         source_grain: The grain type ('records', 'history_point',
             'history_interval', 'membership').
         sidecar: The open emit's sidecar.
+        anchor: The resolved EffectiveAnchor, or None.
 
     Returns:
         (select_expr, join_clauses) — insert join_clauses before the ORDER BY, use
@@ -113,7 +118,12 @@ def build_lookup_expr(
             deriv_alias,
         )
     ]
-    select_expr = f'"{deriv_alias}"."resolved" AS "{col_decl.name}"'
+    resolved = f'"{deriv_alias}"."resolved"'
+    select_expr = (
+        f'{resolved} AS "{col_decl.name}"'
+        if lookup.as_ is None
+        else render_anchor_temporal_expr(anchor, resolved, col_decl.name, lookup.as_)
+    )
     return select_expr, join_clauses
 
 
@@ -182,6 +192,8 @@ def check_lookup_temporal_safety(
             prop__<property> is absent; the reference path is unresolvable or
             ambiguous; or the terminal property or any traversed hop column is
             not temporal_class: constant.
+        InstantSourceIsBigint: The clause names a format and the property is no
+            BIGINT.
         TemporalClassUnavailableError: Propagated — a consulted column's temporal
             pair is unavailable (non-conformant emit).
     """
@@ -220,6 +232,13 @@ def check_lookup_temporal_safety(
         raise ExportError(
             f"lookup column '{table_decl.name}.{col_decl.name}':"
             f" property '{property_col}' not found on '{terminal_table}'"
+        )
+
+    if lookup.as_ is not None and terminal_col_map[property_col].type != "BIGINT":
+        raise InstantSourceIsBigint(
+            f"lookup column '{table_decl.name}.{col_decl.name}': instant rendering"
+            f" requires a BIGINT sim-time source"
+            f" (got {terminal_col_map[property_col].type})"
         )
 
     # (3) Resolve path and check each hop + terminal for temporal_class: constant

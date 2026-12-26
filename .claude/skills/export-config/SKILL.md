@@ -1226,13 +1226,19 @@ or `junction` tables (`membership: {kind, property}`); `source.events` is the on
   values of a render-elected property are in the elected form). **A log exported
   without its kind's table** takes a `render` of its own on the source, keyed by bare
   property name as its `rename` is (`due_on: {instant: timestamp}`;
-  `examples/recipes/source/source-log-render/config.yaml`): without one an instant
-  inside `changes` is raw nanoseconds from the start of the data. (Where the column is
-  marked `time: instant`, forge says so in a notice with the line to add, in source,
-  dimensional and streams; base ships it raw without a word.) A table that
+  `examples/recipes/source/source-log-render/config.yaml`): without one a value
+  inside `changes` is the emit's own. A table that
   publishes the property must elect the same, or the export is refused
   (`ElectionKindConflict`). Read `time` on the column: `instant` takes `instant`,
-  `duration` takes `duration` in a unit you choose, and `init` proposes both. With
+  `duration` takes `duration` in a unit you choose, and `init` proposes both. **A marked date
+  must name its format** in every mode but a bare base export: `timestamp`, `date`, `time`,
+  `timestamptz`, `epoch_seconds` (`_milliseconds`, `_microseconds`), or
+  `nanoseconds_from_start`, the raw count from the start of the data, which is not epoch time.
+  Without one the export is refused before it writes, with the line to add for each column.
+  Choose by reader: a `timestamp` or a `date` in a warehouse and a stream, `epoch_seconds` where
+  an application's database keeps numbers (`examples/recipes/source/source-epoch/config.yaml`). A
+  warehouse names it on `derived: {timestamp: {source: prop__due_on, as: date}}`, also over a
+  history grain's `value` and a membership's `elem__<f>`, and on a lookup's own `as`. With
   `unit: ns` and no `time` the sidecar does not say (the author did not, or the emit is
   older): read the atlas and the column's description, and never give a length `instant`. A source's
   `rename` reaches properties only: the update that ends a record carries

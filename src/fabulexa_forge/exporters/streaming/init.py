@@ -30,8 +30,9 @@ kind, with each kind's resolvable alternatives (`record_id` always,
 swap-not-join comments.
 
 A stream's `render` follows the sidecar's `time` marks, as source's does
-(`init_annotations.render_lines`): an instant is elected active where the emit
-names its start date, a length of time offered commented, its unit the author's.
+(`init_annotations.render_lines`): an instant is elected `timestamp`, or the raw
+count where the emit names no start date, a length of time offered commented, its
+unit the author's.
 
 `slice_only` columns are never proposed; one
 'slice-only-column-omitted' notice each.
@@ -50,6 +51,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Sequence
 
+from fabulexa_forge.anchor import RAW_COUNT
 from fabulexa_forge.errors import StreamInitNothingToStream
 from fabulexa_forge.exporters.init_annotations import (
     column_doc_text,
@@ -65,6 +67,7 @@ from fabulexa_forge.notices import Notice
 from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
 if TYPE_CHECKING:
+    from fabulexa_forge.anchor import TemporalRender
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
@@ -313,6 +316,12 @@ def _withhold_if_empty(table: "TableSpec", indent: str, lines: list[str]) -> lis
     return [f"{indent}{_NO_ROWS_NOTE}", *comment_out(lines, indent)]
 
 
+def _date_format(sidecar: "Sidecar") -> "TemporalRender":
+    """The format proposed for a marked date: `timestamp`, or the raw count when
+    the emit names no start date to render one from."""
+    return RAW_COUNT if sidecar.runtime() is None else "timestamp"
+
+
 def _kind_entry(unit: _KindStreamUnit, sidecar: "Sidecar") -> list[str]:
     """One kind-shaped stream entry of the `streams:` list.
 
@@ -351,7 +360,7 @@ def _kind_entry(unit: _KindStreamUnit, sidecar: "Sidecar") -> list[str]:
             for prop in unit.properties
         ],
         "      ",
-        dated=sidecar.runtime() is not None,
+        form=_date_format(sidecar),
     )
     return _withhold_if_empty(table, _STREAM_INDENT, lines)
 
@@ -392,7 +401,7 @@ def _membership_entry(unit: _MembershipStreamUnit, sidecar: "Sidecar") -> list[s
                 if col.name.startswith("elem__")
             ],
             "    ",
-            dated=sidecar.runtime() is not None,
+            form=_date_format(sidecar),
         ),
         "",
     )

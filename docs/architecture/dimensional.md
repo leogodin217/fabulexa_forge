@@ -845,7 +845,7 @@ does not resolve it.
 |---|---|---|
 | `ordinal: {partition_by, order_by}` | `ROW_NUMBER()` over the partition, ordered by `order_by` | The engine **always** appends `record_id` (the grain's identity column) as the final `ORDER BY` tie-break, so the ordinal is total and reproducible even when `order_by` ties. When `order_by` names a rendered-time column, the `ORDER BY` compiles to that column's **raw ns source** (the ordinal amendment, below) |
 | `value_map: {from, map}` | Each source value replaced by its mapped value (typed per the map — below) | Unmapped source values → `NULL` (faithful: never invent a mapping) |
-| `timestamp: {source, as}` | The named `sim_time` column rendered as wallclock `TIMESTAMP` via the runtime anchor, or — with `as` electing `date` / `time` / `timestamptz` — that projection of the same instant ([`temporal-elections.md`](temporal-elections.md)) | Pure function of the anchor; `sim_time = 0` → `start_datetime`; `as` absent renders the default `timestamp` byte-identically |
+| `timestamp: {source, as}` | The named `sim_time` column rendered as wallclock `TIMESTAMP` via the runtime anchor, or — with `as` — the same instant in another format of [`date-formats.md`](date-formats.md) | Pure function of the anchor; `sim_time = 0` → `start_datetime`; `as` absent renders the default `timestamp` byte-identically |
 | `scd_window: valid_from \| valid_to \| {bound, as}` | The SCD-2 version-window bound, or — the object form — that bound in an elected temporal type | From the `LEAD` reconstruction; election is a rendering choice over the same raw bounds |
 | `elapsed: {…, unit \| as}` | A cross-row time delta, as a `unit`-divided `DOUBLE` or — `as: interval` — a µs-precision `INTERVAL` | Same ns delta either way; exactly one of `unit` / `as` is set. Both bounds are sim times or other numbers: any other type, `DATE` included, is refused (`ElapsedBoundIsSimTime`, § Validation Rules) |
 | `date_parse: {from, format}` | A declared VARCHAR source column reinterpreted as the format's denoted temporal type — `DATE`, `TIME`, or naive `TIMESTAMP` ([`temporal-elections.md`](temporal-elections.md)) | Value-preserving; a non-matching non-`NULL` value fails the export loudly (§ Validation Rules) |
@@ -875,8 +875,8 @@ renumber an earlier window's row (see [`incremental.md`](incremental.md)
 [`columns.py`](../../src/fabulexa_forge/exporters/dimensional/columns.py)
 (`_find_raw_ns_source_for_ordinal`).
 
-The amendment is election-aware. `timestamp`, `timestamptz`, and `date`
-elections (and the default) all substitute the raw-ns source, since each is
+The amendment is election-aware. `timestamp`, `timestamptz`, `date`, epoch
+and raw-count elections (and the default) all substitute the raw-ns source, since each is
 monotone in its source — the substitution changes output only on
 rendered-value ties, where raw order is event order. A `time` election is
 excluded: time-of-day is **not** monotone in the instant, so raw-ns
@@ -976,27 +976,27 @@ last_mutation_sim_time` projection always yields the raw integer; only
 `derived: timestamp` applies the anchor. Availability is enforced as
 `TimestampSourceAvailable` (§ Validation Rules).
 
-**A marked instant shipped raw draws a notice.** A column that carries a property the
-sidecar marks `time: instant` as it is (`from`, `correlation`, `lookup`, a history grain's
-`value`) draws one `instant-written-as-nanoseconds` [notice](notices.md): `table
-'fact_invoice' column 'due_on': prop__due_on is an instant and no rendering elects it, so
-it ships as raw nanoseconds since the tape began; write derived: {timestamp: {source:
-prop__due_on}} in place of from: prop__due_on`. A `derived: timestamp` reads a `records`
-grain's own property and no other payload value, so three columns cannot be rendered where
-they stand, and the notice says to leave them out and what shows the date: for a looked-up
-property and a history grain's `value`, a table at grain `records` of the property's kind;
-for a membership's `elem__<f>`, a source table of that membership. Where no anchor resolves
-the notice names `rebase:` too, and a `derived: timestamp` without `as` draws it for the
-missing start date alone. A structural instant (`from: created_sim_time`) draws none: the
-config asked for the raw column.
+**A marked instant names its format.** A column that carries a property the sidecar marks
+`time: instant` as it is (`from`, `correlation`, a `lookup` without `as`, a history grain's
+`value`, a membership's `elem__<f>`) is refused, every such column of the config in one
+`InstantFormatMissing`, before any other rule ([`date-formats.md`](date-formats.md)
+§ The rule). `derived: {timestamp: {source}}` names the format `timestamp`; without a start date it is refused on a
+marked column too, where it would fall back to the raw integer. A structural instant (`from:
+created_sim_time`) is not marked: the config asked for the raw column.
 
-`timestamp`'s `as` field elects the rendering — `date`, `time`, or
-`timestamptz` in place of the default `timestamp` — and the `scd_window`
+**Every instant a grain carries can take one.** Beside the sources above, `derived:
+timestamp` reads a history grain's `value` and a membership's `elem__<f>`, each declared
+BIGINT (`InstantSourceIsBigint`), and a looked-up instant takes `as` on its clause: `lookup:
+{property: issued_on, as: date}`. A `value` whose property a corrupt run dropped is read as
+BIGINT, and a text that is none is `NULL` and counted (`history-value-uncastable`).
+
+`timestamp`'s `as` field elects the rendering — any format of
+[`date-formats.md`](date-formats.md) in place of the default `timestamp` — and the `scd_window`
 object form carries the same election over an SCD-2 bound; both compile
 through `render_anchor_temporal_expr`, the one renderer every wallclock mode
 shares ([`anchor.md`](anchor.md), [`temporal-elections.md`](temporal-elections.md)).
-Any explicit election — `as: timestamp` included — requires a resolved
-anchor: with none, the column is refused at validation
+Any explicit election but the raw count — `as: timestamp` included — requires a
+resolved anchor: with none, the column is refused at validation
 (`TemporalRenderRequiresAnchor`, § Validation Rules) rather than silently
 falling back to the raw integer, since a raw column under an elected `date`
 name would misrepresent what was rendered.
@@ -1881,10 +1881,10 @@ error message. The remaining business rules run against the sidecar in
 | `PredicateValueDeclared` | Every element of `source.where`, `source.state`, `fk.where` and `other_where` casts to its column's type and lies in its declared domain, through the check every mode shares ([`selection-spine.md`](selection-spine.md) § The value check): `PredicateValueUncastable`, `PredicateValueOutsideDomain`, `PredicateSelectsNothing`. A history grain's `value` checks against the history property's own declaration, and so does an `other_where`'s `value` whenever the entries leave exactly one tracked property of the grain's kind: one name, a one-element list, a list with null, a `not_in`, or a kind that tracks one ([`row-predicates.md`](row-predicates.md) § Literal typing). A value outside it is refused: the counterpart would match no row, and the column would be all `NULL` |
 | `MembershipOwnerWhereNotConstant` | A `membership` grain's owner-side `where` key is creation-constant: the owner is read at the tape's end, so only such a column selects the same rows at every horizon. An owner-side key that is no row-selection column (a structural, identity or lifecycle-mechanism column, a bare name) is refused as unresolved |
 | `column-absent-from-corrupted-bundle` (notice, marked bundle only) | A column site (`from`, `correlation`, `lookup`, a derived column's input, `fk where`) or a table predicate (a `where` key, a `state` entry's column) naming a column the bundle's table lacks; on a marked bundle the name resolves as absent with its site's result (§ Over a corrupted bundle) in place of the error an unmarked bundle raises for it (`ProjectionColumnExists` for a `from`; for a predicate key, the reader's `ColumnNotFoundError` on a `prop__` / `ref_*` key, else `PredicateKeyDeclared`). History-grain sites are not column sites. Through the [notice channel](notices.md), in output-table order: predicate keys, then columns in declaration order |
-| `instant-written-as-nanoseconds` (notice) | A column that carries a marked instant renders it (§ Timestamp source and the runtime anchor); one notice per output column, after the table's rules pass | Through the [notice channel](notices.md): the table, the column, the property and what to write |
+| `InstantFormatMissing` | Every column that carries a marked instant names a format (§ Timestamp source and the runtime anchor); all of a config's at once, before the other rules. A `derived: timestamp` without `as` over a marked column and no anchor is `TemporalRenderRequiresAnchor`, listed likewise |
 | `SliceOnlyColumnRefused` | No config-referenced value-read resolves to a `temporal_class: slice_only` column ([`slice-only.md`](slice-only.md)), or to a `ref_kind__<name>` / `ref_index__<name>` whose sibling `prop__<name>` is `slice_only` (the message names the identity column and its sibling; a `key` entry is refused through its column's own value read). The surface list is exhaustive over the grammar: `from`, `correlation`, records `where` keys, `value_map.from`, `derived: timestamp` `source`, `derived: elapsed` `correlate_on` / `start_source` / `end_source` / `other_where` keys, `derived: date_parse` `from`, `derived: decimal` `from`, `derived: json_keys` `from`, `date_ref` `source` / `from` (the bound shape reads no base column and contributes no name), `fk via: reference` resolved-path hop columns (the check runs over the hops the resolution actually traverses, advancing by each hop's target kind; a `via: value` FK's hops past the first), `fk via: membership` `member_path` hop columns and `as_of`. (`lookup` reads are `LookupColumnSafety`'s. Membership element and member predicates and history-grain scoping are outside the population — those columns carry no class; a membership grain's owner keys are `MembershipOwnerWhereNotConstant`'s.) Always-on, full export included |
 | `OrdinalRefsSiblings` | `ordinal.partition_by` / `order_by` name sibling output columns of the same table |
-| `TimestampSourceAvailable` | Each `derived: timestamp`'s `source` and each `date_ref` instant shape's `source` is available on the table's grain: an instant-carrying structural column of the grain's table category (resolved through the reader's structural-temporal surface, not a private list), the grain's virtual interval-end column where the grain defines one, or a `prop__<name>` present on the grain's projectable surface (§ Timestamp source) |
+| `TimestampSourceAvailable` | Each `derived: timestamp`'s `source` and each `date_ref` instant shape's `source` is available on the table's grain: an instant-carrying structural column of the grain's table category (resolved through the reader's structural-temporal surface, not a private list), the grain's virtual interval-end column where the grain defines one, or a `prop__<name>` present on the grain's projectable surface; for a `derived: timestamp` also a history grain's `value` and a membership's `elem__<f>` (§ Timestamp source) |
 | `TemporalRenderRequiresAnchor` | Every explicitly-elected instant rendering — `derived: timestamp`'s `as`, the `scd_window` object form, or a `date_ref` instant or bound shape (each inherently a `date` election) — has a resolved effective anchor; naming the column when it does not ([`temporal-elections.md`](temporal-elections.md)) |
 | `ElapsedBoundIsSimTime` | `start_source` and `end_source` of a `derived: elapsed` are each a sim time or another column of a numeric type: an integer of any width, `FLOAT` / `DOUBLE` or `DECIMAL`, read as nanoseconds. Every other declared type is refused. Over a history grain `value` has the declared type of the one property its rows are of (the one the `other_where` entries leave at the start, the grain's at the end); over rows of no one property of the grain's kind it is text, and refused. A property whose records column a corrupt run dropped or renamed has no declared type: its rows are read as integers, and a text that is none is `NULL`. A date names a day, not an instant: measuring from it would invent a time of day and a zone, and would move with a rebase while the date does not; deliver it as a column and subtract in the exported data. The message names the bound's config path, the type and what to do |
 | `DateParseSourceColumn` | Each `derived: date_parse`'s and each `date_ref` parse shape's `from` resolves off the grain's projectable surface and carries a declared VARCHAR type (§ Derived columns); not `slice_only` |

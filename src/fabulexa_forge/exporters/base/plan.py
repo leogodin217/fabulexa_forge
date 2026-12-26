@@ -41,8 +41,8 @@ config.models (the `RenderElection` typed-election classes —
 `DateParseElection` / `InstantElection` / `DecimalElection` /
 `JsonKeysElection` — imported at runtime for the render-map form
 dispatch; TYPE_CHECKING only otherwise, except `KeySurface`),
-fabulexa_forge.anchor (TYPE_CHECKING only), and stdlib. Never imports
-exporters.dimensional.*, exporters.source.*, or exporters.streaming.*.
+fabulexa_forge.anchor, the mode-neutral instant_formats module, and stdlib. Never
+imports exporters.dimensional.*, exporters.source.*, or exporters.streaming.*.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Collection, Mapping
 
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import (
@@ -66,6 +66,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.sidecar import Sidecar
 
+from fabulexa_forge.anchor import rebase_hint, requires_anchor
 from fabulexa_forge.config.models import (
     DateParseElection,
     DecimalElection,
@@ -93,6 +94,13 @@ from fabulexa_forge.exporters.companion.dictionary import STRUCTURAL_DESCRIPTION
 from fabulexa_forge.exporters.election import (
     rendered_reference_type,
     resolve_election,
+)
+from fabulexa_forge.exporters.instant_formats import (
+    elected_instant,
+    is_marked_instant,
+    missing_format_line,
+    refuse_missing_formats,
+    render_step,
 )
 from fabulexa_forge.exporters.json_keys import kept_keys_by_property
 from fabulexa_forge.exporters.query_spec import TableKeys, build_carried_provenance
@@ -927,15 +935,17 @@ def _render_requires_anchor(value: "RenderElection") -> bool:
     """Whether an elected rendering is a temporal-family election requiring
     a resolved anchor: the bare shorthand or `instant` (both compile through
     the wallclock renderer); `decimal` / `json_keys` / `date_parse`
-    read no sim_time and carry no anchor requirement.
+    read no sim_time and carry no anchor requirement, nor does the raw count.
 
     Args:
         value: The parsed election value.
 
     Returns:
-        True for the bare shorthand form or `InstantElection`.
+        True for the bare shorthand form or `InstantElection`, except where
+        it names the raw count.
     """
-    return isinstance(value, str) or isinstance(value, InstantElection)
+    render = elected_instant(value)
+    return render is not None and requires_anchor(render)
 
 
 def _resolve_table_render(
@@ -989,10 +999,11 @@ def _resolve_table_render(
         _check_column_domain(key, valid_identities, omitted, table_name)
         _verify_render_election(key, value, col_types, table_name)
         if _render_requires_anchor(value) and anchor is None:
+            hint = rebase_hint(elected_instant(value) or "timestamp")
             raise TemporalRenderRequiresAnchor(
                 f"column '{key}': rendering '{value}' requires a resolved"
                 " anchor; this emit declares no runtime calendar and none"
-                " was supplied"
+                f" was supplied{hint}"
             )
         resolved.append((key, value))
     return tuple(resolved)
@@ -1020,6 +1031,43 @@ def _omitted_domain(
         if kind_column is not None:
             domain.add(kind_column)
     return frozenset(domain)
+
+
+def _unformatted_dates(
+    sidecar: "Sidecar",
+    table: str,
+    table_name: str,
+    column_renames: "Mapping[str, str]",
+    named: "Collection[str]",
+    render: "Mapping[str, RenderElection]",
+) -> list[str]:
+    """The refusal's lines for one table's marked instants the config names
+    and gives no format.
+
+    Base ships the raw layer, so a column the config leaves alone keeps its
+    raw count; one it renames or describes is a column the author chose.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        table: The kind's `records__<kind>` table.
+        table_name: Its output name.
+        column_renames: Column identity -> output name.
+        named: The identities the matched `rename` entry renames or describes.
+        render: The table's resolved elections.
+
+    Returns:
+        One line per such column, sidecar column order.
+    """
+    return [
+        missing_format_line(
+            [(table_name, column_renames.get(column.name, column.name))],
+            render_step(column.name, "timestamp", f"{table} under base.render"),
+        )
+        for column in sidecar.columns(table)
+        if column.name in named
+        and column.name not in render
+        and is_marked_instant(column)
+    ]
 
 
 def _resolve_specs(
@@ -1070,6 +1118,8 @@ def _resolve_specs(
         DecimalSourceIsDouble, InstantSourceIsBigint,
             JsonKeysSourceIsVarchar: A typed election's key does not
             resolve to its required declared source type.
+        InstantFormatMissing: A rename entry renames or describes a column the
+            sidecar marks an instant, and no `render` entry elects it.
         RenderKeyResolves: A `render` key is outside its value form's key
             domain — the bare shorthand against the records category's
             instant-carrying structural columns, a typed election against
@@ -1089,6 +1139,7 @@ def _resolve_specs(
         for render_entry_decl in render:
             render_by_table[render_entry_decl.table] = render_entry_decl
 
+    unformatted: list[str] = []
     matched_tables: set[str] = set()
     matched_render_tables: set[str] = set()
     specs: list[BaseTableSpec] = []
@@ -1159,6 +1210,14 @@ def _resolve_specs(
             anchor,
             col_types,
         )
+        unformatted += _unformatted_dates(
+            sidecar,
+            table,
+            name,
+            column_renames,
+            {**(rename_columns or {}), **(descriptions or {})},
+            dict(render_pairs),
+        )
         provenance = build_carried_provenance(
             table,
             (
@@ -1205,6 +1264,7 @@ def _resolve_specs(
                     " is not a records kind base emits"
                 )
 
+    refuse_missing_formats(unformatted, dated=anchor is not None)
     return tuple(specs)
 
 

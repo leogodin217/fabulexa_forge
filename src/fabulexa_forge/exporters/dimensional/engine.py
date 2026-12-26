@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
     from pathlib import Path
 
-    from fabulexa_forge.anchor import EffectiveAnchor
+    from fabulexa_forge.anchor import EffectiveAnchor, TemporalRender
     from fabulexa_forge.config.models import (
         ColumnDecl,
         ExportConfig,
@@ -57,7 +57,11 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
 
-from fabulexa_forge.config.models import DimensionalConfig, scd_window_bound
+from fabulexa_forge.config.models import (
+    DimensionalConfig,
+    scd_window_bound,
+    scd_window_render,
+)
 from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
 from fabulexa_forge.derivations.guard import branch_slice_at
 from fabulexa_forge.derivations.properties import read_history_value
@@ -106,6 +110,7 @@ from fabulexa_forge.exporters.dimensional.scd import (
 from fabulexa_forge.exporters.dimensional.shapes import dimensional_shape
 from fabulexa_forge.exporters.dimensional.validation import (
     TableResolution,
+    check_instant_formats,
     resolve_table,
 )
 from fabulexa_forge.exporters.dimensional.windowing import (
@@ -126,6 +131,7 @@ from fabulexa_forge.exporters.history_notice import (
     unreadable_at_condition,
 )
 from fabulexa_forge.exporters.horizon import compose_window_delta_sql
+from fabulexa_forge.exporters.instant_formats import counted_instants
 from fabulexa_forge.exporters.json_keys import emit_unseen_json_keys
 from fabulexa_forge.exporters.output_target import (
     fresh_output_target,
@@ -699,6 +705,29 @@ def _table_computed_docs(
     return docs
 
 
+def _table_counted_instants(table_decl: "TableDecl") -> "dict[str, TemporalRender]":
+    """The table's columns that carry an instant as a whole number by election:
+    a `derived: timestamp`, a `scd_window` or a `lookup` with `as`.
+
+    Args:
+        table_decl: The output table declaration.
+
+    Returns:
+        Output column -> its epoch format or the raw count.
+    """
+    formats: list[tuple[str, TemporalRender | None]] = []
+    for col_decl in table_decl.columns:
+        if col_decl.lookup is not None:
+            formats.append((col_decl.name, col_decl.lookup.as_))
+        elif col_decl.derived is not None:
+            derived = col_decl.derived
+            if derived.timestamp is not None:
+                formats.append((col_decl.name, derived.timestamp.as_))
+            elif derived.scd_window is not None:
+                formats.append((col_decl.name, scd_window_render(derived.scd_window)))
+    return counted_instants(formats)
+
+
 def build_query_specs(
     emit: "Emit",
     config: DimensionalConfig,
@@ -1035,7 +1064,9 @@ def _compile_tables(
 ) -> "list[_CompiledTable]":
     """The full-export compile: each selected table's resolution, spec and sites.
 
-    Per selected declaration, in declaration order: `resolve_table` (every
+    First every column that ships a marked instant without a format is refused
+    at once (`check_instant_formats`). Then per selected declaration, in
+    declaration order: `resolve_table` (every
     business rule; on a marked bundle the absent-column notices); an omitted
     table compiles to nothing; any other compiles its resolved declaration
     (`build_grain_sql`), narrowed by `matching_no_row_sql` when its predicate
@@ -1067,9 +1098,11 @@ def _compile_tables(
         One _CompiledTable per compiled table, declaration order.
     """
     sidecar = emit.sidecar
+    selected = _selected_table_decls(config, tables)
+    check_instant_formats(selected, sidecar, anchor)
     wrap = partial(apply_base_relations, base_relations=base_relations)
     compiled: list[_CompiledTable] = []
-    for configured in _selected_table_decls(config, tables):
+    for configured in selected:
         resolution = resolve_table(
             configured,
             config,
@@ -1107,6 +1140,7 @@ def _compile_tables(
             author_table_description=table_decl.description,
             window_bounds=_table_window_bounds(table_decl),
             computed_docs=_table_computed_docs(table_decl, config),
+            counted_instants=_table_counted_instants(table_decl),
         )
         sites = _unrenderable_fk_sites(
             resolution, sidecar, anchor, fork_path, config, election

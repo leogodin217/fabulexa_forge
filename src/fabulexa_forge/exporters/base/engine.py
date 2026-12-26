@@ -77,6 +77,7 @@ from fabulexa_forge.exporters.history_notice import (
     UncastableSite,
     report_uncastable_history_values,
 )
+from fabulexa_forge.exporters.instant_formats import counted_instants
 from fabulexa_forge.exporters.json_keys import (
     emit_unseen_json_keys,
     render_map_reads,
@@ -303,6 +304,10 @@ def build_base_query_specs(
                 author_descriptions=table_spec.author_descriptions,
                 author_table_description=table_spec.description,
                 references=references[table_spec.table_name],
+                counted_instants=counted_instants(
+                    (table_spec.column_renames.get(source, source), election)
+                    for source, election in table_spec.render
+                ),
             )
         )
     report_unrenderable_references(emit, sites, notice_sink)

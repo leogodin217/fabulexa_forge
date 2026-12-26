@@ -46,6 +46,7 @@ from fabulexa_forge.exporters.init_annotations import (
     render_lines,
     scenario_comment_lines,
 )
+from fabulexa_forge.exporters.instant_formats import SOURCE_FORMAT
 from fabulexa_forge.exporters.keys_init import propose_key_election, render_keys_block
 from fabulexa_forge.exporters.slice_only import is_slice_only
 from fabulexa_forge.exporters.source.plan import default_column_names
@@ -402,7 +403,7 @@ def _state_render_lines(sidecar: Sidecar, kind: str) -> list[str]:
             and not is_slice_only(sidecar, kind, col.name)
         ],
         f"{_ENTRY_INDENT}  ",
-        dated=True,
+        form=SOURCE_FORMAT,
     )
 
 
@@ -450,7 +451,7 @@ def _junction_stub(sidecar: Sidecar, owner: str, prop: str) -> list[str]:
             render_lines(
                 [(col.name, col) for col in table.columns],
                 f"{_ENTRY_INDENT}  ",
-                dated=True,
+                form=SOURCE_FORMAT,
             ),
             _ENTRY_INDENT,
         ),
@@ -630,7 +631,7 @@ def generate_source_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
        to an earlier active proposal's (an engine kind whose short name
        equals a type's) is written commented under the collision note; on a
        kind with columns the sidecar marks `time`, a `render:` electing each
-       instant `timestamp` and offering each length of time commented;
+       instant `epoch_seconds` and offering each length of time commented;
     2. one commented junction stub per collection: owners in the order of
        1, each owner's collections in registry order
        (`TypeEntry.collections` / `EngineKindEntry.collections`), each located

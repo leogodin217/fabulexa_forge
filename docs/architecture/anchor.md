@@ -158,8 +158,8 @@ the producer's stance on author-supplied wallclock instants.
 `render_anchor_temporal_expr(anchor, qualified_source, out_name, render)` is the
 one SQL renderer every wallclock mode shares. It represents the resolved instant
 in an author-elected temporal type — `timestamp` (the default: a naive local
-wall-clock DuckDB `TIMESTAMP` in `anchor.timezone`), `date`, `time`, or
-`timestamptz` — or, when `anchor` is `None` and `render` is the default
+wall-clock DuckDB `TIMESTAMP` in `anchor.timezone`), `date`, `time`,
+`timestamptz`, epoch time or the raw count ([`date-formats.md`](date-formats.md)) — or, when `anchor` is `None` and `render` is the default
 `timestamp`, emits the raw `sim_time` `BIGINT` column unchanged. `date` and
 `time` are pure projections of the same `timestamp` rendering; `timestamptz`
 renders the absolute instant. Every mode's election renders through this one

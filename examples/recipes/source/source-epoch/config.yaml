@@ -1,0 +1,38 @@
+# Recipe: source-epoch
+# ============================================================
+# Epoch time: many applications keep a date as a whole number counted from
+# 1970-01-01 00:00 UTC, not as a timestamp. `{instant: epoch_seconds}` ships an
+# invoice's due date that way: `1705968000` is 2024-01-23 00:00:00 UTC, which
+# `to_timestamp(due_on)` turns back into a date.
+#
+# The unit is in the name: `epoch_seconds`, `epoch_milliseconds` (JavaScript,
+# Java) or `epoch_microseconds`. The number is rounded down to it, has no time
+# zone, and is negative before 1970. The README says what each column counts.
+#
+# A date in this data is held as nanoseconds from the start of the data, which
+# is not epoch time. `{instant: nanoseconds_from_start}` ships that count as it
+# is, for whoever wants it. The other formats are `timestamp`, `date`, `time`
+# and `timestamptz`. Where the sidecar marks a column `time: instant`, one of
+# them must be named or the export is refused; this world's sidecar has no such
+# mark, so here the author says that these columns are dates.
+#
+# The same names stand on a stream (`render: {due_on: {instant: ...}}`), in a
+# warehouse (`derived: {timestamp: {source: prop__due_on, as: ...}}`) and, bare,
+# on a table's own times (`created_sim_time: epoch_seconds`).
+#
+# Fixture world (`world: billing` in expect.yaml):
+#   i001 raised day 1, due day 22 at the end; i002 raised day 2, due day 16
+# (day 1 is 2024-01-02, the anchor 2024-01-01T00:00:00Z.)
+
+title: "Billing: invoices with their dates in epoch time"
+mode: source
+
+source:
+  tables:
+    - name: invoices
+      kind: invoice
+      columns: [created_sim_time, prop__issued_on, prop__due_on]
+      render:
+        created_sim_time: epoch_seconds
+        prop__issued_on: {instant: epoch_milliseconds}
+        prop__due_on: {instant: epoch_seconds}

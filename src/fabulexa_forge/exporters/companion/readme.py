@@ -16,6 +16,7 @@ import re
 from typing import TYPE_CHECKING
 
 from fabulexa_forge.exporters.companion.dictionary import (
+    is_epoch_doc,
     is_raw_time,
     resolve_column_doc,
     resolve_column_enum_options,
@@ -25,6 +26,7 @@ from fabulexa_forge.exporters.companion.dictionary import (
 )
 from fabulexa_forge.exporters.companion.reading_guide import (
     COMPARE_AS_TEXT,
+    EPOCH_COUNT,
     FORM_LABELS,
     HOW_TO_READ_HEADING,
     INDEX_COLUMNS,
@@ -37,6 +39,7 @@ from fabulexa_forge.exporters.companion.reading_guide import (
     OVERVIEW_HEADING,
     POINTS_AT,
     PRIMARY_KEY,
+    RAW_COUNT_UNIT,
     TABLES_HEADING,
     UNIQUE,
     VALUES,
@@ -223,7 +226,7 @@ def _value_texts(
 
 
 _TIME_UNITS: Mapping[str, str] = {
-    "instant": "a moment, in nanoseconds from the start of the data",
+    "instant": f"a moment, in {RAW_COUNT_UNIT}",
     "duration": "a length of time, in nanoseconds",
 }
 """What stands in place of the unit on a column the emit marks `time`."""
@@ -232,13 +235,15 @@ _TIME_UNITS: Mapping[str, str] = {
 def _doc_texts(column_doc: ColumnDoc | None) -> list[str]:
     """A column's description and its `[unit]`, each when it has one. A marked
     time says what its nanoseconds measure; an unmarked `ns` stays `[ns]`,
-    since nothing says which it is."""
+    since nothing says which it is. An epoch time says where it counts from."""
     if column_doc is None:
         return []
     description = _one_line(column_doc.description or "")
     texts = [description] if description else []
     if column_doc.unit:
         unit = _TIME_UNITS.get(column_doc.time or "", column_doc.unit)
+        if is_epoch_doc(column_doc):
+            unit = f"a moment, in {EPOCH_COUNT.format(unit=column_doc.unit)}"
         texts.append(f"[{unit}]")
     return texts
 

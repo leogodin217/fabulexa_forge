@@ -66,7 +66,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.exporters.selection_spine import TypedPredicate
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
-    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
+    from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
 from fabulexa_forge.config.models import (
     DateParseElection,
@@ -99,6 +99,16 @@ from fabulexa_forge.errors import (
     SourceWhereNotConstant,
 )
 from fabulexa_forge.exporters.election import rendered_reference_type
+from fabulexa_forge.exporters.instant_formats import (
+    RAW_NANOSECOND_INSTANT,
+    SOURCE_FORMAT,
+    elected_instant,
+    is_marked_instant,
+    missing_format_line,
+    refuse_missing_formats,
+    render_step,
+    suggested_format,
+)
 from fabulexa_forge.exporters.json_keys import kept_keys_by_property
 from fabulexa_forge.exporters.partial_elections import (
     check_partial_source_not_reference,
@@ -111,11 +121,6 @@ from fabulexa_forge.exporters.query_spec import (
     KindValueEntry,
     TableKeys,
     build_carried_provenance,
-)
-from fabulexa_forge.exporters.raw_instants import (
-    RAW_NANOSECOND_INSTANT,
-    is_marked_instant,
-    raw_instant_notice,
 )
 from fabulexa_forge.exporters.reserved_names import (
     RESERVED_PRESENTATION_COLUMN_NAME,
@@ -3484,43 +3489,6 @@ _INSTANT_ENGINE_WRITTEN = "lifecycle_entered"
 older than the `time` mark."""
 
 
-def _declared_instants(
-    sidecar: "Sidecar", source: SourceEventSourcePlan
-) -> "dict[str, ColumnSpec]":
-    """The properties of an events source's item the sidecar declares instants.
-
-    Never read from the unit: a column with `unit: ns` and no `time` may hold
-    either, and an author told to read a length of time as a date is misled. A
-    marked column a corrupt run retyped keeps its mark and takes no `instant`
-    election, so it is left out.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        source: The resolved source.
-
-    Returns:
-        Bare name -> its column, for each `prop__` column (a membership
-        source's `elem__`) that is a BIGINT with `time: instant`, or has no
-        `time` and `engine_written: lifecycle_entered`.
-    """
-    if source.property is None:
-        prefix = _PROP_PREFIX
-        columns = sidecar.columns(f"{RECORDS_TABLE_PREFIX}{source.kind}")
-    else:
-        prefix = _ELEM_PREFIX
-        columns = sidecar.membership_table(source.kind, source.property).columns
-    return {
-        column.name[len(prefix) :]: column
-        for column in columns
-        if column.name.startswith(prefix)
-        and (
-            column.engine_written == _INSTANT_ENGINE_WRITTEN
-            if column.time is None
-            else is_marked_instant(column)
-        )
-    }
-
-
 def _notify_raw_instants(
     sidecar: "Sidecar",
     log_name: str,
@@ -3530,12 +3498,13 @@ def _notify_raw_instants(
     notice_sink: "NoticeSink",
 ) -> None:
     """One `instant-written-as-nanoseconds` notice per (source, audited
-    property) the sidecar declares an instant and no election renders, so its
-    `changes` entries are raw nanoseconds since the tape began. The notice
-    names the setting to add: on the source when no declared table publishes
-    the property, else on each table that does (a source's election beside a
-    silent table is refused). A marked instant a table publishes too is
-    `_notify_raw_table_instants`' one line, so it gets none here.
+    property) an emit older than the `time` mark declares an instant
+    (`_INSTANT_ENGINE_WRITTEN`) and no election renders, so its `changes`
+    entries are raw nanoseconds since the tape began. The notice names the
+    setting to add: on the source when no declared table publishes the
+    property, else on each table that does (a source's election beside a silent
+    table is refused). A marked instant is refused instead
+    (`_require_instant_formats`).
 
     Args:
         sidecar: The open emit's sidecar.
@@ -3547,22 +3516,28 @@ def _notify_raw_instants(
     """
     by_membership = _group_tables_by_membership(tables)
     for source, label in zip(sources, labels, strict=True):
-        instants = _declared_instants(sidecar, source)
+        if source.property is not None:
+            continue
+        instants = {
+            column.name[len(_PROP_PREFIX) :]
+            for column in sidecar.columns(f"{RECORDS_TABLE_PREFIX}{source.kind}")
+            if column.name.startswith(_PROP_PREFIX)
+            and column.time is None
+            and column.engine_written == _INSTANT_ENGINE_WRITTEN
+        }
         rendered = {bare for bare, _election in source.render}
         for bare, _output in source.audited_properties:
             if bare in rendered or bare not in instants:
                 continue
             publishing = [
                 table.name
-                for table in by_membership.get((source.kind, source.property), [])
+                for table in by_membership.get((source.kind, None), [])
                 if any(name == bare for name, _e in _table_emitted_properties(table))
             ]
-            if publishing and is_marked_instant(instants[bare]):
-                continue
             if publishing:
                 names = " and ".join(f"'{name}'" for name in publishing)
                 remedy = (
-                    f"add render: {{{instants[bare].name}: {{instant: timestamp}}}}"
+                    f"add render: {{{_PROP_PREFIX}{bare}: {{instant: timestamp}}}}"
                     f" to table {names}"
                 )
             else:
@@ -3571,8 +3546,7 @@ def _notify_raw_instants(
                 Notice(
                     code=RAW_NANOSECOND_INSTANT,
                     message=(
-                        f"events '{log_name}', {label} (kind"
-                        f" '{_membership_label(source.kind, source.property)}'):"
+                        f"events '{log_name}', {label} (kind '{source.kind}'):"
                         f" property '{bare}' is an instant and no render elects"
                         " it, so its changes entries are raw nanoseconds since"
                         f" the tape began; {remedy}"
@@ -3581,66 +3555,129 @@ def _notify_raw_instants(
             )
 
 
-def _notify_raw_table_instants(
+@dataclass(frozen=True)
+class _LogParties:
+    """What `_require_instant_formats` reads of an event log."""
+
+    name: str
+    """The log's output table name."""
+    sources: "tuple[SourceEventSourcePlan, ...]"
+    """The resolved sources."""
+    labels: tuple[str, ...]
+    """Each source's message label, `sources` order."""
+    declared: "tuple[tuple[tuple[str, SourceRenderElection], ...], ...]"
+    """Each source's own declared `render` entries, `sources` order."""
+
+
+def _marked_properties(
+    sidecar: "Sidecar", kind: str, property_name: str | None
+) -> "tuple[str, ...]":
+    """The bare names of a `(kind, property)` membership's marked instants.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The records or owner kind.
+        property_name: The collection property, or None for the kind's records.
+
+    Returns:
+        The names, sidecar column order.
+    """
+    if property_name is None:
+        prefix = _PROP_PREFIX
+        columns = sidecar.columns(f"{RECORDS_TABLE_PREFIX}{kind}")
+    else:
+        prefix = _ELEM_PREFIX
+        columns = sidecar.membership_table(kind, property_name).columns
+    return tuple(
+        column.name[len(prefix) :]
+        for column in columns
+        if column.name.startswith(prefix) and is_marked_instant(column)
+    )
+
+
+def _require_instant_formats(
     sidecar: "Sidecar",
     tables: "tuple[_DeclaredTable, ...]",
-    events: "SourceEventLogPlan | None",
-    notice_sink: "NoticeSink",
+    log: _LogParties | None,
 ) -> None:
-    """One `instant-written-as-nanoseconds` notice per property the sidecar
-    marks an instant and some declared table carries with no `render` entry.
+    """Enforce InstantFormatMissing over every table and the log at once.
 
-    One line per property, in the order the tables first carry it, naming every
-    such table and the log when it audits the property: a log renders a property
-    as its tables do, so one setting on those tables mends every place.
+    One line per property, over every table that carries it with no `render`
+    entry and the log when it audits it: a log renders a property as its tables
+    do, so one setting on those tables mends every place. A property no table
+    carries silently gets one line per source that audits it, when no table and
+    no source elects it. Runs before the log's agreement gate, which would
+    refuse an electing table beside a silent one alone; the line then proposes
+    the format the other has, or its election of another kind as it stands.
 
     Args:
         sidecar: The open emit's sidecar.
         tables: The plan's resolved declared tables.
-        events: The plan's event log, or None.
-        notice_sink: Receiver for the notices.
+        log: The event log's parties, or None.
+
+    Raises:
+        InstantFormatMissing: Some marked instant ships without a format.
     """
-    places: dict[tuple[str, str | None, str], list[tuple[str, str]]] = {}
-    for table in tables:
-        kind, property_name = _table_membership_key(table)
-        bundle_table = (
-            f"{RECORDS_TABLE_PREFIX}{kind}"
-            if isinstance(table, SourceStateTablePlan)
-            else table.source_table
-        )
-        marked = {
-            column.name
-            for column in sidecar.columns(bundle_table)
-            if is_marked_instant(column)
-        }
-        for source_column, output in table.columns:
-            if source_column in marked - dict(table.render).keys():
-                places.setdefault((kind, property_name, source_column), []).append(
-                    (table.name, output)
+    audited = {} if log is None else _log_rendered_properties(log.sources)
+    by_membership = _group_tables_by_membership(tables)
+    memberships = dict.fromkeys((*by_membership, *audited))
+    lines: list[str] = []
+    for kind, property_name in memberships:
+        carrying = by_membership.get((kind, property_name), [])
+        of_log = (
+            []
+            if log is None
+            else [
+                (source, label, dict(declared))
+                for source, label, declared in zip(
+                    log.sources, log.labels, log.declared, strict=True
                 )
-    audited = {} if events is None else _log_rendered_properties(events.sources)
-    for (kind, property_name, source_column), carrying in places.items():
-        prefix = _PROP_PREFIX if property_name is None else _ELEM_PREFIX
-        logged = source_column[len(prefix) :] in audited.get((kind, property_name), ())
-        names = " and ".join(f"'{table_name}'" for table_name, _output in carrying)
-        notice_sink(
-            raw_instant_notice(
-                " and ".join(
-                    f"table '{table_name}' column '{output}'"
-                    for table_name, output in carrying
-                ),
-                source_column,
-                "no render elects it",
-                f"add render: {{{source_column}: {{instant: timestamp}}}}"
-                f" to table {names}",
-                dated=True,
-                also=(
-                    f", in the changes entries of events '{events.name}' too"
-                    if events is not None and logged
-                    else ""
-                ),
-            )
+                if (source.kind, source.property) == (kind, property_name)
+            ]
         )
+        prefix = _PROP_PREFIX if property_name is None else _ELEM_PREFIX
+        for bare in _marked_properties(sidecar, kind, property_name):
+            column = f"{prefix}{bare}"
+            emitting = [
+                (table, dict(table.columns)[column], dict(table.render).get(column))
+                for table in carrying
+                if column in dict(table.columns)
+            ]
+            elections = [
+                *(election for _table, _out, election in emitting),
+                *(declared.get(bare) for _source, _label, declared in of_log),
+            ]
+            form = suggested_format(elections, SOURCE_FORMAT)
+            logged = bare in audited.get((kind, property_name), ())
+            silent = [(table.name, out) for table, out, e in emitting if e is None]
+            if silent:
+                also = (
+                    f", in the changes entries of events '{log.name}' too"
+                    if log is not None and logged
+                    else ""
+                )
+                owner = " and ".join(f"table '{name}'" for name, _out in silent)
+                taken = next(filter(None, elections), None)
+                remedy = (
+                    f"give {column} in the render of {owner} the entry it has"
+                    " elsewhere in this config, since a log takes one rendering per"
+                    " property"
+                    if logged and taken is not None and elected_instant(taken) is None
+                    else render_step(column, form, owner)
+                )
+                lines.append(missing_format_line(silent, remedy, also))
+            elif logged and log is not None and not any(elections):
+                lines += [
+                    f"events '{log.name}' property '{bare}': "
+                    + render_step(
+                        bare,
+                        form,
+                        f"{label} (kind '{_membership_label(kind, property_name)}')",
+                    )
+                    for source, label, _declared in of_log
+                    if bare in dict(source.audited_properties)
+                ]
+    refuse_missing_formats(lines, dated=True)
 
 
 def _resolve_log_item_id_type(
@@ -3744,6 +3781,8 @@ def _build_event_log_plan(
         SourceItemTypeCollision: Two sources illegally share a resolved
             item-type, or a resolved item-type collides with a kind's
             rendered name.
+        InstantFormatMissing: A table or the log ships a marked instant without
+            a format.
         RenderKeyResolves: `decl.render` names a key other than
             `event_sim_time`, or a source's `render` entry is outside its
             domain (`_resolve_event_source_render`).
@@ -3774,6 +3813,11 @@ def _build_event_log_plan(
         )
     )
     sources = tuple(source for source, _declared in built)
+    _require_instant_formats(
+        sidecar,
+        tables,
+        _LogParties(decl.name, sources, labels, tuple(entries for _, entries in built)),
+    )
     _check_events_source_overlap(sources, zone)
     _check_item_type_distinctness(sources, known_kinds, kind_labels)
     election_map = _resolve_election_kind_conflicts(
@@ -4016,6 +4060,8 @@ def build_source_plan(
         SourceItemTypeCollision: two events sources illegally share a
             resolved item-type, or a resolved item-type collides with a
             kind's rendered name.
+        InstantFormatMissing: a table or the log ships a column the sidecar
+            marks an instant with no election; every such one at once.
         SourceNameCollision: duplicate output table or column names, or a
             source's resolved `changes` keys collide.
         ElectionKindConflict: two declared tables of one `(kind, property)`
@@ -4067,10 +4113,11 @@ def build_source_plan(
             tables_t,
             str(anchor.timezone),
         )
+    else:
+        _require_instant_formats(sidecar, tables_t, None)
 
     _check_output_collisions(tables_t, events_plan)
     _check_output_reserved_names(tables_t, events_plan)
-    _notify_raw_table_instants(sidecar, tables_t, events_plan, notices)
 
     return SourcePlan(
         sidecar=sidecar,

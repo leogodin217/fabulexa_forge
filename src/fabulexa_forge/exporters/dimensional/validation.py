@@ -44,9 +44,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
 
-    from fabulexa_forge.anchor import EffectiveAnchor
+    from fabulexa_forge.anchor import EffectiveAnchor, TemporalRender
     from fabulexa_forge.config.models import (
         ColumnDecl,
         DimensionalConfig,
@@ -57,9 +57,15 @@ if TYPE_CHECKING:
     )
     from fabulexa_forge.exporters.election import Election
     from fabulexa_forge.notices import Notice, NoticeSink
-    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
+    from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
 from fabulexa_forge._sql import is_numeric_type
+from fabulexa_forge.anchor import (
+    RAW_COUNT,
+    REBASE_STEP,
+    rebase_hint,
+    requires_anchor,
+)
 from fabulexa_forge.config.models import (
     DurationElection,
     ScdWindowSpec,
@@ -71,6 +77,7 @@ from fabulexa_forge.errors import (
     DecimalSourceIsDouble,
     ElectionDimKeyDisagrees,
     ExportError,
+    InstantSourceIsBigint,
     JsonKeepOnHistoryGrain,
     JsonKeysSourceIsVarchar,
     MembershipOwnerWhereNotConstant,
@@ -108,13 +115,14 @@ from fabulexa_forge.exporters.dimensional.populations import (
 )
 from fabulexa_forge.exporters.dimensional.scd import projected_tracked_props
 from fabulexa_forge.exporters.election import check_surface_declared, resolve_election
+from fabulexa_forge.exporters.instant_formats import (
+    is_marked_instant,
+    missing_format_line,
+    refuse_missing_formats,
+)
 from fabulexa_forge.exporters.partial_elections import (
     check_partial_source_type,
     partial_source_error,
-)
-from fabulexa_forge.exporters.raw_instants import (
-    is_marked_instant,
-    raw_instant_notice,
 )
 from fabulexa_forge.exporters.reserved_names import (
     RESERVED_PRESENTATION_COLUMN_NAME,
@@ -419,9 +427,11 @@ def check_timestamp_source_available(
     The source under test is `derived.timestamp.source` when set, else
     `date_ref.source` when the instant shape is set, else the rule does not
     apply. The accepted timestamp sources per grain are the structural
-    columns only (`_TIMESTAMP_SOURCES_BY_GRAIN`) plus any `prop__<t>` source
-    present on the grain surface. `created_by_sim_time` is no longer
-    accepted — it cannot occur in a sanitised emit, so it now fails like any
+    columns (`_TIMESTAMP_SOURCES_BY_GRAIN`) and any `prop__<t>` source
+    present on the grain surface; for a `derived: timestamp` also a history
+    grain's `value` and a membership's `elem__<f>`
+    (`check_timestamp_payload_source` holds their type). `created_by_sim_time` is no
+    longer accepted — it cannot occur in a sanitised emit, so it now fails like any
     unavailable source.
 
     Args:
@@ -449,6 +459,13 @@ def check_timestamp_source_available(
     if ts_source in grain_fixed:
         return
 
+    if (
+        col_decl.derived is not None
+        and ts_source in surface
+        and _is_payload_off_records(ts_source, source)
+    ):
+        return
+
     # A prop__<t> source: must exist on the grain surface (like ProjectionColumnExists)
     if ts_source.startswith("prop__"):
         if ts_source in surface:
@@ -464,6 +481,52 @@ def check_timestamp_source_available(
         f"timestamp source '{ts_source}' is not available on grain"
         f" '{grain}' for '{table_decl.name}.{col_decl.name}'"
     )
+
+
+def _is_payload_off_records(column: str, source: "SourceDecl") -> bool:
+    """Whether a grain-surface column is a history grain's `value` or a
+    membership's `elem__<f>`: payload that is no `prop__` column."""
+    if source.grain == "membership":
+        return column.startswith("elem__")
+    return column == "value" and source.grain in ("history_point", "history_interval")
+
+
+def check_timestamp_payload_source(
+    col_decl: "ColumnDecl",
+    table_decl: "TableDecl",
+    source_table_name: str,
+    sidecar: "Sidecar",
+) -> None:
+    """Enforce InstantSourceIsBigint: a `derived: timestamp` over a history
+    grain's `value` or a membership's field reads a BIGINT.
+
+    A `value` whose property a corrupt run dropped has no type and is read as
+    BIGINT (`is_untyped_history_value`).
+
+    Args:
+        col_decl: The column declaration.
+        table_decl: The output table declaration.
+        source_table_name: The resolved DuckDB source table name.
+        sidecar: The open emit's sidecar.
+
+    Raises:
+        InstantSourceIsBigint: The source's declared type is another.
+    """
+    if col_decl.derived is None or col_decl.derived.timestamp is None:
+        return
+    column = col_decl.derived.timestamp.source
+    if not _is_payload_off_records(column, table_decl.source):
+        return
+    if is_untyped_history_value(table_decl.source, sidecar, column):
+        return
+    sql_type = _resolve_grain_source_type(
+        column, table_decl, source_table_name, sidecar
+    )
+    if sql_type != "BIGINT":
+        raise InstantSourceIsBigint(
+            f"timestamp column '{col_decl.name}' on '{table_decl.name}': instant"
+            f" rendering requires a BIGINT sim-time source (got {sql_type})"
+        )
 
 
 def check_date_ref_window_bound_on_scd2(
@@ -507,9 +570,9 @@ def check_temporal_render_requires_anchor(
     """Enforce TemporalRenderRequiresAnchor: an explicit election needs an anchor.
 
     Covers `derived: timestamp` with `as` set (the mode-definitional default
-    `timestamp` rendering, absence detection, is exempt), the `scd_window`
-    object form (always an explicit election — the object form exists to
-    elect), and a `date_ref` instant or bound shape (each always an explicit
+    `timestamp` rendering, absence detection, is exempt), a `lookup` with `as`,
+    the `scd_window` object form (always an explicit election — the object form
+    exists to elect), and a `date_ref` instant or bound shape (each always an explicit
     `date` election). `elapsed: interval`, `date_parse`, and a `date_ref`
     parse shape are exempt: a duration is a physical delta and a parse reads
     no sim_time (§ Anchor requirement).
@@ -525,7 +588,7 @@ def check_temporal_render_requires_anchor(
     if anchor is not None:
         return
 
-    render: str | None = None
+    render: TemporalRender | None = None
     if col_decl.date_ref is not None and (
         col_decl.date_ref.source is not None or col_decl.date_ref.scd_window is not None
     ):
@@ -536,12 +599,14 @@ def check_temporal_render_requires_anchor(
             render = derived.timestamp.as_
         elif isinstance(derived.scd_window, ScdWindowSpec):
             render = derived.scd_window.as_
+    elif col_decl.lookup is not None:
+        render = col_decl.lookup.as_
 
-    if render is not None:
+    if render is not None and requires_anchor(render):
         raise TemporalRenderRequiresAnchor(
             f"column '{col_decl.name}': temporal rendering '{render}' requires"
             " a resolved anchor; this emit declares no runtime calendar and"
-            " none was supplied"
+            f" none was supplied{rebase_hint(render)}"
         )
 
 
@@ -2196,105 +2261,103 @@ def _deliver_absence_notices(
 
 
 def _carried_instant(
-    col_decl: "ColumnDecl",
-    source: "SourceDecl",
-    source_table_name: str,
-    sidecar: "Sidecar",
-) -> "tuple[str, ColumnSpec] | None":
+    col_decl: "ColumnDecl", source: "SourceDecl", sidecar: "Sidecar"
+) -> str | None:
     """The marked instant one output column carries as it is.
+
+    Never raises: a source the bundle lacks is another rule's to refuse.
 
     Args:
         col_decl: The output column declaration.
         source: The table's grain source.
-        source_table_name: The resolved DuckDB source table name.
         sidecar: The open emit's sidecar.
 
     Returns:
-        (the kind that owns it, its bundle column) for a `from`, `correlation`
-        or `lookup` of a column the sidecar marks an instant, a history grain's
-        `value` standing for its property's column; None otherwise, a kind
-        without a records table included (the compile refuses it).
+        The name the config reads it by, for a `from`, a `correlation`, a
+        `lookup` without a format or a `derived: timestamp` of a column the
+        sidecar marks an instant, a history grain's `value` standing for its
+        property's column; None otherwise.
     """
-    kind, table = source.kind, source_table_name
-    column = col_decl.from_ or col_decl.correlation
+    on_history = source.grain in ("history_point", "history_interval")
+    timestamp = None if col_decl.derived is None else col_decl.derived.timestamp
+    name = col_decl.from_ or col_decl.correlation
+    if timestamp is not None:
+        name = timestamp.source
     if col_decl.lookup is not None:
+        if col_decl.lookup.as_ is not None:
+            return None
         kind, column = lookup_terminal(col_decl, source.kind)
-        table = f"{RECORDS_TABLE_PREFIX}{kind}"
-    elif column == "value" and source.grain in ("history_point", "history_interval"):
-        column = f"{PROP_PREFIX}{source.property}"
-        table = f"{RECORDS_TABLE_PREFIX}{kind}"
-    for table_spec in sidecar.tables():
-        if table_spec.name != table:
-            continue
-        for spec in table_spec.columns:
-            if spec.name == column and is_marked_instant(spec):
-                return kind, spec
-    return None
+        name = column
+    elif on_history and name == "value":
+        kind, column = source.kind, f"{PROP_PREFIX}{source.property}"
+    elif name is None or on_history or source.grain == "journey":
+        return None
+    else:
+        grain_table = _grain_bundle_table(source, sidecar)
+        columns = () if grain_table is None else grain_table.columns
+        marked = any(c.name == name and is_marked_instant(c) for c in columns)
+        return name if marked else None
+    try:
+        columns = sidecar.table(f"{RECORDS_TABLE_PREFIX}{kind}").columns
+    except TableNotFoundError:
+        return None
+    marked = any(c.name == column and is_marked_instant(c) for c in columns)
+    return name if marked else None
 
 
-def _notify_raw_instants(
-    table_decl: "TableDecl",
-    source_table_name: str,
+def check_instant_formats(
+    tables: "Iterable[TableDecl]",
     sidecar: "Sidecar",
     anchor: "EffectiveAnchor | None",
-    notice_sink: "NoticeSink",
 ) -> None:
-    """One `instant-written-as-nanoseconds` notice per output column that ships
-    a marked instant as its nanoseconds.
+    """Enforce InstantFormatMissing over a whole config, before its other rules.
 
-    A `derived: timestamp` takes a records grain's own property alone, so for
-    a looked-up property and a history grain's `value` the notice names the
-    table that can show it, and for a membership's field the source mode. A
-    `derived: timestamp` that elects no form is raw where no anchor resolves:
-    then only the start date is missing.
+    Every column that ships a marked instant as it is, in one refusal. A
+    `derived: timestamp` names its format, so it is refused only without an
+    anchor, where it would fall back to the raw integer.
 
     Args:
-        table_decl: The declaration, as resolved over this bundle.
-        source_table_name: The resolved DuckDB source table name.
+        tables: The declarations to check.
         sidecar: The open emit's sidecar.
         anchor: The resolved EffectiveAnchor, or None.
-        notice_sink: Receiver for the notices.
+
+    Raises:
+        InstantFormatMissing: A column ships a marked instant without a format.
+        TemporalRenderRequiresAnchor: None does, and a `derived: timestamp`
+            that names no `as` renders one without an anchor.
     """
-    source = table_decl.source
-    for col_decl in table_decl.columns:
-        place = f"table '{table_decl.name}' column '{col_decl.name}'"
-        timestamp = None if col_decl.derived is None else col_decl.derived.timestamp
-        if timestamp is not None:
-            if anchor is None and any(
-                spec.name == timestamp.source and is_marked_instant(spec)
-                for spec in sidecar.columns(source_table_name)
-            ):
-                notice_sink(
-                    raw_instant_notice(place, timestamp.source, None, None, dated=False)
+    missing: list[str] = []
+    undated: list[str] = []
+    for table_decl in tables:
+        for col_decl in table_decl.columns:
+            name = _carried_instant(col_decl, table_decl.source, sidecar)
+            if name is None:
+                continue
+            place = [(table_decl.name, col_decl.name)]
+            derived = col_decl.derived
+            if derived is not None and derived.timestamp is not None:
+                if anchor is None and derived.timestamp.as_ is None:
+                    undated.append(
+                        missing_format_line(
+                            place, f"add as: {RAW_COUNT} to its timestamp"
+                        )
+                    )
+                continue
+            if col_decl.lookup is not None:
+                remedy = "add as: timestamp to its lookup"
+            else:
+                mode = "from" if col_decl.from_ is not None else "correlation"
+                remedy = (
+                    f"write derived: {{timestamp: {{source: {name}}}}}"
+                    f" in place of {mode}: {name}"
                 )
-            continue
-        carried = _carried_instant(col_decl, source, source_table_name, sidecar)
-        if carried is None:
-            continue
-        kind, column = carried
-        rendering = f"derived: {{timestamp: {{source: {column.name}}}}}"
-        if not column.name.startswith(PROP_PREFIX):
-            remedy = (
-                "leave it out here, since a warehouse renders no field of a"
-                f" membership; a source table of {kind}.{source.property} does, with"
-                f" render: {{{column.name}: {{instant: timestamp}}}}"
-            )
-        elif source.grain == "records" and col_decl.lookup is None:
-            mode = "from" if col_decl.from_ is not None else "correlation"
-            remedy = f"write {rendering} in place of {mode}: {column.name}"
-        else:
-            remedy = (
-                "leave it out here, where no rendering takes it, and show it in a"
-                f" table at grain records of kind '{kind}', with {rendering}"
-            )
-        notice_sink(
-            raw_instant_notice(
-                place,
-                column.name,
-                "no rendering elects it",
-                remedy,
-                dated=anchor is not None,
-            )
+            missing.append(missing_format_line(place, remedy))
+    refuse_missing_formats(missing, dated=anchor is not None)
+    if undated:
+        listed = "\n".join(f"  {line}" for line in undated)
+        raise TemporalRenderRequiresAnchor(
+            "a timestamp needs a start date, and this data names none:"
+            f" {REBASE_STEP}, or ship the count from the start of the data\n{listed}"
         )
 
 
@@ -2445,8 +2508,7 @@ def _validate_declaration(
     *,
     versioned: bool,
 ) -> None:
-    """Every rule `resolve_table` runs after KeyColumnsDeclared, in order, then
-    the raw-instant notices of the declaration they pass (`_notify_raw_instants`).
+    """Every rule `resolve_table` runs after KeyColumnsDeclared, in order.
 
     Args:
         table_decl: The declaration to validate (configured or resolved).
@@ -2498,6 +2560,7 @@ def _validate_declaration(
         check_projection_column_exists(col_decl, table_decl, surface)
         check_ordinal_refs_siblings(col_decl, table_decl)
         check_timestamp_source_available(col_decl, table_decl, source, surface)
+        check_timestamp_payload_source(col_decl, table_decl, source_table_name, sidecar)
         check_date_ref_window_bound_on_scd2(col_decl, table_decl)
         check_temporal_render_requires_anchor(col_decl, anchor)
         check_date_parse_source_column(col_decl, table_decl, source_table_name, sidecar)
@@ -2553,4 +2616,3 @@ def _validate_declaration(
             )
 
     check_key_columns_stable(table_decl, config, sidecar)
-    _notify_raw_instants(table_decl, source_table_name, sidecar, anchor, notice_sink)

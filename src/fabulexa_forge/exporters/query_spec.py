@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
     import pyarrow as pa
 
+    from fabulexa_forge.anchor import TemporalRender
     from fabulexa_forge.config.models import ExportConfig, PartialElection
     from fabulexa_forge.exporters.date_dimension import CalendarSource
     from fabulexa_forge.exporters.supplements import SupplementSource
@@ -227,6 +228,19 @@ def build_carried_provenance(
 
 
 @dataclass(frozen=True)
+class CountedChange:
+    """One date the event log's `changes` carry as a whole number by election.
+
+    `name` is its key in `changes`, on rows of `item_type`; `render` an epoch
+    format, or the raw count.
+    """
+
+    item_type: str
+    name: str
+    render: "TemporalRender"
+
+
+@dataclass(frozen=True)
 class TableReport:
     """One output table as written.
 
@@ -237,9 +251,10 @@ class TableReport:
     declaration was CSV-dropped. `shape`, `write_mode`, `upsert_key`,
     `provenance`, `kind_values`, `author_descriptions`,
     `author_table_description`, `supplement`, `calendar`, `references`,
-    `window_bounds`, and `computed_docs` are forwarded verbatim from the
-    compiled `QuerySpec` that produced this table — no default, so every
-    report-assembly call site states them explicitly.
+    `window_bounds`, `computed_docs`, `counted_instants` and
+    `counted_changes` are forwarded
+    verbatim from the compiled `QuerySpec` that produced this table — no default, so
+    every report-assembly call site states them explicitly.
     `supplement` is set iff this table is a supplement, None for a mode
     table. `calendar` is set iff this table is the generated `dim_date`.
     `references` maps each output column that points at another output
@@ -248,6 +263,10 @@ class TableReport:
     the bound it addresses; every key is also a `references` key pointing at
     `dim_date`. `computed_docs` maps each described computed column to
     forge's description of it; disjoint from `provenance`.
+    `counted_instants` maps each column that carries a moment as a whole number
+    by election to its format: an epoch one, or the raw count.
+    `counted_changes` lists the same of an event log's `changes` entries, empty
+    on every other table.
     """
 
     name: str
@@ -269,6 +288,8 @@ class TableReport:
     references: "Mapping[str, tuple[ColumnReference, ...]]"
     window_bounds: "Mapping[str, Literal['valid_from', 'valid_to']]"
     computed_docs: "Mapping[str, ColumnDoc]"
+    counted_instants: "Mapping[str, TemporalRender]"
+    counted_changes: "tuple[CountedChange, ...]"
 
 
 @dataclass(frozen=True)
@@ -330,6 +351,10 @@ class QuerySpec:
     it; disjoint from `provenance`. Stamped at dimensional plan compile
     (`_table_computed_docs`) and base plan build (`_number_docs`), empty for
     every other mode, and forwarded to `TableReport` the same way.
+    `counted_instants` maps an output column to the epoch format or the raw
+    count its election names (`instant_formats.counted_instants`), stamped by
+    every mode and forwarded likewise; `counted_changes` the event log's
+    `changes` entries that do, stamped by the source compile.
     `staged` is every staged relation (`reader.staging`) the parts read: the
     truncated tape's relations a horizon compile's parts (or the log's arms)
     read, stamped by every horizon compile (`with_staged_reads`; a window's
@@ -364,6 +389,8 @@ class QuerySpec:
         default_factory=dict
     )
     computed_docs: "Mapping[str, ColumnDoc]" = field(default_factory=dict)
+    counted_instants: "Mapping[str, TemporalRender]" = field(default_factory=dict)
+    counted_changes: "tuple[CountedChange, ...]" = ()
     staged: "tuple[StagedRelation, ...]" = ()
 
     @property
@@ -560,6 +587,8 @@ def write_query_specs(
                     references=spec.references,
                     window_bounds=spec.window_bounds,
                     computed_docs=spec.computed_docs,
+                    counted_instants=spec.counted_instants,
+                    counted_changes=spec.counted_changes,
                 )
                 for spec in specs
             )
@@ -588,6 +617,8 @@ def write_query_specs(
                 references=spec.references,
                 window_bounds=spec.window_bounds,
                 computed_docs=spec.computed_docs,
+                counted_instants=spec.counted_instants,
+                counted_changes=spec.counted_changes,
             )
         )
     return ExportReport(tables=tuple(tables))

@@ -10,7 +10,7 @@ import math
 import re
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
-from typing import TYPE_CHECKING, Annotated, Final, Literal, TypeAlias
+from typing import TYPE_CHECKING, Annotated, Final, Literal, TypeAlias, get_args
 
 from pydantic import (
     AfterValidator,
@@ -681,12 +681,14 @@ class TimestampSpec(StrictBaseModel):
     """A sim_time source column rendered as an elected wallclock type via the anchor."""
 
     source: str
-    """The base-layer sim_time column to convert."""
+    """The instant to render: a sim-time column, a `prop__<p>` of the grain, a
+    history grain's `value`, or a membership's `elem__<f>`."""
     as_: TemporalRender | None = Field(None, alias="as")
     """The instant rendering election. Absent (`None`) means the
     mode-definitional default `timestamp` rendering — absence detection, not
     an invented value. Any set value, `timestamp` included, is an explicit
-    election and makes the column anchor-required (business rule)."""
+    election and makes the column anchor-required (business rule), but for
+    `nanoseconds_from_start`, the raw count."""
 
 
 class ScdWindowSpec(StrictBaseModel):
@@ -1029,6 +1031,12 @@ class LookupClause(StrictBaseModel):
     """The terminal kind to reach via reference-edge pathfind; omit for a self-join."""
     path: list[str | PathHop] | None = None
     """Reference-edge hop chain from the grain kind to the terminal kind."""
+    as_: TemporalRender | None = Field(
+        None, alias="as", exclude_if=lambda value: value is None
+    )
+    """The format of a looked-up instant. Absent: the value as it is, which a
+    property the sidecar marks a moment refuses. Left out of a dump when
+    absent, so a manifest says nothing of it."""
 
     @model_validator(mode="after")
     def path_requires_to(self) -> Self:
@@ -3072,10 +3080,11 @@ class KindStream(StrictBaseModel):
     kind its row names, then that kind (through `kind_labels`)."""
     created_sim_time: str | None = None
     """The output name of the record's creation instant (its records row's
-    `created_sim_time`, as wall-clock text), after the identity entries and
-    before the properties, in every event with an after-image. Requires a
-    resolved anchor (business pass); neither `properties` nor `rename` may then
-    name `created_sim_time`. Absent = not published."""
+    `created_sim_time`, in the format `render` names), after the
+    identity entries and before the properties, in every event with an after-image.
+    Requires a resolved anchor (business pass) unless `render` names the raw count;
+    neither `properties` nor `rename` may then name `created_sim_time`. Absent = not
+    published."""
     render: "dict[str, StreamRenderElection | TemporalRender] | None" = None
     """Per-property value rendering election, keyed by bare property name
     (a member of `properties`). `decimal` / `json_keys` / `instant` /
@@ -3201,7 +3210,7 @@ class KindStream(StrictBaseModel):
                 if not bare:
                     raise ValueError(
                         f"{label}: render.{key} takes a bare rendering"
-                        " (timestamp, date, time or timestamptz)"
+                        f" ({', '.join(get_args(TemporalRender))})"
                     )
             elif bare:
                 raise ValueError(
