@@ -1428,7 +1428,9 @@ untouched. The required `title` is proposed from the emit's scenario name
 | No such kind | The `events` stub is emitted fully commented out, under a comment noting the emit's auditable history is lifecycle-only; uncommenting opts in |
 | Every kind | One `keys` entry per the key-election `init` contract ([`key-election.md`](key-election.md) § `init` proposals) |
 | A proposed name equal to an earlier active proposal's | The later one emitted commented-out under a comment naming the collision: an engine kind whose short name equals a type's (its table, and its `versions` source as a commented alternative), or the `versions` stub beside an active table named `versions` |
-| A proposed kind or collection with columns marked `time` (`slice_only` ones left out) | A `render:` on its table entry, in sidecar column order: each `instant` elected `{instant: epoch_seconds}` under a comment naming the other formats, each `duration` a commented `{duration: minutes}` line that says how to choose the unit; with no instant the `render:` line is commented too. A column without the mark gets no line |
+| Each proposed kind and collection, marked or not | A `render:` on its table entry, in sidecar column order: each of the table's own times (`created_sim_time`, `deactivated_at`, `last_mutation_sim_time`; a junction's `joined_sim_time`, `left_sim_time`) elected `epoch_seconds`; each column marked `time: instant` elected `{instant: epoch_seconds}`; each marked `duration` a commented `{duration: minutes}` line that says how to choose the unit. A `slice_only` column and any other column without a mark get no line |
+| The `versions` stub, active or commented | `render: {event_sim_time: epoch_seconds}` |
+| Every proposal | One comment under `source:`: epoch time is a starting point and not a recommendation, the other formats by name, and that a table's own time taken out of `render` is a timestamp ([`date-formats.md`](date-formats.md) § What `init` proposes) |
 | `slice_only` columns | Never proposed; one `slice-only-column-omitted` notice each |
 | An active kind's non-`slice_only` reference property `prop__<p>` whose every target kind (`references`, or a non-empty `references_kinds`) gets no active state table — reachable only when a collision comments an engine kind's table | The kind's state table carries `ignore:` listing `prop__<p>` (plus `ref_kind__<p>` for an any-kind reference), and its active `versions` source carries `ignore:` listing `<p>`, sidecar column order across such properties; each `ignore:` line is preceded, per property, by a comment naming the property, its target kind(s), that their table is proposed commented out, and that the entry is deleted when that table is uncommented. A reference with at least one shipped target is kept (§ Boundaries' restricted extract); commented-out entries get no `ignore:` |
 
@@ -1446,7 +1448,8 @@ the key-election `init` self-gating posture.
 ships no column and no `changes` key referencing a kind it ships no table for.
 Every kind's table is active unless a name collides, so the case arises only
 there: beside a type named `decision`, `engine__decision`'s table is proposed
-commented out, and a `widget` whose `pick` names only `engine__decision` gets
+commented out, and a `widget` whose `pick` names only `engine__decision` gets (each
+`render:` left out here)
 
 ```yaml
     - name: widget

@@ -871,7 +871,8 @@ def test_mode_source_proposes_engine_kind_table_active(tmp_path: Path) -> None:
     out_path = tmp_path / "candidate.yaml"
     assert main(["init", str(emit_dir), str(out_path), "--mode", "source"]) == 0
     parsed = yaml.safe_load(out_path.read_text(encoding="utf-8"))
-    assert {"name": "service", "kind": "engine__service"} in parsed["source"]["tables"]
+    tables = {(t["name"], t["kind"]) for t in parsed["source"]["tables"]}
+    assert ("service", "engine__service") in tables
 
 
 def test_bare_init_byte_identical_to_dimensional_default(tmp_path: Path) -> None:
