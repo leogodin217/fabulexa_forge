@@ -1142,12 +1142,39 @@ FROM source.statements s JOIN source.accounts a ON a.id = s.account_id;
 
 -- @ source.yaml, base.yaml
 -- > The date of its first statement, or for a customer won since {the day its account was opened};
---   {statements fall on the same day of the month}.
+--   {statements fall on the same day of the month, or on the last day of a shorter one}.
 SELECT
   (SELECT bool_and(first_statement_at = opened_at) FROM source.accounts
     WHERE won_by_opportunity_id IS NOT NULL),
   (SELECT bool_and(day(s.period_to) = least(day(a.first_statement_at), day(last_day(s.period_to))))
+      AND bool_or(day(s.period_to) <> day(a.first_statement_at))
     FROM source.statements s JOIN source.accounts a ON a.id = s.account_id);
+
+-- @ source.yaml, base.yaml, dimensional.yaml
+-- > {When the statement before it was cut}. On a customer's first statement here: {when the last one
+--   of the old books was cut, before 2025-10-01, or when the account was opened if that was later}.
+WITH cut AS (
+  SELECT s.*, a.opened_at,
+    lag(period_to) OVER (PARTITION BY account_id ORDER BY period_to) AS before
+  FROM source.statements s JOIN source.accounts a ON a.id = s.account_id
+)
+SELECT bool_and(period_from = before) FILTER (WHERE before IS NOT NULL),
+  bool_and((period_from < TIMESTAMP '2025-10-01') <> (period_from = opened_at
+    AND opened_at >= TIMESTAMP '2025-10-01')) FILTER (WHERE before IS NULL)
+FROM cut;
+
+-- Most boxes are there more than a day before.
+-- @ source.yaml, base.yaml, dimensional.yaml
+-- > When the customer was told it would be there {at the latest}.
+SELECT count(*) FILTER (WHERE delivered_at < promised_by - INTERVAL 1 DAY) > count(*) / 2
+FROM source.shipments;
+
+-- @ source.yaml, base.yaml, dimensional.yaml
+-- > When the work there stopped. {They packed up and drove off some minutes later}.
+SELECT bool_and(j.finished_at - v.last_left BETWEEN INTERVAL 1 MINUTE AND INTERVAL 30 MINUTE)
+FROM source.work_orders j JOIN (SELECT work_order_id, max(left_at) AS last_left
+  FROM source.visits GROUP BY 1) v ON v.work_order_id = j.id
+WHERE j.finished_at IS NOT NULL;
 
 -- @ source.yaml, base.yaml
 -- > When its last statement was cut, {or its account was opened if it has had none}.
