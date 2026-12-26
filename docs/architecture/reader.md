@@ -469,6 +469,9 @@ declared column is a total rule, not a silent fall-through: the view answers
 a *meaning* question, and the taxonomy's loud no-role posture for data
 pass-through is untouched. A per-run column carrying neither `description`
 nor `unit` answers `None` — absence is silence, never placeholder prose.
+Its `ColumnDoc.time` is the sidecar's mark, `instant` or `duration`; `None` says
+neither, and a structural instant (`sim_time`) has none: the contract defines those
+by name.
 
 **Placeholder substitution.** A placeholder in a pinned string is substituted
 exactly when the concrete column instance binds it: the column name binds
@@ -512,12 +515,12 @@ documentation view alone. A lifecycle's state column is an ordinary
 closed-domain column, so its state glosses are `enum_options(type,
 "state__<L>")` — no lifecycle-specific documentation surface exists.
 
-`ColumnSpec` carries the contract's seven optional per-column documentation
-and value-declaration attributes (`description`, `unit`, `min`, `max`,
+`ColumnSpec` carries the contract's eight optional per-column documentation
+and value-declaration attributes (`description`, `unit`, `time`, `min`, `max`,
 `immutable`, `required`, `extra_data`) and `TableSpec` carries `description`,
 all verbatim, absent → `None`; the corrupter's round-trip invariant
 quantifies over them ([`corrupters.md`](corrupters.md) § The base-emit
-writer). `nullable` — the schema's eighth optional per-column attribute — is
+writer). `nullable` — the schema's ninth optional per-column attribute — is
 deliberately unmodeled (§ Rationale). Method signatures and field shapes are
 the definitions in
 [`documentation.py`](../../src/fabulexa_forge/reader/documentation.py) and

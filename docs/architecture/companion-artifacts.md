@@ -301,7 +301,8 @@ the table's heading.
 - **The closing notes** say how a `--next` CSV target's folders go together, which tables of a
   `--next` `.duckdb` file only record the deliveries, that a list of values or joins is what is
   possible and not what occurs, and that a whole-number time counts nanoseconds. Each is
-  written only where it applies. A whole-number time is recognised by what the column carries,
+  written only where it applies. A whole-number time is recognised by what the column carries
+  (a structural instant, a table's bound, a property the sidecar marks `time: instant`),
   never by its unit: a duration may count nanoseconds too.
 
 **Delivery lines.** A windowed export is not one finished table per name, so each table says
@@ -411,7 +412,8 @@ Normative rules the code conforms to:
   `description` key as `null`, which is not a format-version event (the format-version rule below).
 - **Format version.** `manifest_format_version` bumps when a key every
   manifest carries is added, removed, or changes meaning. An optional key
-  written only when its feature is used (e.g. `scenario_description_origin`)
+  written only when its feature is used (`scenario_description_origin`;
+  `columns[].time`, on a column that holds the nanoseconds of a time the emit marks)
   does not bump it. The embedded config copy follows the config models, so a
   new optional config key appears there (as `null`) without a bump. It is 7: every
   manifest carries `title`, and `columns[].references` is a list of objects or `null`.

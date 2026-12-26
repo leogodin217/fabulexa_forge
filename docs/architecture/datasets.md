@@ -262,8 +262,12 @@ neither forge nor the contract
   instance. The page names no table, type or property of the world. That is what lets
   Cascade, published without an atlas, carry it: two worlds of one shape with other
   names have the same page (tested).
+- **Moments and lengths.** The page says that `base.json` tells a moment from a length
+  of time with `"time"`. Where the bundle also has a column with `"unit": "ns"` and no
+  `"time"`, it adds that the data does not say; where no column has `"time"`, it keeps
+  the text from before the attribute. It names no column either way.
 - **Deterministic.** A pure function of the sidecar: which shared columns there are,
-  the calendar, the branch.
+  whether its times are marked, the calendar, the branch.
 
 Publishing a dataset is: author configs in `docs/examples/<name>/` → run the
 pack builder → upload the archive to the release → commit the manifest entry

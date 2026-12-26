@@ -1605,7 +1605,11 @@ lifecycle columns (those the sidecar marks `engine_written` `lifecycle_state`,
 `{name: origin, from: origin}` (its comment listing each origin id with its form and
 name) and `{name: origin_number, from: origin_number}` follow `id` as commented lines,
 under the sentence saying why they are left out; uncommented, each is a column the stub
-takes ([`origin-columns.md`](origin-columns.md)).
+takes ([`origin-columns.md`](origin-columns.md)). A column the sidecar marks `time: instant` is
+proposed `{name: <p>, derived: {timestamp: {source: prop__<p>}}}` in place of its `from:`,
+per version on a type-2 stub, and the raw integer where no anchor resolves. Under one
+marked `time: duration` stands a commented `derived: duration` candidate, its unit the
+author's ([`value-rendering-elections.md`](value-rendering-elections.md) § Rationale).
 
 **Active fact edges.** On a fact-role type's records stub, after the proposed columns,
 each fixed (single-target) reference `prop__<p>` of `temporal_class: constant` whose

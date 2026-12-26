@@ -138,7 +138,12 @@ inherits the description but never the unit: `ns` is not true of a `DATE` /
 `TIMESTAMPTZ` value, and the rendered type describes itself. `decimal`,
 `json_keys`' `round`, and cast-back leave the value's unit-bearing form intact,
 so the unit inherits with the description. A `duration` rendering changes the unit to one the
-author named, so the column's unit is that word: `days`, `hours` or `minutes`. A column under
+author named, so the column's unit is that word: `days`, `hours` or `minutes`. The sidecar's
+`time` mark goes with the unit `ns` and stops where it stops: on a column still in
+nanoseconds the README writes `[a moment, in nanoseconds from the start of the data]` or `[a
+length of time, in nanoseconds]` in the unit's place, and the manifest's column has `time`
+beside `unit`. A column with `ns` and no mark stays `[ns]`, since nothing says which it is, and
+its manifest entry has no `time` key. A column under
 `duration` or `bool_parse` has no declared values: the source's are nanoseconds, or the texts
 it publishes as TRUE and FALSE.
 
@@ -375,7 +380,7 @@ annotate through the shared helpers in
 |---|---|---|
 | Top of the generated config (all three engines) | `# Scenario:` comment block — `scenario_name` on the heading line, its line breaks and other whitespace runs collapsed to one space so the comment stays a comment, `scenario_description` indented beneath; either alone still renders | nothing |
 | State / junction / dim / fact / stream stub for kind `K` or membership `(K, p)` | comment carrying the source table's `tables[].description` (a dim or fact stub: its source kind's) | nothing |
-| A proposed property / column entry | comment carrying the property's `description` (and `unit`, appended) | nothing |
+| A proposed property / column entry | comment carrying the property's `description` (and `unit`, appended; `(ns, instant)` or `(ns, duration)` on a marked time) | nothing |
 | The `keys` block | none (§ Boundaries) | — |
 
 A membership reference field's bare `fields` entry has two sidecar columns

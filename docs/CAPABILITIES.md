@@ -406,7 +406,10 @@ Each mode reads the same emit and writes a different target shape.
   source classes — per record for untracked sources, per version for tracked
   ones; `fk`, `correlation`, `ordinal`, and `elapsed` are refused there.
 - ✓ **`init`** — generate a commented candidate config from the sidecar; `--mode`
-  selects the target (`dimensional`, the default, `source`, or `streaming`). Dimensional
+  selects the target (`dimensional`, the default, `source`, or `streaming`). In every mode a
+  column the sidecar marks a moment (`time: instant`) is proposed as a time, and one it
+  marks a length (`time: duration`) offered commented, for the author to name the unit.
+  Dimensional
   proposes **from the registries**: one stub per type in name order (`dim_<T>` or
   `fact_<T>` by its role from `Sidecar.role_of`; a dimension stub proposes no lifecycle
   columns, offers the engine's capacity and booking timelines as comment candidates,

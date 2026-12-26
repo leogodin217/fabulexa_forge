@@ -152,8 +152,9 @@ view), and exposes the census as `Sidecar.row_census`. Per column,
 `min` / `max`, `immutable`, and `required` are declarations the producer
 enforces on every write — `immutable` is the guarantee that no post-creation
 write is permitted, which `temporal_class: constant` (a value that merely
-never changed in this run) is not — while `description` and `unit` carry
-what the property means and is measured in (author- or engine-declared,
+never changed in this run) is not — while `description`, `unit` and `time` carry
+what the property means, is measured in and, for nanoseconds, whether they give a
+moment (`instant`) or a length of time (`duration`; author- or engine-declared,
 forwarded verbatim; membership element-field columns carry them too).
 Table-level, `tables[].description` carries engine-owned structural prose
 for machinery-cored kinds' records tables and for membership tables (and the

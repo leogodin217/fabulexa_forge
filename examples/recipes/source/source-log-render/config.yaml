@@ -9,10 +9,12 @@
 # name: `{instant: timestamp}` writes the time instead
 # (`"due_on": [null, "2024-01-16 00:00:00"]`), on create and update alike.
 #
-# The sidecar declares `issued_on`, `due_on` and `terms` alike: BIGINT,
+# This world's sidecar declares `issued_on`, `due_on` and `terms` alike: BIGINT,
 # `unit: ns`. Only the author knows that `terms` is a length of time (14
 # days), so it stays as nanoseconds here; `{duration: days}` would render it
-# (recipe source-duration).
+# (recipe source-duration). A sidecar may say which is which with `time:
+# instant` or `time: duration`: an instant left raw in the log then gets a
+# notice naming this setting, and `init` proposes it.
 #
 # Had the config declared an `invoices` table publishing `due_on`, the table
 # would have to elect the same rendering: one property reads one way in the

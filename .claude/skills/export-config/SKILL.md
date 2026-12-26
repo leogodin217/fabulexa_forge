@@ -32,7 +32,7 @@ emit. The vendored contract (`contract/base-format.md`) defines every member bel
 | **Collections** | `tables[]` with `category: membership`, its `record_kind` and `property` | One `membership__<kind>__<property>` table per collection; a row is one membership interval (`joined_sim_time`, `left_sim_time`, `join_index`, then `elem__<f>` fields and `member__<f>__kind` / `member__<f>__id` reference pairs). Locate one by `(kind, property)`, never by parsing the table name (a property name can contain `__`). The common ones: a type's `roles__bound` (who a lifecycle bound into each role — often where a fact's foreign keys live), `capacity__holders` (who held a unit, and when), and `engine__queue`'s `waiters` (who waited, from when to when; `elem__acquired_delay` is the delay a queued seize drew before its acquire, in nanoseconds). A shared queue's `engine__queue` row carries one `prop__shared__<p>` per `shared_by` property. |
 | **Lifecycles** | `lifecycles` | Each state machine: its `subject` type, `initial_state`, and `states` in declared order (`terminal`, `occupies`, `deactivates_record`, `description`). The states' descriptions are the only place their meaning is recorded. |
 | **References** | `references` / `references_kinds` on a column | A fixed reference names one kind (`prop__<p>` joins `records__<kind>.record_id`); an any-kind reference adds `ref_kind__<p>` and lists every kind it can name in `references_kinds`. Every reference also has `ref_index__<p>` (the target's `record_index`). |
-| **Value declarations** | `required`, `immutable`, `min` / `max`, `unit`, `description` on a column | What the producer enforces on every write, and the author's meaning and unit. `immutable` is a contract; `temporal_class: constant` only says the value did not change in this run. |
+| **Value declarations** | `required`, `immutable`, `min` / `max`, `unit`, `time`, `description` on a column | What the producer enforces on every write, and the author's meaning and unit. `time` says what a column of nanoseconds holds: `instant` (a moment from the start of the data) or `duration` (a length of time); absent, nothing says which. `immutable` is a contract; `temporal_class: constant` only says the value did not change in this run. |
 | **Temporal class** | `temporal_class` on a column | `tracked` (its history is in the `history` table: you can ask its value at time T), `constant`, or `slice_only` (only the final value reached the emit: dimensional refuses it; source, base and streaming omit it with a notice). |
 | **Row census** | `row_census[<fork_path>]` | `table_rows` (rows per table) and `history_series[<kind>][<property>]` (`rows` and distinct `records`): the counts that decide grain. Optional; when absent, count against `run.duckdb`. |
 | **Other registries** | `enum_domains`, `presentation_keys`, `pinned_ids`, `runtime` | Declared closed value sets (intent, not observation), the kinds that mint a `presentation_id`, the listed rows by label, and the wallclock anchor. Every `*sim_time` column (and `deactivated_at`) is an integer count of **nanoseconds** from `runtime.start_datetime`, in `runtime.timezone`. |
@@ -1226,9 +1226,10 @@ or `junction` tables (`membership: {kind, property}`); `source.events` is the on
   `examples/recipes/source/source-log-render/config.yaml`): without one an instant
   inside `changes` is raw nanoseconds from the start of the data. A table that
   publishes the property must elect the same, or the export is refused
-  (`ElectionKindConflict`). The sidecar marks no author property an instant (a length
-  of time is BIGINT `unit: ns` too), so read the atlas and the column's description,
-  and give a length `duration`, never `instant`. A source's
+  (`ElectionKindConflict`). Read `time` on the column: `instant` takes `instant`,
+  `duration` takes `duration` in a unit you choose, and `init` proposes both. With
+  `unit: ns` and no `time` the sidecar does not say (the author did not, or the emit is
+  older): read the atlas and the column's description, and never give a length `instant`. A source's
   `rename` reaches properties only: the update that ends a record carries
   `active` and `deactivated_at` under those names, whatever the table renames
   `deactivated_at` to (a source `rename` of it is refused). Say so in the header.

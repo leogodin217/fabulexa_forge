@@ -443,9 +443,10 @@ byte-identically for the same election.
   string would need a zone policy for offsets the anchor never saw, and the
   parse deliberately reads no anchor. Non-VARCHAR sources are outside the
   family too — reinterpreting a numeric column is a cast, not a parse.
-- **No `init` proposals.** No proposal engine proposes an election or a
-  declared parse; proposed configs carry default renderings only, and
-  elections remain author-added edits.
+- **No `init` proposals but a marked instant's.** Where the sidecar marks a payload
+  column `time: instant`, `init` proposes its `timestamp`
+  ([`value-rendering-elections.md`](value-rendering-elections.md) § Rationale). No
+  engine proposes a structural column's election or a declared parse.
 - **No corrupter change.** `schema_drift.retype_to` remains the only
   type-breaking surface and is unrelated to elections
   ([`corrupters.md`](corrupters.md)).
