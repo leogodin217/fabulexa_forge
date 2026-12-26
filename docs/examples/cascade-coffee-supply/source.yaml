@@ -161,7 +161,8 @@ source:
           When the account was opened.
         prop__billing_anchor_on: >-
           The date of its first statement, or for a customer won since the day its account
-          was opened; statements fall on the same day of the month.
+          was opened; statements fall on the same day of the month, or on the last day of a
+          shorter one.
         prop__last_statement_on: >-
           When its last statement was cut, or its account was opened if it has had none.
         prop__last_paid_on: >-
@@ -355,7 +356,7 @@ source:
         prop__state__delivery: >-
           Where the box stands.
         prop__promised_by: >-
-          When the customer was told it would be there.
+          When the customer was told it would be there at the latest.
         prop__delivered_at: >-
           When it arrived; empty until then.
 
@@ -422,7 +423,7 @@ source:
           How long the customer had to pay it: the terms of its tier when the bill was
           raised, in days.
         prop__due_on: >-
-          When it is due.
+          When it is due. The customer has until the end of that day.
 
     - name: invoice_lines
       kind: invoice_line
@@ -515,7 +516,9 @@ source:
         record_index: >-
           The statement's number.
         prop__period_start: >-
-          When the statement before it was cut.
+          When the statement before it was cut. On a customer's first statement here: when
+          the last one of the old books was cut, before 2025-10-01, or when the account was
+          opened if that was later.
         prop__period_end: >-
           When it was cut; it covers everything on the books until then.
         prop__sent_on: >-
@@ -724,7 +727,8 @@ source:
         prop__arrived_at: >-
           When a technician last got to the site; empty until one has.
         prop__finished_on: >-
-          When the work at the customer's was done; empty until then.
+          When the job was done, the technician had packed up and was driving off; empty
+          until then.
 
     - name: visits
       kind: visit
@@ -742,7 +746,7 @@ source:
         prop__arrived_at: >-
           When they got there.
         prop__left_at: >-
-          When they were done at the site.
+          When the work there stopped. They packed up and drove off some minutes later.
 
     - name: parts_used
       kind: part_usage
@@ -1022,9 +1026,11 @@ source:
         record_index: >-
           The overtime's number.
         prop__began_on: >-
-          When their own shift was over.
+          When the shift they had worked was over, their own or a colleague's, or when they
+          set out on a job after it.
         prop__ended_on: >-
-          When they were done; empty until then.
+          When they were done, or when their next turn began while they were still out;
+          empty until then.
 
     - name: payslips
       kind: payslip

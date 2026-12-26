@@ -20,13 +20,13 @@ the world's one pinned run.
 
 | World | Checked on composite | Tag | What moved since `4a284c048` |
 |---|---|---|---|
-| nhs | `fdd34de09` | `base-format-20-freeze-4` | composite #221: the maternity stream, three obstetric consultants, one survey invitation per patient. 15,481 patients became 15,359, 6,614 emergencies 6,566, 9,668 bookings 9,580; `corrupt.yaml`'s rates were sized on the old counts |
-| parent-child | `fdd34de09` | `base-format-20-freeze-4` | no row |
-| retail | `140088cdf` | `base-format-20-freeze-5` | composite #220, the deals email list and its Black Friday deal visits; #223, prices and margins by category |
-| ride-sharing | `fdd34de09` | `base-format-20-freeze-4` | composite #221: 10,000 generated riders |
-| ride-sharing-marketplace | `fdd34de09` | `base-format-20-freeze-4` | composite #221: rider status, the surge rule |
-| saas-billing | `fdd34de09` | `base-format-20-freeze-4` | composite #220: a cancelling month before every cancellation, no offboarding state, the data ends 2030-12-31 23:59:59.999999999, every user renamed |
-| security-logs | `fdd34de09` | `base-format-20-freeze-4` | no row; `corrupt.yaml` was written on `65e40fad5`, and writes the same defects |
+| nhs | `116b9919c` | `base-format-20-freeze-7` | composite #221: the maternity stream, three obstetric consultants, one survey invitation per patient. 15,481 patients became 15,359, 6,614 emergencies 6,566, 9,668 bookings 9,580; `corrupt.yaml`'s rates were sized on the old counts |
+| parent-child | `116b9919c` | `base-format-20-freeze-7` | no row |
+| retail | `116b9919c` | `base-format-20-freeze-7` | composite #220, the deals email list and its Black Friday deal visits; #223, prices and margins by category; then prices and invented names by market tier too: no count moved |
+| ride-sharing | `116b9919c` | `base-format-20-freeze-7` | composite #221: 10,000 generated riders |
+| ride-sharing-marketplace | `116b9919c` | `base-format-20-freeze-7` | composite #221: rider status, the surge rule |
+| saas-billing | `116b9919c` | `base-format-20-freeze-7` | composite #220: a cancelling month before every cancellation, no offboarding state, the data ends 2030-12-31 23:59:59.999999999, every user renamed |
+| security-logs | `116b9919c` | `base-format-20-freeze-7` | no row; `corrupt.yaml` was written on `65e40fad5`, and writes the same defects |
 
 What the moves did to the profiles is in
 [`merge-gate/domain-reading.md`](merge-gate/domain-reading.md).

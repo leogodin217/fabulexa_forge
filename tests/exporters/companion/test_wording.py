@@ -71,8 +71,9 @@ STRUCTURAL_TEXT: dict[tuple[str, str], str] = {
     ("records", "record_index"): "Numbers the records from 0, in the order they began.",
     ("records", "origin"): "What brought the record into the data.",
     ("records", "origin_number"): (
-        "The record's number among those with the same origin, from 0, possibly with"
-        " gaps; NULL when it has none."
+        "Numbers the records with the same origin from 0, possibly with gaps. Where"
+        " one record made others, the numbers start at 0 again for each record that"
+        " did. NULL when the record has none."
     ),
     ("records", "ref_kind__<name>"): (
         "The type of record the matching id belongs to; NULL when there is none."

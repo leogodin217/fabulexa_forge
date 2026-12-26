@@ -354,7 +354,7 @@ Moved since 2026-12-22: the emit's rows (composite #220), and the visit_type col
 
 ### For a human (retail)
 
-Look for the seasonal calendar (weekend lifts, Black Friday and Cyber Monday spikes, the holiday bell, off-season slumps) in customer_actions by day, and for the five storefront incidents: dim_storefront's error_rate versions against begin_checkout and purchase rates in the same windows, and the traffic dip the `_traffic` influences describe. Black Friday is now each year's best day by orders and by revenue: check how much of it is the deal visits (`visit_type = 'deal_visit'`, on the days dim_storefront's is_deal_day is true) and how much ordinary traffic, and that a product's price fits its category (composite #223: smartphones $129 to $1,199, accessories $7 to $149).
+Look for the seasonal calendar (weekend lifts, Black Friday and Cyber Monday spikes, the holiday bell, off-season slumps) in customer_actions by day, and for the five storefront incidents: dim_storefront's error_rate versions against begin_checkout and purchase rates in the same windows, and the traffic dip the `_traffic` influences describe. Black Friday is now each year's best day by orders and by revenue: check how much of it is the deal visits (`visit_type = 'deal_visit'`, on the days dim_storefront's is_deal_day is true) and how much ordinary traffic, and that a product's price fits its category (composite #223: smartphones $129 to $1,199, accessories $7 to $149) and its market tier: within a category budget is cheaper than mainstream and mainstream than premium, and the four `flagship` products stand outside that order.
 
 ## ride-sharing / dimensional
 

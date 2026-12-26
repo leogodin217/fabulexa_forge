@@ -531,7 +531,8 @@ dimensional:
         - name: valid_until
           derived: {timestamp: {source: prop__valid_until}}
           description: >-
-            When it runs out.
+            When it runs out: the time the sales policy gives from its sending. The quote
+            stays open to the end of that evening.
         - name: status
           from: prop__state__quote_standing
           description: >-
@@ -839,7 +840,7 @@ dimensional:
         - name: promised_by
           derived: {timestamp: {source: prop__promised_by}}
           description: >-
-            When the customer was told it would be there.
+            When the customer was told it would be there at the latest.
         - name: delivered_at
           derived: {timestamp: {source: prop__delivered_at}}
           description: >-
@@ -942,7 +943,7 @@ dimensional:
         - name: due_at
           derived: {timestamp: {source: prop__due_on}}
           description: >-
-            When it is due.
+            When it is due. The customer has until the end of that day.
         - {name: due_date_key, date_ref: {source: prop__due_on}}
         - name: amount_cents
           from: prop__amount
@@ -1125,7 +1126,9 @@ dimensional:
         - name: period_from
           derived: {timestamp: {source: prop__period_start}}
           description: >-
-            When the statement before it was cut.
+            When the statement before it was cut. On a customer's first statement here: when
+            the last one of the old books was cut, before 2025-10-01, or when the account
+            was opened if that was later.
         - name: sent_at
           derived: {timestamp: {source: prop__period_end}}
           description: >-
@@ -1567,7 +1570,8 @@ dimensional:
         - name: finished_at
           derived: {timestamp: {source: prop__finished_on}}
           description: >-
-            When the work at the customer's was done; empty until then.
+            When the job was done, the technician had packed up and was driving off; empty
+            until then.
         - {name: finished_date_key, date_ref: {source: prop__finished_on}}
         - name: status
           from: prop__state__service_job
@@ -1631,7 +1635,7 @@ dimensional:
         - name: left_at
           derived: {timestamp: {source: prop__left_at}}
           description: >-
-            When they were done at the site.
+            When the work there stopped. They packed up and drove off some minutes later.
         - {name: outcome, from: prop__outcome}
 
     - name: fact_part_used
@@ -1808,7 +1812,7 @@ dimensional:
     - name: fact_overtime
       role: fact
       description: >-
-        One time somebody worked on after their own shift.
+        One time somebody worked on after a shift.
       source: {grain: records, kind: overtime}
       key: [employee_id, began_at]
       columns:
@@ -1819,12 +1823,14 @@ dimensional:
         - name: began_at
           derived: {timestamp: {source: prop__began_on}}
           description: >-
-            When their own shift was over.
+            When the shift they had worked was over, their own or a colleague's, or when
+            they set out on a job after it.
         - {name: began_date_key, date_ref: {source: prop__began_on}}
         - name: ended_at
           derived: {timestamp: {source: prop__ended_on}}
           description: >-
-            When they were done; empty until then.
+            When they were done, or when their next turn began while they were still out;
+            empty until then.
         - {name: hours_paid, from: prop__hours}
         - {name: reason, from: prop__reason}
 

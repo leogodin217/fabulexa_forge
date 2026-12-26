@@ -157,10 +157,7 @@ _NOTES: Mapping[tuple[str, str], str] = {
         "`base.json` lists what the values stand for: under `types`, the type,"
         " then `origins`. In a `records__engine__` table it is always `engine`."
     ),
-    ("records", "origin_number"): (
-        "Where one record made others, the numbers start at 0 again for each"
-        " record that did, so two rows can have the same origin and number."
-    ),
+    ("records", "origin_number"): ("So two rows can have the same origin and number."),
     ("records", "ref_kind__<name>"): "The matching id is in `prop__<name>`.",
     ("records", "ref_index__<name>"): (
         "It is the `record_index` in that record's table; its `record_id` is in"

@@ -103,14 +103,30 @@ The spec above picks one reading. The alternatives are real, and a reviewer
 of the inherited query should be able to say which one it implements.
 
 - **Price as of when?** — month end (above) vs the instant of each usage
-  event. They differ whenever terms change mid-month.
+  event. Standard prices change on the 1st of a month, and for them both
+  readings give the same bill. The terms a company negotiates change on the day
+  of its review, which can be any day, and then the readings give two bills.
+  `CMP-00079` gets new terms on 2029-09-30 at 20:13: it now pays 78 percent of
+  the list rate for usage instead of 87. As of month end, all of September's
+  usage is charged at 78 percent: $3,520. At the instant of use, only the
+  last 7 of its 538 sessions are: $3,915. Both charges are above the
+  company's commit of $1,746, so the $395 between them reaches the invoice.
+  (Both take the allowance and the bands as of month end, and the second fills
+  the bands in the order of use.)
+  In May 2028 it goes the other way: the same company moves from 62 to 89
+  percent on the 27th, and the charge is $2,863 as of month end and $2,172
+  at the instant of use. There the new commit of $6,717 covers either charge, so
+  whoever compares only the invoice totals sees no difference. In the whole
+  data the readings differ on 300 monthly usage charges of 62 companies, by
+  $20,547 in all. The seat price raises the same question: that September
+  evening it falls from $121 to $66.
 - **Band bounds and the repriced Analytics band** — `dim_rate_tier` has two
   rows for Analytics band 2: `RT-005` (0.20) retired at 2028-07-01 00:00 and
-  `RT-010` (0.22) starting at that same instant. "Effective at month end"
-  and "effective at event time" can give different bills when a price
-  changes inside a month. Here they give the same one: this price changed at
-  00:00 on the 1st, so a session's own instant and the end of its month find
-  the same row. A query still has to say which reading it takes.
+  `RT-010` (0.22) starting at that same instant. This is a standard price, so
+  "effective at month end" and "effective at event time" give the same bill:
+  it changed at 00:00 on the 1st, and a session's own instant and the end of its
+  month find the same row. A query still has to filter by one of them, or it
+  finds both rows.
 - **Allowance before or after promotion** — the spec removes promo volume
   first; netting the allowance first is the common mistake, because it
   spends allowance on volume that is free anyway. The order matters when both
