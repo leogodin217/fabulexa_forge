@@ -45,6 +45,7 @@ _REFUSED_DATES = [
     "2026-01-05T09:60",
     "2026-01-05_09:00",
     "2026-01-05t09:00",
+    "2026-01-05T09:00+05:99",
     "2026-01-05T09:00:00.1234567",
     "2026-W02-1",
     "2026-02-30",
@@ -119,7 +120,9 @@ class TestForms:
     def test_a_range_bound_is_a_moment_or_a_number(self, text: str) -> None:
         assert read_range_bound(text) == text
 
-    @pytest.mark.parametrize("text", ["nan", "inf", "1e3", "1_0", " 5", "٣", "30d"])
+    @pytest.mark.parametrize(
+        "text", ["nan", "inf", "1e3", "1_0", " 5", "٣", "30d", "9" * 400]
+    )
     def test_a_length_option_is_plain_digits(self, text: str) -> None:
         for fraction in (True, False):
             with pytest.raises(ValueError, match="number of seconds, in digits"):
@@ -288,5 +291,5 @@ def test_an_option_is_refused_before_anything_is_opened(
     places = ["no-emit", "no-config.yaml"] + (["out"] if argv[0] == "export" else [])
     assert main([*argv, *places]) == 2
     error = capsys.readouterr().err
-    assert argv[-1].split("=")[0] in error
+    assert f"argument {argv[-1].split('=')[0]}: " in error
     assert refusal in error

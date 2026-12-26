@@ -362,7 +362,21 @@ def test_parse_range_offset_names_either_hour_of_a_fold() -> None:
     ]
 
 
-@pytest.mark.parametrize("bound", ["2020-3-1", "20200301", "2020-03-01T08", "now"])
+def test_parse_range_offers_utc_where_an_offset_had_seconds() -> None:
+    """New York left local mean time (-04:56:02) at noon on 1883-11-18: the texts
+    offered for the doubled minutes are ones a bound takes."""
+    anchor = _anchor("1880-01-01T00:00:00+00:00", "America/New_York")
+    with pytest.raises(IncrementalRangeInvalid) as refusal:
+        parse_range("1883-11-18T12:00", "1883-11-19", anchor)
+    offers = str(refusal.value).split("write ")[1].split(" or ")
+    assert offers == ["1883-11-18T16:56:02+00:00", "1883-11-18T12:00:00-05:00"]
+    for offer in offers:
+        parse_range(offer, "1883-11-19", anchor)
+
+
+@pytest.mark.parametrize(
+    "bound", ["2020-3-1", "20200301", "2020-03-01T08", "2020-03-01T08:00-00:60", "now"]
+)
 def test_parse_range_refuses_another_form(bound: str) -> None:
     """The refusal names the option and the forms."""
     anchor = _anchor("2020-03-01T00:00:00+00:00", "UTC")

@@ -20,7 +20,12 @@ from fabulexa_forge.errors import (
     IncrementalPeriodRegimeMismatch,
     IncrementalRangeInvalid,
 )
-from fabulexa_forge.written_time import DAY, read_length_option, read_range_moment
+from fabulexa_forge.written_time import (
+    DAY,
+    read_length_option,
+    read_range_moment,
+    written_instant,
+)
 
 
 @dataclass(frozen=True)
@@ -335,7 +340,7 @@ def _localize_strict(naive: datetime, tz: tzinfo) -> datetime:
     if utc0 != utc1:
         raise IncrementalRangeInvalid(
             f"{naive.isoformat()!r} is ambiguous in {tz!r} (DST fold);"
-            f" write {aware_fold0.isoformat()} or {aware_fold1.isoformat()}"
+            f" write {written_instant(aware_fold0)} or {written_instant(aware_fold1)}"
         )
 
     return aware_fold0

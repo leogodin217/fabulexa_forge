@@ -17,7 +17,7 @@ import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Final, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -27,8 +27,8 @@ class UnquotedTime:
     """A config scalar that stands without quotes and that YAML would turn into
     a date, a datetime or, for `12:30:00`, a number: the text as written.
 
-    A field that takes no date or time refuses it, as it refused what YAML made
-    of it.
+    A field that takes no date or time refuses it, one that takes a number too:
+    a clock reading is no number of seconds.
     """
 
     text: str
@@ -52,6 +52,7 @@ _DAY_PATTERN: Final = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
 _CLOCK_PATTERN: Final = (
     r"(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,6})?)?"
 )
+_OFFSET_PATTERN: Final = r"(?:[01][0-9]|2[0-3]):[0-5][0-9]"
 _LOCAL_PATTERN: Final = rf"{_DAY_PATTERN}[T ]{_CLOCK_PATTERN}"
 
 DAY: Final = WrittenForm(
@@ -66,7 +67,7 @@ LOCAL_TIME: Final = WrittenForm(
 OFFSET_TIME: Final = WrittenForm(
     "a time with an offset",
     "2026-01-05T09:00-05:00",
-    re.compile(rf"{_LOCAL_PATTERN}(?:Z|[+-][0-9]{{2}}:[0-9]{{2}})"),
+    re.compile(rf"{_LOCAL_PATTERN}(?:Z|[+-]{_OFFSET_PATTERN})"),
     datetime.fromisoformat,
 )
 CLOCK_TIME: Final = WrittenForm(
@@ -183,6 +184,19 @@ def read_range_moment(text: str) -> datetime:
     return read_moment(text, (DAY, LOCAL_TIME, OFFSET_TIME))
 
 
+def written_instant(moment: datetime) -> str:
+    """The text of an instant for a refusal to offer, one `read_range_moment`
+    reads back: in UTC where the zone's offset then had seconds.
+
+    Args:
+        moment: A tz-aware datetime.
+    """
+    text = moment.isoformat()
+    if OFFSET_TIME.pattern.fullmatch(text) is not None:
+        return text
+    return moment.astimezone(timezone.utc).isoformat()
+
+
 def read_range_bound(text: str) -> str:
     """Check a `--from` or `--to` before any data is opened, when it is not yet
     known whether the data has a start date.
@@ -272,6 +286,6 @@ def read_length_option(
         ValueError: The text is no such number in plain digits.
     """
     pattern = _NUMBER_TEXT if fraction else _WHOLE_NUMBER_TEXT
-    if pattern.fullmatch(text) is None:
+    if pattern.fullmatch(text) is None or not math.isfinite(float(text)):
         raise _length_refusal(text, unit, fraction)
     return float(text) if fraction else int(text)
