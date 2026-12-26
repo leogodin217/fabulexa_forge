@@ -308,7 +308,7 @@ Parse-time rules are validators on `DateDimensionConfig` / `DateRefSpec` /
 
 | Validator | Refuses |
 |---|---|
-| `DateDimensionConfig.bounds_are_strings` (`before` mode, so the author sees this rule rather than a type-union failure, and so no other input Pydantic's `date` would accept — an unquoted YAML date, an integer read as a Unix timestamp — can parse silently to a wrong day) | A non-`str` value for `from` / `to` |
+| `DateDimensionConfig.bound_is_a_day` | A `from` / `to` that is not a day, `2026-01-05`, with or without quotes ([`written-times.md`](written-times.md)): Pydantic's `date` would read a number as seconds since 1970 and a datetime as its day |
 | `DateDimensionConfig.range_ordered` | `to` before `from` |
 | `DateRefSpec.exactly_one_shape` | Zero or more than one of `source` / `from` / `scd_window`; `format` without `from` or `from` without `format`; an empty column name; a `format` outside the declared-parse directive rules or not date-complete (time-only). A `scd_window` value outside `valid_from` / `valid_to` is a type refusal |
 | `ColumnDecl.exactly_one_column_mode` | `date_ref` together with any other column mode, or no mode at all |

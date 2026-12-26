@@ -39,8 +39,9 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Literal, cast
+from typing import TYPE_CHECKING, Final, Literal, TypeVar, cast
 
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.datasets import (
@@ -52,6 +53,12 @@ from fabulexa_forge.datasets import (
 from fabulexa_forge.errors import ExporterError
 from fabulexa_forge.reader import open_emit, pin_session_timezone, validate
 from fabulexa_forge.reader.errors import ReaderError
+from fabulexa_forge.written_time import (
+    read_base_date,
+    read_length_option,
+    read_range_bound,
+    read_zone,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -70,6 +77,36 @@ if TYPE_CHECKING:
 _DATASETS_GET_TIMEOUT_SECONDS: Final = 30.0
 """Network timeout for `datasets get`'s urllib transport — CLI presentation,
 not an author-configured value."""
+
+_Read = TypeVar("_Read")
+
+
+def _option(read: Callable[[str], _Read]) -> Callable[[str], _Read]:
+    """An argparse `type` that prints a reader's own refusal: of a ValueError
+    argparse gives the reader's name and not its message.
+
+    Args:
+        read: Reads the option's text; its refusal is a ValueError.
+
+    Returns:
+        The reader, refusing by `argparse.ArgumentTypeError` (exit 2).
+    """
+    import argparse
+
+    def read_option(text: str) -> _Read:
+        try:
+            return read(text)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(str(exc)) from None
+
+    return read_option
+
+
+def _zone_name(text: str) -> str:
+    """A `--timezone` that names a zone, as text: the anchor's precedence reads
+    it (`resolve_effective_anchor`)."""
+    read_zone(text)
+    return text
 
 
 def _print_check_result(result: "CheckResult") -> None:
@@ -498,13 +535,17 @@ def _cmd_export(args: list[str]) -> int:
     parser.add_argument("config_path", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--fmt", required=True)
-    parser.add_argument("--base-date", type=datetime.fromisoformat, default=None)
-    parser.add_argument("--timezone", type=str, default=None)
+    parser.add_argument("--base-date", type=_option(read_base_date), default=None)
+    parser.add_argument("--timezone", type=_option(_zone_name), default=None)
     parser.add_argument(
         "--next", dest="next_window", action="store_true", default=False
     )
-    parser.add_argument("--from", dest="range_from", type=str, default=None)
-    parser.add_argument("--to", dest="range_to", type=str, default=None)
+    parser.add_argument(
+        "--from", dest="range_from", type=_option(read_range_bound), default=None
+    )
+    parser.add_argument(
+        "--to", dest="range_to", type=_option(read_range_bound), default=None
+    )
 
     parsed = parser.parse_args(args)
 
@@ -698,10 +739,15 @@ def _cmd_stream(args: list[str]) -> int:
     parser.add_argument("--fmt", required=True)
     parser.add_argument("--sink", required=True)
     parser.add_argument("--out", type=Path, default=None)
-    parser.add_argument("--base-date", type=datetime.fromisoformat, default=None)
-    parser.add_argument("--timezone", type=str, default=None)
+    parser.add_argument("--base-date", type=_option(read_base_date), default=None)
+    parser.add_argument("--timezone", type=_option(_zone_name), default=None)
     parser.add_argument("--speed", type=float, default=None)
-    parser.add_argument("--idle-cap", dest="idle_cap", type=float, default=None)
+    parser.add_argument(
+        "--idle-cap",
+        dest="idle_cap",
+        type=_option(partial(read_length_option, unit="seconds", fraction=True)),
+        default=None,
+    )
     parser.add_argument("--fast", action="store_true", default=False)
     parser.add_argument(
         "--bootstrap-servers", dest="bootstrap_servers", type=str, default=None
@@ -1061,15 +1107,20 @@ def _cmd_mixer(args: list[str]) -> int:
     parser.add_argument("emit_dir", type=Path)
     parser.add_argument("config_path", type=Path)
     parser.add_argument("--fmt", required=True)
-    parser.add_argument("--base-date", type=datetime.fromisoformat, default=None)
-    parser.add_argument("--timezone", type=str, default=None)
+    parser.add_argument("--base-date", type=_option(read_base_date), default=None)
+    parser.add_argument("--timezone", type=_option(_zone_name), default=None)
     parser.add_argument("--speed", type=float, default=1.0)
     play_group = parser.add_mutually_exclusive_group()
     play_group.add_argument(
         "--play", dest="playing", action="store_true", default=False
     )
     play_group.add_argument("--paused", dest="playing", action="store_false")
-    parser.add_argument("--tick", dest="tick_seconds", type=float, default=0.05)
+    parser.add_argument(
+        "--tick",
+        dest="tick_seconds",
+        type=_option(partial(read_length_option, unit="seconds", fraction=True)),
+        default=0.05,
+    )
     parser.add_argument(
         "--bootstrap-servers", dest="bootstrap_servers", type=str, default=None
     )
@@ -1077,7 +1128,11 @@ def _cmd_mixer(args: list[str]) -> int:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--consumer", action="store_true", default=False)
     parser.add_argument(
-        "--window", dest="windows", type=int, action="append", default=[]
+        "--window",
+        dest="windows",
+        type=_option(partial(read_length_option, unit="milliseconds")),
+        action="append",
+        default=[],
     )
     parser.add_argument("--join", dest="joins", type=str, action="append", default=[])
     parser.add_argument(

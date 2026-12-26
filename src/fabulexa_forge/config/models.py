@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping, Sequence
-from datetime import date, datetime, time
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Annotated, Final, Literal, TypeAlias, get_args
 
 from pydantic import (
@@ -34,6 +34,15 @@ from fabulexa_forge._sql import (
     validate_date_parse_format,
 )
 from fabulexa_forge.anchor import TemporalGrain, TemporalRender
+from fabulexa_forge.written_time import (
+    CELL_FORMS,
+    DAY,
+    UnquotedTime,
+    read_base_date,
+    read_length,
+    read_written,
+    read_zone,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -136,6 +145,12 @@ class StrictBaseModel(BaseModel):
     """Base model rejecting unknown fields (extra='forbid')."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+
+def _whole_nanoseconds(value: object) -> object:
+    """A field's length of time, or its explicit null, checked by the one reader
+    (`written_time.read_length`) before Pydantic would convert it."""
+    return None if value is None else read_length(value, "nanoseconds")
 
 
 # ---------------------------------------------------------------------------
@@ -2173,6 +2188,10 @@ class BaseConfig(StrictBaseModel):
     slice_at: int | None = None
     """Inclusive point-in-time horizon (sim-time ns). Absent -> tape's end.
     Mutually exclusive with `incremental` (enforced on ExportConfig)."""
+
+    _slice_at_is_a_length = field_validator("slice_at", mode="before")(
+        _whole_nanoseconds
+    )
     declare_keys: bool | None = None
     """Emit declared key constraints (PK/UNIQUE) for the DuckDB writer,
     resolved from the sidecar's presentation_keys registry. Absent or False
@@ -2297,15 +2316,42 @@ class RebaseConfig(StrictBaseModel):
     """Author-declared rendering clock: wallclock origin, zone, and/or grain."""
 
     base_date: datetime | None = None
-    """The wallclock origin to use when converting sim_time values to timestamps."""
+    """The wallclock origin to use when converting sim_time values to timestamps:
+    a day, its midnight, or a time without an offset."""
     timezone: str | None = None
-    """The display/localization timezone applied to rendered timestamps."""
+    """The display/localization timezone applied to rendered timestamps: an IANA
+    zone name."""
     grain: TemporalGrain | None = None
     """The grain election: every rendered temporal value (instant elections,
     SCD-2 window bounds, streaming's `ts`) truncates its local wall clock to
     whole seconds / minutes. Absent: the default µs truncation, byte-identical
     output. Config-only (no CLI flag); a grain with no resolvable anchor
     refuses (`RebaseOriginUnresolvable`), never a silent no-op."""
+
+    @field_validator("base_date", mode="before")
+    @classmethod
+    def base_date_well_written(cls, value: object) -> object:
+        """`base_date` is in an approved form. A datetime comes from a config
+        built in Python, and the resolver checks it.
+
+        Raises:
+            ValueError: It is not.
+        """
+        if value is None or isinstance(value, datetime):
+            return value
+        return read_base_date(value)
+
+    @field_validator("timezone")
+    @classmethod
+    def timezone_known(cls, value: str | None) -> str | None:
+        """`timezone` names a zone of the time zone database.
+
+        Raises:
+            ValueError: It does not.
+        """
+        if value is not None:
+            read_zone(value)
+        return value
 
     @model_validator(mode="after")
     def at_least_one_knob(self) -> Self:
@@ -2331,6 +2377,10 @@ class IncrementalConfig(StrictBaseModel):
     sim_period_ns: int | None = None
     """Sim-time-regime cadence in nanoseconds; requires no wallclock anchor."""
 
+    _sim_period_is_a_length = field_validator("sim_period_ns", mode="before")(
+        _whole_nanoseconds
+    )
+
     @model_validator(mode="after")
     def exactly_one_cadence(self) -> Self:
         """Exactly one of period / sim_period_ns is set; sim_period_ns >= 1."""
@@ -2349,46 +2399,24 @@ class IncrementalConfig(StrictBaseModel):
         return self
 
 
-_ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-"""A `date_dimension` bound's one written form."""
-
-
 class DateDimensionConfig(StrictBaseModel):
     """The inclusive calendar range the generated `dim_date` covers."""
 
     from_: date = Field(alias="from")
-    """First calendar day, inclusive. Loaded from an ISO `YYYY-MM-DD` string."""
+    """First calendar day, inclusive: a day, `2026-01-05`."""
     to: date
     """Last calendar day, inclusive; not before `from_` (`range_ordered`)."""
 
-    @model_validator(mode="before")
+    @field_validator("from_", "to", mode="before")
     @classmethod
-    def bounds_are_strings(cls, data: object) -> object:
-        """Refuse anything but a `YYYY-MM-DD` string for either bound.
-
-        Both bounds must arrive as `YYYY-MM-DD` strings, so the author sees
-        this rule rather than a type-union failure — and so no other input
-        Pydantic's `date` would accept (an unquoted YAML date, an integer or
-        a numeric string read as a Unix timestamp, a datetime read as its
-        day) can parse silently to a wrong day. Reads the alias key `from`
-        (and `from_` under populate_by_name).
+    def bound_is_a_day(cls, value: object) -> object:
+        """Each bound is a day, quoted or not. Pydantic's `date` would take a
+        number as a Unix timestamp and a datetime as its day.
 
         Raises:
-            ValueError: `from` or `to` is present and not a `YYYY-MM-DD`
-                string.
+            ValueError: It is not.
         """
-        if not isinstance(data, dict):
-            return data
-        for data_key, label in (("from", "from"), ("from_", "from"), ("to", "to")):
-            if data_key in data and not (
-                isinstance(data[data_key], str)
-                and _ISO_DATE.fullmatch(data[data_key]) is not None
-            ):
-                raise ValueError(
-                    f"date_dimension.{label} must be a quoted ISO date string,"
-                    f" YYYY-MM-DD (got {data[data_key]!r})"
-                )
-        return data
+        return read_written(value, (DAY,))
 
     @model_validator(mode="after")
     def range_ordered(self) -> Self:
@@ -2470,26 +2498,53 @@ def canonical_supplement_type(type_text: str) -> str:
     return f"DECIMAL({precision},{scale})"
 
 
-def _check_supplement_row_scalar(value: object, row_index: int, col: str) -> None:
-    """Refuse a `bool` or temporal scalar YAML resolved before this model
-    sees it (`bool` first — it is an `int` subclass).
+def _read_supplement_cell(
+    value: object, row_index: int, col: str, canonical_type: str | None
+) -> object:
+    """One inline cell, read before Pydantic's union check.
 
     Args:
-        value: One raw inline-row cell, before Pydantic's union check.
+        value: The raw cell.
         row_index: The 1-based row position, for the message.
         col: The cell's column name, for the message.
+        canonical_type: The column's type, or None when it is not known (the
+            columns' own rules refuse it).
+
+    Returns:
+        The cell as declared; in a column of a date or time type its text, with
+        or without quotes the same.
 
     Raises:
-        ValueError: `value` is a `bool`, or a `date` / `datetime` / `time`.
+        ValueError: `value` is a `bool`; or in a column of a date or time type
+            it is in no form that type takes (`CELL_FORMS`); or in any other
+            column it is a date or a time without quotes.
     """
     if isinstance(value, bool):
         raise ValueError(
             f"supplement rows: quote boolean values (row {row_index}, column {col!r})"
         )
-    if isinstance(value, (date, datetime, time)):
+    forms = CELL_FORMS.get(canonical_type or "")
+    if forms is not None and value is not None:
+        try:
+            read_written(value, forms)
+        except ValueError as exc:
+            raise ValueError(
+                f"supplement rows: {exc} (row {row_index}, column {col!r})"
+            ) from None
+    elif isinstance(value, UnquotedTime):
         raise ValueError(
-            f"supplement rows: quote temporal values (row {row_index}, column {col!r})"
+            f"supplement rows: quote temporal values (row {row_index}, column"
+            f" {col!r}): '{value.text}'"
         )
+    return value.text if isinstance(value, UnquotedTime) else value
+
+
+def _canonical_type_or_none(type_text: object) -> str | None:
+    """`canonical_supplement_type`, or None for a text it refuses."""
+    try:
+        return canonical_supplement_type(str(type_text))
+    except ValueError:
+        return None
 
 
 class SupplementDecl(StrictBaseModel):
@@ -2500,19 +2555,20 @@ class SupplementDecl(StrictBaseModel):
     tables (`supplements_names_unique` on ExportConfig)."""
     columns: dict[str, str]
     """Ordered column name -> type text from the supplement type vocabulary
-    (`supplement_types_known`). Non-empty; names are SQL identifiers. Cells
-    are cast by the session's VARCHAR cast, whose leniency is the contract:
-    a fractional text rounds into an integer column (`1.5` -> 2), a DECIMAL
-    rounds to its scale, boolean spellings are DuckDB's."""
+    (`supplement_types_known`). Non-empty; names are SQL identifiers. The
+    session's VARCHAR cast reads the cells, leniently: `1.5` rounds into an
+    integer column, a DECIMAL to its scale. An inline date or time is held to
+    the forms of `CELL_FORMS` first; a file's is data, read by the cast alone."""
     file: str | None = None
     """CSV path, resolved against the config file's directory by
     `load_supplements`; the model never touches the filesystem. Exactly one
     of `file` / `rows`."""
     rows: list[dict[str, str | int | float | None]] | None = None
     """Inline rows in output order; each row's keys equal `columns`' names.
-    Quote any value YAML would not read as a plain string: temporal and
-    boolean scalars are refused; numeric look-alikes (`010`, `1_000`,
-    `12:30:00`) are not detectable and ship as the number YAML made."""
+    A date or a time stands in a column of its type, with or without quotes;
+    elsewhere quote it, and quote a boolean: without quotes both are refused.
+    Numeric look-alikes (`010`, `1_000`) are not detectable and ship as the
+    number YAML made."""
     description: str | None = None
     """Table prose; rendered and embedded like a declared table's.
     Presentation only — excluded from the incremental fingerprint."""
@@ -2522,25 +2578,28 @@ class SupplementDecl(StrictBaseModel):
 
     @field_validator("rows", mode="before")
     @classmethod
-    def supplement_rows_scalars(cls, value: object) -> object:
-        """Refuse a `date` / `datetime` / `time` cell ("quote temporal
-        values") and a `bool` cell ("quote boolean values"), each naming the
-        1-based row and the column, before Pydantic's union check so the
-        author sees the rule, not a union-failure text. `bool` is checked
-        before `int` (it is an `int` subclass). Any other shape passes
-        through to the union.
+    def supplement_rows_scalars(cls, value: object, info: ValidationInfo) -> object:
+        """Read every cell of every row (`_read_supplement_cell`) before
+        Pydantic's union check, so the author sees the rule, the 1-based row and
+        the column, not a union-failure text. Any other shape passes through to
+        the union.
 
         Raises:
-            ValueError: A temporal or boolean scalar cell.
+            ValueError: A cell is refused.
         """
         if not isinstance(value, list):
             return value
-        for row_index, row in enumerate(value, start=1):
-            if not isinstance(row, dict):
-                continue
-            for col, cell in row.items():
-                _check_supplement_row_scalar(cell, row_index, col)
-        return value
+        columns: dict[str, str] = info.data.get("columns", {})
+        types = {name: _canonical_type_or_none(text) for name, text in columns.items()}
+        return [
+            {
+                col: _read_supplement_cell(cell, row_index, col, types.get(col))
+                for col, cell in row.items()
+            }
+            if isinstance(row, dict)
+            else row
+            for row_index, row in enumerate(value, start=1)
+        ]
 
     @model_validator(mode="after")
     def supplement_name_is_sql_identifier(self) -> Self:
@@ -3021,7 +3080,7 @@ class KindStream(StrictBaseModel):
     kind its row names, then that kind (through `kind_labels`)."""
     created_sim_time: str | None = None
     """The output name of the record's creation instant (its records row's
-    `created_sim_time`, as wall-clock text or in the format `render` names), after the
+    `created_sim_time`, in the format `render` names), after the
     identity entries and before the properties, in every event with an after-image.
     Requires a resolved anchor (business pass) unless `render` names the raw count;
     neither `properties` nor `rename` may then name `created_sim_time`. Absent = not
@@ -3359,6 +3418,18 @@ class ClockConfig(StrictBaseModel):
     """Real-seconds ceiling on inter-event delay under `realtime`; absent = uncapped.
     Forbidden under `fast`; must be > 0."""
 
+    @field_validator("idle_cap_seconds", mode="before")
+    @classmethod
+    def idle_cap_is_a_length(cls, value: object) -> object:
+        """`idle_cap_seconds` is a finite number of seconds, without quotes.
+
+        Raises:
+            ValueError: It is not.
+        """
+        if value is None:
+            return None
+        return read_length(value, "seconds", fraction=True)
+
     @model_validator(mode="after")
     def mode_fields_consistent(self) -> Self:
         """Enforce per-mode field presence on ClockConfig.
@@ -3674,6 +3745,8 @@ class ClusteredTemporal(StrictBaseModel):
     """Number of cluster centers; >= 1."""
     width: int
     """Window half-width in the column's own units (ns); > 0."""
+
+    _width_is_a_length = field_validator("width", mode="before")(_whole_nanoseconds)
 
     @model_validator(mode="after")
     def clusters_and_width_positive(self) -> Self:
@@ -4012,6 +4085,25 @@ class ShiftOffset(StrictBaseModel):
     distribution: Distribution
     """The per-event additive delta shape, in ns; rounded round-half-to-even
     to BIGINT."""
+
+    @field_validator("distribution", mode="before")
+    @classmethod
+    def offsets_are_lengths(cls, value: object) -> object:
+        """Every number of the distribution is a finite number of nanoseconds,
+        without quotes.
+
+        Raises:
+            ValueError: One is not; names it.
+        """
+        if not isinstance(value, dict):
+            return value
+        for name in ("low", "high", "mean", "stddev"):
+            if value.get(name) is not None:
+                try:
+                    read_length(value[name], "nanoseconds", fraction=True)
+                except ValueError as exc:
+                    raise ValueError(f"{name}: {exc}") from None
+        return value
 
 
 class ShiftCollide(StrictBaseModel):

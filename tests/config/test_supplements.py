@@ -3,17 +3,22 @@ ExportConfig.supplements, and canonical_supplement_type."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
-import yaml
 from pydantic import ValidationError
 
+from fabulexa_forge.config.loader import load_yaml_mapping
 from fabulexa_forge.config.models import ExportConfig, canonical_supplement_type
 
 
 def _yaml_rows(text: str) -> list[dict[str, object]]:
     """Parse a YAML rows list, so an unquoted scalar folds exactly as it
-    would from an author's config file (a `date`/`bool` Python object)."""
-    return yaml.safe_load(text)
+    would from an author's config file (an `UnquotedTime`, a `bool`)."""
+    document = load_yaml_mapping(f"rows:\n{text}", "export config", Path("c.yaml"))
+    assert isinstance(document, dict)
+    rows: list[dict[str, object]] = document["rows"]
+    return rows
 
 
 def _dimensional_config(
@@ -270,17 +275,70 @@ def test_supplement_inline_row_extra_key_refused() -> None:
         ExportConfig.model_validate(_dimensional_config([decl]))
 
 
-def test_supplement_unquoted_temporal_row_refused() -> None:
-    """Unquoted `2024-01-01` is refused naming the row and column."""
-    rows = _yaml_rows("- {code: US, d: 2024-01-01}\n")
+def test_supplement_unquoted_date_in_a_text_column_refused() -> None:
+    """An unquoted `2024-01-01` in a VARCHAR column is refused naming the row and
+    column: the text could be the date's or the author's."""
+    rows = _yaml_rows("- {code: US, label: 2024-01-01}\n")
+    decl = _region_supplement(file=None, rows=rows)
+    with pytest.raises(
+        ValidationError, match=r"quote temporal values \(row 1, column 'label'\)"
+    ):
+        ExportConfig.model_validate(_dimensional_config([decl]))
+
+
+@pytest.mark.parametrize(
+    ("sql_type", "cell", "text"),
+    [
+        ("DATE", "2024-01-01", "2024-01-01"),
+        ("date", "'2024-01-01'", "2024-01-01"),
+        ("TIME", "12:30:00", "12:30:00"),
+        ("TIME", "'09:05'", "09:05"),
+        ("TIMESTAMP", "2024-01-01 09:05:00", "2024-01-01 09:05:00"),
+        ("TIMESTAMP", "2024-01-01", "2024-01-01"),
+        ("TIMESTAMPTZ", "2024-01-01T09:05Z", "2024-01-01T09:05Z"),
+        ("DATE", "null", None),
+    ],
+)
+def test_supplement_date_cells_load_with_or_without_quotes(
+    sql_type: str, cell: str, text: str | None
+) -> None:
+    """A cell of a date or time type is kept as the text the author wrote."""
     decl = _region_supplement(
         file=None,
-        columns={"code": "VARCHAR", "d": "DATE"},
-        rows=rows,
+        columns={"code": "VARCHAR", "d": sql_type},
+        rows=_yaml_rows(f"- {{code: US, d: {cell}}}\n"),
     )
-    with pytest.raises(
-        ValidationError, match=r"quote temporal values \(row 1, column 'd'\)"
-    ):
+    config = ExportConfig.model_validate(_dimensional_config([decl]))
+    assert config.supplements is not None
+    assert config.supplements[0].rows == [{"code": "US", "d": text}]
+
+
+@pytest.mark.parametrize(
+    ("sql_type", "cell"),
+    [
+        ("DATE", "2024-1-5"),
+        ("DATE", "2024/01/05"),
+        ("DATE", "'2024-01-05 10:00'"),
+        ("DATE", "epoch"),
+        ("DATE", "''"),
+        ("DATE", "20240105"),
+        ("TIME", "9:05:00"),
+        ("TIME", "'2024-01-05'"),
+        ("TIMESTAMP", "2024-01-05T09:00:00-05:00"),
+        ("TIMESTAMPTZ", "'2024-01-05 09:00:00 Asia/Tokyo'"),
+    ],
+)
+def test_supplement_date_cells_in_another_form_refused(
+    sql_type: str, cell: str
+) -> None:
+    """Every spelling DuckDB's cast would take beyond the approved forms, and one
+    it would shift by the offset, is refused at load."""
+    decl = _region_supplement(
+        file=None,
+        columns={"code": "VARCHAR", "d": sql_type},
+        rows=_yaml_rows(f"- {{code: US, d: {cell}}}\n"),
+    )
+    with pytest.raises(ValidationError, match=r"write a .*\(row 1, column 'd'\)"):
         ExportConfig.model_validate(_dimensional_config([decl]))
 
 

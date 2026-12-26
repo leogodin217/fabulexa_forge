@@ -511,6 +511,15 @@ class TestRefusal:
             " of from: elem__enqueued_at",
         ]
 
+    def test_a_history_of_an_unknown_kind_is_refused_as_before(
+        self, marked: Path, refuse: Refuse
+    ) -> None:
+        """Looking for the marks leaves the compile's own refusal to speak."""
+        grain: Config = {"grain": "history_point", "kind": "nosuch", "property": "x"}
+        assert refuse(marked, _warehouse(grain, [{"name": "v", "from": "value"}])) == [
+            "history value of 'x': source table 'records__nosuch' not found in sidecar"
+        ]
+
     def test_every_stream_at_once(self, marked: Path, refuse: Refuse) -> None:
         config = _streams(
             {

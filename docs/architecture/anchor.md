@@ -44,16 +44,15 @@ Two author-controlled knobs are resolved against the sidecar:
   `timezone` lives here, not in the reader or its consumers.
 - **Output.** One `EffectiveAnchor(start_instant: datetime, timezone: ZoneInfo)`,
   or `None` when no anchor is determinable. `start_instant` is tz-aware.
-- **CLI parse vs. resolution.** `--base-date` is declared with argparse
-  `type=datetime.fromisoformat` (the verb's typed-callable pattern), so a bare
-  date (`2020-03-01` → naive midnight) or a full datetime parses and any other
-  string is an argparse usage error (exit 2). `--timezone` is a plain `str`.
-  All *semantic* validation — naive-ness, zone existence, instant resolvability —
-  lives in the resolver, so a well-formed but tz-aware `--base-date`
-  (`2020-03-01T00:00:00+05:00`) parses cleanly and is then rejected by the
-  resolver with `RebaseDateNotNaive`, the same path a tz-aware config
-  `rebase.base_date` takes. CLI and config share one naive-ness check and one zone
-  check.
+- **Reading vs. resolution.** How `base_date` and `timezone` are written is judged
+  before any data is opened, by the one reader of dates
+  ([`written-times.md`](written-times.md)): in the config a refusal is a
+  `ConfigError` at load, on the command line a usage error (exit 2). A
+  `base_date` is a day or a time without an offset, and `timezone` a known zone.
+  The resolver's own checks of both (`RebaseDateNotNaive`,
+  `RebaseUnknownTimezone`) hold for a caller in Python, which hands it datetimes
+  and names no reader has seen, and for the sidecar's zone. Whether the instant
+  resolves can only be known here.
 - **Call site.** `cmd_export` owns resolution. Inside its existing
   `try`/`except (ReaderError, ExporterError)` funnel, after `open_emit` and
   `load_export_config`, it reads `emit.sidecar.runtime()` and calls
@@ -116,7 +115,7 @@ datetime — including a naive value — is a malformed emit and raises
 |---|---|
 | bare date `2020-03-01` | `2020-03-01T00:00:00` (midnight) localized in the effective zone. |
 | naive datetime `2020-03-01T08:00:00` | that civil time localized in the effective zone. |
-| value carrying a UTC offset / tzinfo | rejected — `RebaseDateNotNaive`. |
+| value carrying a UTC offset | refused where it is read (`written-times.md`); a tz-aware datetime from Python — `RebaseDateNotNaive`. |
 
 The zone is set *only* via `timezone` / `--timezone`, so there is one way to
 express it and no offset-vs-zone conflict. Midnight is the canonical instant of a
@@ -200,8 +199,9 @@ this same interpolation, byte-identical across every mode.
 ## Validation Rules
 
 `RebaseConfig` ([`config/models.py`](../../src/fabulexa_forge/config/models.py))
-declares only shape; semantic checks belong to the resolver, so config-supplied
-and CLI-supplied values share one validation path. An empty `rebase: {}` (both
+holds `base_date` and `timezone` to their written forms, as the command line does,
+through one reader ([`written-times.md`](written-times.md)); what depends on both
+or on the sidecar belongs to the resolver. An empty `rebase: {}` (both
 fields absent) fails the model's `at_least_one_knob` validator at config-load
 time; `load_export_config` funnels the Pydantic `ValidationError` into
 `ConfigError` (an `ExporterError`). This rejection is at load, not in the

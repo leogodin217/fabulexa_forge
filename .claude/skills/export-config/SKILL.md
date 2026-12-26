@@ -1135,7 +1135,10 @@ before you rely on it.
   `render: {<column>: {bool_parse: {true: "yes", false: "no"}}}`. Quote the texts. The
   match is exact, and a third text refuses the export, or is NULL with a notice in a corrupted bundle.
   Base takes none.
-- **`date_dimension`** (`from` / `to`, ISO dates) generates `dim_date`
+- **Dates, times and lengths** have one set of forms, refused otherwise at load: a day
+  `2026-01-05`, a time `2026-01-05T09:00`, a length as a plain number of the unit its
+  setting names (`docs/architecture/written-times.md` lists each place).
+- **`date_dimension`** (`from` / `to`, days) generates `dim_date`
   (`examples/recipes/date-dimension/config.yaml`); `date_ref` columns key into it. Its
   range must cover every date a `date_ref` produces. Span the emit, not its
   history: from the anchor (`runtime.start_datetime`) to the horizon (the anchor

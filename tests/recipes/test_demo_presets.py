@@ -168,3 +168,9 @@ def test_topic_named_for_kind_vocabulary_is_reported(tmp_path: Path, word: str) 
     assert violations == [
         f"topic 'marketplace.{word}' is the kind vocabulary word '{word}'"
     ]
+
+
+def test_the_built_in_demo_has_the_topics_its_join_names() -> None:
+    """`make mixer-demo` without an example: `--join admission:patient`."""
+    config = load_stream_config(_EXAMPLES_ROOT.parents[1] / "dev/demo/config.yaml")
+    assert set(build_topic_set(config)) == {"patient", "admission"}

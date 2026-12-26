@@ -16,13 +16,15 @@
 # the join's null_rate climb and the windows stop firing: one slow stream
 # stalls the whole pipeline. (See docs/architecture/mixer-consumer.md.)
 #
-# Topic names are the kind names (default routing). Launch is PAUSED — the
+# Each stream's `name` is its topic, here the kind's own name. Launch is PAUSED — the
 # operator drives play / speed / lag / mute / ingest-rate live from the board.
 
 content: state-changes
 
-kinds:
-  - kind: patient
+streams:
+  - name: patient
+    kind: patient
     properties: [status]
-  - kind: admission
+  - name: admission
+    kind: admission
     properties: []

@@ -10,7 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Final, Literal
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fabulexa_forge.errors import (
     RebaseDateNotNaive,
@@ -20,8 +19,11 @@ from fabulexa_forge.errors import (
     RebaseTimezoneUnresolvable,
     RebaseUnknownTimezone,
 )
+from fabulexa_forge.written_time import read_zone
 
 if TYPE_CHECKING:
+    from zoneinfo import ZoneInfo
+
     from fabulexa_forge.config.models import RebaseConfig
     from fabulexa_forge.reader.sidecar import RuntimeAnchor
 
@@ -115,9 +117,9 @@ def _resolve_zone(zone_str: str) -> ZoneInfo:
         RebaseUnknownTimezone: The zone string is not a known IANA zone.
     """
     try:
-        return ZoneInfo(zone_str)
-    except (ZoneInfoNotFoundError, KeyError):
-        raise RebaseUnknownTimezone(f"unknown IANA timezone: {zone_str!r}") from None
+        return read_zone(zone_str)
+    except ValueError as exc:
+        raise RebaseUnknownTimezone(str(exc)) from None
 
 
 def _parse_sidecar_instant(start_datetime: str) -> datetime:

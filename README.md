@@ -112,8 +112,12 @@ over the config's `rebase` block, which wins over the sidecar:
 
 | Option | Meaning |
 |---|---|
-| `--base-date DATETIME` | ISO datetime the run's origin is shifted to (time rebasing). Precedence: flag → `rebase.base_date` → keep the sidecar origin. |
+| `--base-date DATETIME` | Day (`2026-01-05`) or time without an offset (`2026-01-05T09:00`) the run's origin is shifted to (time rebasing). Precedence: flag → `rebase.base_date` → keep the sidecar origin. |
 | `--timezone ZONE` | IANA zone wallclock columns render in. Precedence: flag → `rebase.timezone` → sidecar `runtime.timezone`. |
+
+Dates, times and lengths have one set of forms, in a config and on the command line;
+anything else is refused before the data is opened:
+[docs/architecture/written-times.md](docs/architecture/written-times.md).
 
 ### `validate`
 
@@ -145,7 +149,7 @@ config its own file if each needs its pair.
 |---|---|
 | `--fmt csv\|duckdb` | Required. Output format. |
 | `--next` | Incremental export: emit the next window per the config's `incremental` cadence block, advancing the cursor stored in `<out>`. Exit `3` once the tape is drained. |
-| `--from START --to END` | One-shot export of the half-open window `[START, END)`, no cursor. When an anchor resolves, bounds are naive civil datetimes in the anchor timezone (a bare date is midnight); with no anchor they are integer sim-time nanoseconds. `<out>` must not already exist. Not combinable with `--next`. |
+| `--from START --to END` | One-shot export of the half-open window `[START, END)`, no cursor. When an anchor resolves, a bound is a day (its midnight) or a time (`2026-01-05T09:00`) in the anchor timezone, or a time with its own offset; with no anchor they are integer sim-time nanoseconds. `<out>` must not already exist. Not combinable with `--next`. |
 
 ### `init`
 
