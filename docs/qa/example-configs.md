@@ -31,7 +31,7 @@ the world's one pinned run.
 What the moves did to the profiles is in
 [`merge-gate/domain-reading.md`](merge-gate/domain-reading.md).
 
-saas-billing's `custom_tier.csv` was derived on `65e40fad5`; on `fdd34de09` the rule
+saas-billing's `custom_tier.csv` was derived on `65e40fad5`; on `116b9919c` the rule
 picks the same four companies in the same order, with the same review dates.
 
 ## How they are checked

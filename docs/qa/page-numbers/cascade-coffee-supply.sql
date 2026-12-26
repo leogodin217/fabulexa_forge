@@ -1163,11 +1163,9 @@ SELECT bool_and(period_from = before) FILTER (WHERE before IS NOT NULL),
     AND opened_at >= TIMESTAMP '2025-10-01')) FILTER (WHERE before IS NULL)
 FROM cut;
 
--- Most boxes are there more than a day before.
 -- @ source.yaml, base.yaml, dimensional.yaml
--- > When the customer was told it would be there {at the latest}.
-SELECT count(*) FILTER (WHERE delivered_at < promised_by - INTERVAL 1 DAY) > count(*) / 2
-FROM source.shipments;
+-- > When the customer was told it would be there at the latest.
+-- no query: what a promise means is Cascade's rule; some boxes come after it.
 
 -- @ source.yaml, base.yaml, dimensional.yaml
 -- > When the work there stopped. {They packed up and drove off some minutes later}.

@@ -73,8 +73,9 @@ consumes the previous stage's output.
 9. **Commit drawdown** — for an enterprise account with `committed_spend_usd` > 0,
    usage charges draw the commit down across the term's months (a term is
    the interval between consecutive `dim_account_terms` versions whose
-   `committed_spend_usd` changed); charges above the commit bill as overage; the
-   unused balance expires at term end.
+   `committed_spend_usd` changed, and a month draws on the term in force at its
+   end); charges above the commit bill as overage; the unused balance expires at
+   term end.
 10. **Credits** — open `fact_credit` rows (issued before month end, not yet
     expired: `issued_at` + `dim_plan_terms.credit_validity_days`) apply
     FIFO by `issued_at`; a partially consumed credit carries its remainder
@@ -104,15 +105,15 @@ of the inherited query should be able to say which one it implements.
 
 - **Price as of when?** — month end (above) vs the instant of each usage
   event. Standard prices change on the 1st of a month, and for them both
-  readings give the same bill. The terms a company negotiates change on the day
-  of its review, which can be any day, and then the readings give two bills.
+  readings give the same bill. An enterprise company's percentage of the list
+  rate changes at a review, which can fall on any day, and then the readings can
+  give two bills. (In every figure here both readings take the allowance and the
+  bands as of month end, and the second fills the bands in the order of use.)
   `CMP-00079` gets new terms on 2029-09-30 at 20:13: it now pays 78 percent of
   the list rate for usage instead of 87. As of month end, all of September's
   usage is charged at 78 percent: $3,520. At the instant of use, only the
   last 7 of its 538 sessions are: $3,915. Both charges are above the
   company's commit of $1,746, so the $395 between them reaches the invoice.
-  (Both take the allowance and the bands as of month end, and the second fills
-  the bands in the order of use.)
   In May 2028 it goes the other way: the same company moves from 62 to 89
   percent on the 27th, and the charge is $2,863 as of month end and $2,172
   at the instant of use. There the new commit of $6,717 covers either charge, so

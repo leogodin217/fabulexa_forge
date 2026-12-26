@@ -14,7 +14,7 @@ returns `[]`):
 - R2 no output name is kind vocabulary (`_support.kind_vocabulary`).
 - R3 base excludes nothing.
 - R4 base names an engine kind in the domain's words iff it has rows.
-- R5 the calendar covers the emit's span (pinned per world, fdd34de09).
+- R5 the calendar covers the emit's span (pinned per world, 116b9919c).
 - R6 the world's READMEs (README.md and every README-*.md overlay) name what
   its configs declare: every prose `table.column` token names a table some
   config of the world publishes (a file name such as `defects.json`, a stream

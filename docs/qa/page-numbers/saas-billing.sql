@@ -334,14 +334,14 @@ WHERE month_end BETWEEN effective_from AND coalesce(effective_to, month_end)
 
 -- @ README-overlay.md
 -- > {Standard prices change on the 1st of a month}, and for them both readings give the same
---   bill. {The terms a company negotiates change on the day of its review}, which can be {any day}, and then the readings give {two}
---   bills.
-WITH later AS (SELECT * FROM terms WHERE version > 1)
+--   bill. {An enterprise company's percentage of the list rate changes at a review}, which can
+--   fall on {any day}, and then the readings can give {two} bills.
+WITH moved AS (SELECT * FROM terms WHERE pct_of_list_rate <> pct_before)
 SELECT (SELECT bool_and(effective_from = date_trunc('month', effective_from)
     AND coalesce(effective_to = date_trunc('month', effective_to), true)) FROM dimensional.dim_rate_tier),
-  (SELECT count(*) = 0 FROM later ANTI JOIN reviews
-    ON reviews.company_id = later.account_id AND reviews.started_at = later.valid_from),
-  (SELECT count(DISTINCT day(valid_from)) = 31 FROM later),
+  (SELECT bool_and(plan = 'enterprise') FROM moved) AND (SELECT count(*) = 0 FROM moved ANTI JOIN reviews
+    ON reviews.company_id = moved.account_id AND reviews.started_at = moved.valid_from),
+  (SELECT count(DISTINCT day(valid_from)) = 31 FROM moved),
   (SELECT count(*) > 0 FROM usage_charges WHERE abs(at_month_end - at_use) >= 0.01);
 
 -- @ README-overlay.md
