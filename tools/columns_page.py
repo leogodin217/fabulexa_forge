@@ -11,9 +11,10 @@ adds what neither says: how the raw tables fit together (`_NOTES`, the prose),
 what `history` leaves out, and the meaning of the definitions' own words
 (`_WORDS`).
 
-The page is a function of which shared columns the bundle has, its calendar and
-the name of its branch. It names no table, type or property of the dataset, so
-a world published without an atlas gives nothing away here.
+The page is a function of which shared columns the bundle has, whether its times
+say what they hold, its calendar and the name of its branch. It names no table,
+type or property of the dataset, so a world published without an atlas gives
+nothing away here.
 """
 
 from __future__ import annotations
@@ -94,6 +95,20 @@ _TIMES = """\
 Every time in the columns below is a whole number of nanoseconds since the start of
 the data. A `prop__` column with `"unit": "ns"` in `base.json` is in nanoseconds too,
 but may hold a length of time instead of a moment."""
+"""The text for a bundle whose `base.json` has no `"time"` anywhere."""
+
+_TIMES_MARKED = """\
+## Times
+
+Every time in the columns below is a whole number of nanoseconds since the start of
+the data. A `prop__` or `elem__` column that holds a time is in nanoseconds too, and
+`base.json` says which kind with `"time"`: `"instant"` is a moment, counted from the
+same start; `"duration"` is a length of time."""
+
+_TIMES_SOME_UNMARKED = """\
+Where a column with `"unit": "ns"` has no `"time"`, the data does not say, and only
+its description can tell."""
+"""Follows `_TIMES_MARKED` where the bundle has such a column."""
 
 _TIMES_DATED = """\
 Here 0 is {start}, and the data ends at {end} ({zone}).
@@ -346,17 +361,32 @@ def _end_of_data(slice_at: int, anchor: EffectiveAnchor | None) -> str:
     return f"{end.astimezone(anchor.timezone):%Y-%m-%d %H:%M:%S}"
 
 
-def _times_section(end: str, anchor: EffectiveAnchor | None) -> str:
+def _times_intro(sidecar: Sidecar) -> str:
+    """What a time is, by how many of the bundle's times say what they hold."""
+    times = [
+        column.time
+        for table in sidecar.tables()
+        for column in table.columns
+        if column.name.startswith(("prop__", "elem__")) and column.unit == "ns"
+    ]
+    if not any(times):
+        return _TIMES
+    if all(times):
+        return _TIMES_MARKED
+    return f"{_TIMES_MARKED} {_TIMES_SOME_UNMARKED}"
+
+
+def _times_section(intro: str, end: str, anchor: EffectiveAnchor | None) -> str:
     """How to read a time, with the dataset's own start when it has a calendar."""
     if anchor is None:
-        return f"{_TIMES}\n\n{_TIMES_UNDATED.format(end=end)}"
+        return f"{intro}\n\n{_TIMES_UNDATED.format(end=end)}"
     dated = _TIMES_DATED.format(
         start=f"{anchor.start_instant:%Y-%m-%d %H:%M:%S}",
         end=end,
         zone=anchor.timezone.key,
         literal=anchor.start_instant.isoformat(sep=" "),
     )
-    return f"{_TIMES}\n\n{dated}"
+    return f"{intro}\n\n{dated}"
 
 
 def render_columns_page(sidecar: Sidecar) -> str:
@@ -381,7 +411,7 @@ def render_columns_page(sidecar: Sidecar) -> str:
         "\n".join([_TABLES_HEADER, *table_rows]),
         _PROPERTIES,
         _JOINS,
-        _times_section(end, anchor),
+        _times_section(_times_intro(sidecar), end, anchor),
         _COLUMNS_INTRO,
     ]
     for family, heading in _FAMILY_HEADINGS.items():

@@ -49,7 +49,7 @@ _TABLE_CATEGORIES: frozenset[str] = frozenset({"fixed", "records", "membership"}
 class ColumnSpec:
     """One column of a base-layer table, as declared in base.json.
 
-    The twelve optional per-column attributes below are carried verbatim
+    The thirteen optional per-column attributes below are carried verbatim
     (absent or mis-typed -> None), never validated or coerced at parse — C1
     owns schema conformance. The None defaults are absence detection on an
     internal runtime type, not invented values.
@@ -67,6 +67,9 @@ class ColumnSpec:
     temporal_class: str | None
     description: str | None = None
     unit: str | None = None
+    # What the nanoseconds of a `prop__` / `elem__` column measure: "instant" or
+    # "duration". None says neither, never "the other one".
+    time: str | None = None
     min: float | int | None = None
     max: float | int | None = None
     immutable: bool | None = None
@@ -661,6 +664,7 @@ def _parse_column(raw_col: object, table_name: str, col_idx: int) -> ColumnSpec:
         temporal_class=_optional_str(raw_col.get("temporal_class")),
         description=_optional_str(raw_col.get("description")),
         unit=_optional_str(raw_col.get("unit")),
+        time=_optional_str(raw_col.get("time")),
         min=min_val,
         max=max_val,
         immutable=_optional_bool(raw_col.get("immutable")),

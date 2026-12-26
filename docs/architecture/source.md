@@ -636,12 +636,14 @@ property an instant and no election renders it, the plan emits one
 no render elects it, so its changes entries are raw nanoseconds since the tape
 began; add render: {<p>: {instant: timestamp}} to the source` — or, when a
 declared table publishes the property, `add render: {prop__<p>: {instant:
-timestamp}} to table '<t>'`, since the table must elect it. The only instant
-the sidecar declares among payload properties is a lifecycle's
-`prop__entered__<L>` (`engine_written: lifecycle_entered`), audited only where
-a scenario tracks it. An author's instant and a length of time are both BIGINT
-`unit: ns`, so forge cannot tell them apart and says nothing of either; the
-`source-log-render` recipe shows the election an author writes.
+timestamp}} to table '<t>'`, since the table must elect it. A membership source's
+element field is named the same way, its kind as `<kind>.<property>` and its table key
+as `elem__<f>`. The sidecar declares an instant with `time: instant` on the column, or,
+in an emit older than that mark, only by `engine_written: lifecycle_entered` (a
+lifecycle's `prop__entered__<L>`, audited where a scenario tracks it). A column with
+`unit: ns` and no `time` draws nothing: it may be a length of time. Nor does one marked
+`time: duration`. A marked column a corrupt run retyped is left out, since an `instant`
+election takes a BIGINT alone.
 
 **Identity semantics.** `(item_type, item_id)` names the **audited item** — the
 polymorphic-reference idiom: the record for a records source, the owner's
@@ -1418,10 +1420,11 @@ untouched. The required `title` is proposed from the emit's scenario name
 | Each type, in type-name order | One **active** state table: `name: <type>`, `kind: <type>`, with the type's description as a comment; on a multi-origin type, a comment listing each origin id with its form and name and noting that `where` can split by `origin`, then, under the stub, the sentence saying why `origin` and `origin_number` are left out and a commented `columns:` line naming them and the default projection (less what the stub's `ignore:` drops), which loads uncommented ([`origin-columns.md`](origin-columns.md)); on a zero-row type, a comment saying it has no rows in this emit |
 | Each engine kind, in name order, after the types | One **active** state table named for the kind without the contract's engine namespace (`engine__decision` → `name: decision`, `kind: engine__decision`: every engine kind's name is `engine__` plus its name), headed by the kind's registry description; on a zero-row kind, the no-rows comment |
 | Each collection — owners in the order above (types, then engine kinds), each owner's collections in registry order | One junction table, **commented out**, its `name` left for the author, the table's description beside it (every collection is engine-written) |
-| ≥ 1 kind with an active table and a class-`tracked` property | One `events` stub named `versions`, under its `sources:` a comment naming a source's own `render` (the proposal elects nothing: the sidecar does not say which property is an instant), one active source entry per such kind — types, then engine kinds — an engine kind's carrying `item_type: <its table name>`; untracked kinds, collision-commented engine kinds and membership sources as commented-out entries (an engine kind's with its `item_type` line) |
+| ≥ 1 kind with an active table and a class-`tracked` property | One `events` stub named `versions`, under its `sources:` a comment naming a source's own `render` (the proposal elects none there: a source takes its kind's table's election), one active source entry per such kind — types, then engine kinds — an engine kind's carrying `item_type: <its table name>`; untracked kinds, collision-commented engine kinds and membership sources as commented-out entries (an engine kind's with its `item_type` line) |
 | No such kind | The `events` stub is emitted fully commented out, under a comment noting the emit's auditable history is lifecycle-only; uncommenting opts in |
 | Every kind | One `keys` entry per the key-election `init` contract ([`key-election.md`](key-election.md) § `init` proposals) |
 | A proposed name equal to an earlier active proposal's | The later one emitted commented-out under a comment naming the collision: an engine kind whose short name equals a type's (its table, and its `versions` source as a commented alternative), or the `versions` stub beside an active table named `versions` |
+| A proposed kind or collection with columns marked `time` (`slice_only` ones left out) | A `render:` on its table entry, in sidecar column order: each `instant` elected `{instant: timestamp}`, each `duration` a commented `{duration: minutes}` line that says how to choose the unit; with no instant the `render:` line is commented too. A column without the mark gets no line |
 | `slice_only` columns | Never proposed; one `slice-only-column-omitted` notice each |
 | An active kind's non-`slice_only` reference property `prop__<p>` whose every target kind (`references`, or a non-empty `references_kinds`) gets no active state table — reachable only when a collision comments an engine kind's table | The kind's state table carries `ignore:` listing `prop__<p>` (plus `ref_kind__<p>` for an any-kind reference), and its active `versions` source carries `ignore:` listing `<p>`, sidecar column order across such properties; each `ignore:` line is preceded, per property, by a comment naming the property, its target kind(s), that their table is proposed commented out, and that the entry is deleted when that table is uncommented. A reference with at least one shipped target is kept (§ Boundaries' restricted extract); commented-out entries get no `ignore:` |
 
@@ -1785,8 +1788,12 @@ writer semantics, CSV posture, and incremental gating are owned by
   time are both BIGINT `unit: ns`; guessing from the unit would tell an author to
   read a length of time as a date, and a notice that cannot be silenced by a right
   config trains authors to ignore notices. So the notice fires where the sidecar
-  says "instant" — today only `prop__entered__<L>` — and grows with the contract if
-  it ever marks an author's instant.
+  says "instant" (`time`, or a lifecycle's `prop__entered__<L>`).
+- **A length of time left raw draws no notice.** Its nanoseconds are a true, usable
+  number, which a date read as `2881500000000000` is not, and `duration` is exact:
+  where no unit fits every value (nhs's `acquired_delay`), no config could silence the
+  notice. The export's README says that the column is a length, and `init` offers the
+  election.
 - **The audit log renders `history` alone.** A reconciliation event at the tape's end
   would put a write in the audit trail that the application never made; a real audit
   log does not see an out-of-band write to the table, and its replay disagreeing with

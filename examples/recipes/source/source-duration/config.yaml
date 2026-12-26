@@ -17,9 +17,11 @@
 # The election keeps the column's name, `terms`. The `rename` puts the unit in
 # it, so a reader of the table need not look it up.
 #
-# The sidecar declares `terms` and the due date `due_on` alike: BIGINT,
+# This world's sidecar declares `terms` and the due date `due_on` alike: BIGINT,
 # `unit: ns`. Only the author knows which is a length (`duration`) and which an
-# instant (`{instant: timestamp}`, see source-log-render).
+# instant (`{instant: timestamp}`, see source-log-render). Where a sidecar marks
+# a length `time: duration`, `init` offers this election commented: the unit is
+# still yours to choose.
 #
 # Fixture world (`world: billing` in expect.yaml):
 #   records__invoice: i001 and i002, prop__terms 1209600000000000 on both

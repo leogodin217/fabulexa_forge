@@ -28,7 +28,9 @@ stops where a rendering election left the source's raw-nanosecond ("ns")
 form for something else -- a temporal/instant rendering turns a raw ns
 integer into a DATE/TIMESTAMPTZ value the unit no longer describes; every
 other declared unit rides its rendering (decimal, json_keys' `round`,
-cast-back) unchanged, since none of those change *what* the value counts. A
+cast-back) unchanged, since none of those change *what* the value counts. The
+sidecar's `time` mark says what those nanoseconds measure, so it goes where the
+unit "ns" goes and stops where it stops. A
 column under a `duration` election (`ColumnProvenance.partial`) has the
 elected unit in place of the source's. Neither it nor a column under a
 `bool_parse` election has declared values: the source's are nanoseconds, or the
@@ -451,7 +453,7 @@ def resolve_column_doc(
         rules below; on any other column the doc is description-only (unit
         None). Without an entry: a computed column's `computed_docs` entry,
         under the same raw-nanosecond unit rule; else the source column's
-        resolved `ColumnDoc` (`_resolve_source_doc`), unit dropped
+        resolved `ColumnDoc` (`_resolve_source_doc`), unit and `time` dropped
         where `output_type` shows the rendering left the source's
         raw-nanosecond form behind; None for a column with neither carried
         provenance nor a `computed_docs` entry, or whose source carries
@@ -493,20 +495,15 @@ def resolve_column_doc(
         column_doc = replace(
             column_doc or ColumnDoc(description=None, unit=None, origin="forge"),
             unit=provenance.partial.duration,
+            time=None,
         )
-    if override is not None:
-        unit = (
-            column_doc.unit
-            if column_doc is not None
-            and _ns_unit_survives(column_doc.unit, output_type)
-            else None
-        )
-        return ColumnDoc(description=override, unit=unit, origin="author")
+    if column_doc is not None and not _ns_unit_survives(column_doc.unit, output_type):
+        column_doc = replace(column_doc, unit=None, time=None)
+    if override is None:
+        return column_doc
     if column_doc is None:
-        return None
-    if not _ns_unit_survives(column_doc.unit, output_type):
-        return replace(column_doc, unit=None)
-    return column_doc
+        return ColumnDoc(description=override, unit=None, origin="author")
+    return replace(column_doc, description=override, origin="author")
 
 
 def is_raw_time(
@@ -514,8 +511,8 @@ def is_raw_time(
 ) -> bool:
     """Whether one output column gives a moment as a whole number.
 
-    Read from what the column carries, never from its unit: a duration may
-    count nanoseconds too.
+    Read from what the column carries and the sidecar's `time` mark, never from
+    its unit: a duration may count nanoseconds too.
 
     Args:
         doc: The emit's documentation view.
@@ -524,8 +521,9 @@ def is_raw_time(
         output_type: The column's materialized DuckDB type text.
 
     Returns:
-        True for an integer column that bounds the table's rows or carries a
-        structural instant (an interval's end included); False for every
+        True for an integer column that bounds the table's rows, carries a
+        structural instant (an interval's end included) or carries a property
+        marked an instant as its nanoseconds; False for every
         other column, a calendar key (`yyyymmdd`) among them.
     """
     if output_type.upper() not in _INTEGER_DUCKDB_TYPES:
@@ -541,7 +539,10 @@ def is_raw_time(
     ):
         return True
     category = doc.table_entry(provenance.source_table).category
-    return provenance.source_column in structural_instant_columns(category)
+    if provenance.source_column in structural_instant_columns(category):
+        return True
+    column_doc = resolve_column_doc(doc, table, column_name, output_type)
+    return column_doc is not None and column_doc.time == "instant"
 
 
 def resolve_column_enum_options(

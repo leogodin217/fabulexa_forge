@@ -167,6 +167,7 @@ def prop_column(
     references: str | None = None,
     description: str | None = None,
     unit: str | None = None,
+    time: Literal["instant", "duration"] | None = None,
     min: float | int | None = None,
     max: float | int | None = None,
     immutable: Literal[True] | None = None,
@@ -198,6 +199,8 @@ def prop_column(
             when the column is a foreign-key projection. Omitted when None.
         description: The property's business meaning. Omitted when None.
         unit: The property's unit of measure. Omitted when None.
+        time: What a time's nanoseconds measure; the contract wants `unit="ns"`
+            beside it. Omitted when None.
         min: The property's inclusive numeric floor. Omitted when None.
         max: The property's inclusive numeric ceiling. Omitted when None.
         immutable: True iff the schema declares the property immutable.
@@ -233,6 +236,7 @@ def prop_column(
         "references": references,
         "description": description,
         "unit": unit,
+        "time": time,
         "min": min,
         "max": max,
         "immutable": immutable,

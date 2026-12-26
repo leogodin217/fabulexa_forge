@@ -47,6 +47,7 @@ def column_spec(
     temporal_class: TemporalClass | None = None,
     description: str | None = None,
     unit: str | None = None,
+    time: str | None = None,
     min: float | int | None = None,
     max: float | int | None = None,
     immutable: bool | None = None,
@@ -75,6 +76,7 @@ def column_spec(
             non-value-carrying column.
         description: The column's business meaning; None when absent.
         unit: The column's unit of measure; None when absent.
+        time: What a time's nanoseconds measure; None when absent.
         min: The column's inclusive numeric floor; None when absent.
         max: The column's inclusive numeric ceiling; None when absent.
         immutable: Whether the column is declared immutable; None when absent.
@@ -111,6 +113,7 @@ def column_spec(
         temporal_class=temporal_class,
         description=description,
         unit=unit,
+        time=time,
         min=min,
         max=max,
         immutable=immutable,

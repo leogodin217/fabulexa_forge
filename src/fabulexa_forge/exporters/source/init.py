@@ -21,6 +21,9 @@ Absent `columns` / `where` propose the full classified default (source's own
 absent-selection rule), so no column enumeration is active; a type with more
 than one origin entry carries one commented `columns:` line adding `origin`
 and `origin_number` to that default (docs/architecture/origin-columns.md).
+A table's `render` follows the sidecar's `time` marks: an instant is elected
+active, a length of time offered commented, its unit the author's
+(`init_annotations.render_lines`); a column without a mark gets neither.
 `slice_only`
 columns are never proposed and each gets one 'slice-only-column-omitted'
 notice.
@@ -37,8 +40,10 @@ from typing import TYPE_CHECKING, Final
 
 from fabulexa_forge.exporters.init_annotations import (
     ORIGIN_LEFT_OUT,
+    comment_out,
     origin_comment,
     propose_title,
+    render_lines,
     scenario_comment_lines,
 )
 from fabulexa_forge.exporters.keys_init import propose_key_election, render_keys_block
@@ -63,8 +68,8 @@ _EVENTS_NAME: Final[str] = "versions"
 _ENGINE_NAMESPACE: Final[str] = "engine__"
 
 #: The comment under the active `versions` stub's `sources:` naming a source's own
-#: `render`: the sidecar does not say which nanosecond property is an instant, so
-#: the proposal names the setting and elects nothing.
+#: `render`. The proposal elects none there: a source takes its kind's table's
+#: election, and the setting is for a log exported without that table.
 _SOURCE_RENDER_NOTE: Final[tuple[str, ...]] = (
     "# a source's render: {<property>: {instant: timestamp}} shows a property that is"
     " an instant as a time in changes;",
@@ -346,7 +351,8 @@ def _state_stub(
         The stub's lines: its comments, then `- name: <name>` / `kind: <kind>`
         (commented when the proposal is inactive), then the commented origin
         `columns:` line (`_origin_columns_lines`), then the per-property
-        comment lines and the `ignore:` line when `unshipped` is non-empty.
+        comment lines and the `ignore:` line when `unshipped` is non-empty,
+        then the `render:` of its marked times (`_state_render_lines`).
     """
     lines: list[str] = []
     if not proposal.active:
@@ -373,7 +379,31 @@ def _state_stub(
             "below",
         )
     )
+    render = _state_render_lines(sidecar, proposal.kind)
+    lines.extend(render if proposal.active else comment_out(render, _ENTRY_INDENT))
     return lines
+
+
+def _state_render_lines(sidecar: Sidecar, kind: str) -> list[str]:
+    """The `render:` lines of one kind's state stub.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: A type or engine kind.
+
+    Returns:
+        `render_lines` over the kind's non-`slice_only` `prop__` columns.
+    """
+    return render_lines(
+        [
+            (col.name, col)
+            for col in sidecar.columns(f"{RECORDS_TABLE_PREFIX}{kind}")
+            if col.name.startswith(PROP_PREFIX)
+            and not is_slice_only(sidecar, kind, col.name)
+        ],
+        f"{_ENTRY_INDENT}  ",
+        dated=True,
+    )
 
 
 def _collections(sidecar: Sidecar) -> list[tuple[str, str]]:
@@ -407,13 +437,23 @@ def _junction_stub(sidecar: Sidecar, owner: str, prop: str) -> list[str]:
         prop: The collection property.
 
     Returns:
-        The stub's lines, every one commented out.
+        The stub's lines, every one commented out, the `render:` of its marked
+        times last (`render_lines`).
     """
-    description = sidecar.membership_table(owner, prop).description
+    table = sidecar.membership_table(owner, prop)
+    description = table.description
     suffix = "" if description is None else f"  # {description}"
     return [
         f"{_ENTRY_INDENT}# - name: <name this {owner}.{prop} junction>{suffix}",
         f"{_ENTRY_INDENT}#   membership: {{kind: {owner}, property: {prop}}}",
+        *comment_out(
+            render_lines(
+                [(col.name, col) for col in table.columns],
+                f"{_ENTRY_INDENT}  ",
+                dated=True,
+            ),
+            _ENTRY_INDENT,
+        ),
     ]
 
 
@@ -588,12 +628,15 @@ def generate_source_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
        under the sentence saying why they are left out; on a kind whose
        records table has zero rows a note saying so. A proposed name equal
        to an earlier active proposal's (an engine kind whose short name
-       equals a type's) is written commented under the collision note;
+       equals a type's) is written commented under the collision note; on a
+       kind with columns the sidecar marks `time`, a `render:` electing each
+       instant `timestamp` and offering each length of time commented;
     2. one commented junction stub per collection: owners in the order of
        1, each owner's collections in registry order
        (`TypeEntry.collections` / `EngineKindEntry.collections`), each located
        through `Sidecar.membership_table(owner, property)` (its
-       `description` beside it), `name` left for the author;
+       `description` beside it), `name` left for the author, with the same
+       `render:`;
     then the `versions` events stub, a comment under its `sources:` naming a
     source's own `render`: one active source per active kind
     proposal with a `tracked` `prop__` column (types, then engine kinds,

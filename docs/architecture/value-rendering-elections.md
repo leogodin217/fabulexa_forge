@@ -158,16 +158,17 @@ family's contract:
 | Source value is `NULL` | `NULL` of the elected type |
 | Source column's declared type is not BIGINT | Plan-time error — the assertion is checkable only against an integer sim-offset column |
 
-The assertion itself is author-supplied and unverifiable — the sidecar
-declares no instant marker for payload properties, and forge does not
+The assertion itself is author-supplied and not checked: the sidecar may mark
+the column `time: instant` or `duration`, or say nothing, and forge does not
 sniff. A wrong assertion renders garbage wallclocks deterministically;
 that is the same trust the `date_parse` format receives.
 
 ### The `duration` election
 
 An author assertion that a payload integer column holds a length of time in nanoseconds, and the
-unit to publish it in. The sidecar's `unit: ns` marks instants and lengths alike, so forge cannot
-tell which a column is; the author can.
+unit to publish it in. The sidecar's `unit: ns` stands on instants and lengths alike; its `time`
+says which where the producer knows (`instant` / `duration`), and where it is absent only the author
+can tell.
 
 | Condition | Result |
 |---|---|
@@ -551,12 +552,19 @@ involvement — registering the two JSON functions at open — installs
 capability, not transformation: no read the reader serves changes. The
 folds call the comparison function only where a mode hands them kept keys.
 
-**No `init` proposals, no sidecar extension.** No proposal engine can
-know that a DOUBLE is a percentage or a BIGINT payload is an instant;
-elections remain author-added edits. A per-column unit/instant
-annotation in the sidecar would let upstream declare what forge asks the
-author to assert — a plausible future contract extension, but the
-contract is external and vendored, and this surface reads it as-is.
+**`init` proposes what the sidecar's `time` says, and nothing else.** A column
+marked `instant` is proposed as a `timestamp`, active. One marked `duration` is
+proposed commented, for the author to give the unit: the sidecar does not say
+which unit its values are whole numbers of, `duration` is exact, and an active
+unit that does not fit would stop the unedited proposal. `init` could read the
+values and pick the largest unit that fits, but the next run of the same
+scenario may hold a value that does not, so the unit is a claim only the author
+can make. A column without the mark gets neither, and no engine can know that a
+DOUBLE is a percentage: the other elections remain author-added edits.
+
+**The mark proposes; it does not decide.** An export renders nothing on the
+mark's word alone: an unelected column is the raw number, as before the mark
+existed, so no published dataset changes shape because its emit gained a mark.
 
 ## Boundaries
 

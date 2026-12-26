@@ -3478,24 +3478,45 @@ RAW_NANOSECOND_INSTANT = "instant-written-as-nanoseconds"
 
 _INSTANT_ENGINE_WRITTEN = "lifecycle_entered"
 """The one `engine_written` value the contract defines as an instant (a type's
-`prop__entered__<L>`, "the instant" a state was entered). The sidecar declares
-no instant marker for an author's property: an instant and a length of time
-are both a BIGINT with `unit: ns`, so forge does not guess at them."""
+`prop__entered__<L>`, "the instant" a state was entered): it speaks for an emit
+older than the `time` mark."""
 
 
-def _declares_instant(sidecar: "Sidecar", kind: str, bare: str) -> bool:
-    """Whether the sidecar declares a records property an instant.
+def _declared_instants(
+    sidecar: "Sidecar", source: SourceEventSourcePlan
+) -> dict[str, str]:
+    """The properties of an events source's item the sidecar declares instants.
+
+    Never read from the unit: a column with `unit: ns` and no `time` may hold
+    either, and an author told to read a length of time as a date is misled. A
+    marked column a corrupt run retyped keeps its mark and takes no `instant`
+    election, so it is left out.
 
     Args:
         sidecar: The open emit's sidecar.
-        kind: The property's kind.
-        bare: The bare property name.
+        source: The resolved source.
 
     Returns:
-        True iff its `prop__<p>` column is `engine_written: lifecycle_entered`.
+        Bare name -> its column's name, for each `prop__` column (a membership
+        source's `elem__`) that is a BIGINT with `time: instant`, or has no
+        `time` and `engine_written: lifecycle_entered`.
     """
-    column = sidecar.column(f"{RECORDS_TABLE_PREFIX}{kind}", f"{_PROP_PREFIX}{bare}")
-    return column.engine_written == _INSTANT_ENGINE_WRITTEN
+    if source.property is None:
+        prefix = _PROP_PREFIX
+        columns = sidecar.columns(f"{RECORDS_TABLE_PREFIX}{source.kind}")
+    else:
+        prefix = _ELEM_PREFIX
+        columns = sidecar.membership_table(source.kind, source.property).columns
+    return {
+        column.name[len(prefix) :]: column.name
+        for column in columns
+        if column.name.startswith(prefix)
+        and (
+            column.engine_written == _INSTANT_ENGINE_WRITTEN
+            if column.time is None
+            else column.time == "instant" and column.type == "BIGINT"
+        )
+    }
 
 
 def _notify_raw_instants(
@@ -3523,21 +3544,20 @@ def _notify_raw_instants(
     """
     by_membership = _group_tables_by_membership(tables)
     for source, label in zip(sources, labels, strict=True):
-        if source.property is not None:
-            continue
+        instants = _declared_instants(sidecar, source)
         rendered = {bare for bare, _election in source.render}
         for bare, _output in source.audited_properties:
-            if bare in rendered or not _declares_instant(sidecar, source.kind, bare):
+            if bare in rendered or bare not in instants:
                 continue
             publishing = [
                 table.name
-                for table in by_membership.get((source.kind, None), [])
+                for table in by_membership.get((source.kind, source.property), [])
                 if any(name == bare for name, _e in _table_emitted_properties(table))
             ]
             if publishing:
                 names = " and ".join(f"'{name}'" for name in publishing)
                 remedy = (
-                    f"add render: {{{_PROP_PREFIX}{bare}: {{instant: timestamp}}}}"
+                    f"add render: {{{instants[bare]}: {{instant: timestamp}}}}"
                     f" to table {names}"
                 )
             else:
@@ -3546,7 +3566,8 @@ def _notify_raw_instants(
                 Notice(
                     code=RAW_NANOSECOND_INSTANT,
                     message=(
-                        f"events '{log_name}', {label} (kind '{source.kind}'):"
+                        f"events '{log_name}', {label} (kind"
+                        f" '{_membership_label(source.kind, source.property)}'):"
                         f" property '{bare}' is an instant and no render elects"
                         " it, so its changes entries are raw nanoseconds since"
                         f" the tape began; {remedy}"

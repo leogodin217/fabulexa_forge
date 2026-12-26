@@ -22,9 +22,12 @@ from fabulexa_forge.exporters.dimensional.fk import (
     reference_fields,
 )
 from fabulexa_forge.exporters.init_annotations import (
+    LENGTH_NOTE,
     ORIGIN_LEFT_OUT,
     column_doc_text,
     comment_out,
+    is_marked_instant,
+    is_marked_length,
     origin_comment,
     propose_title,
     scenario_comment_lines,
@@ -275,6 +278,17 @@ def _column_line(entry: str) -> str:
     return f"{_COLUMN_INDENT}- {entry}"
 
 
+def _payload_entry(name: str, column: ColumnSpec) -> str:
+    """The column entry that carries one payload column.
+
+    A column the sidecar marks an instant is rendered as a `timestamp`, which
+    is the raw integer where no anchor resolves; any other is carried as it is.
+    """
+    if is_marked_instant(column):
+        return f"{{name: {name}, derived: {{timestamp: {{source: {column.name}}}}}}}"
+    return f"{{name: {name}, from: {column.name}}}"
+
+
 def _candidate_line(entry: str, note: str) -> str:
     """One commented candidate column entry, uncommentable into the stub."""
     return f"{_COLUMN_INDENT}# - {entry}  # candidate: {note}"
@@ -325,7 +339,7 @@ def _supply_candidates(sidecar: Sidecar, kind: str) -> list[str]:
         short = col.name.removeprefix(PROP_PREFIX)
         lines.append(
             _candidate_line(
-                f"{{name: {short}, from: {col.name}}}",
+                _payload_entry(short, col),
                 "the engine's supply timeline,"
                 f" {_versions_per_record(sidecar, kind, short)}; keep its changes"
                 " as a fact at grain history_interval",
@@ -633,7 +647,15 @@ def _records_stub(
         suffix = _column_entry_suffix(
             [tracked_fragment, column_doc_text(sidecar, table_name, col.name)]
         )
-        lines.append(_column_line(f"{{name: {short}, from: {col.name}}}{suffix}"))
+        lines.append(_column_line(f"{_payload_entry(short, col)}{suffix}"))
+        if is_marked_length(col):
+            lines.append(
+                _candidate_line(
+                    f"{{name: {short}, derived: {{duration:"
+                    f" {{from: {col.name}, unit: minutes}}}}}}",
+                    f"in place of the line above, {LENGTH_NOTE}",
+                )
+            )
     if sidecar.role_of(kind) == "dimension":
         lines += _supply_candidates(sidecar, kind)
     if type2:
@@ -849,6 +871,9 @@ def generate_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
     `capacity` / `booking_supply`: commented candidates with their
     versions-per-record evidence, on type-1 and type-2 stubs alike); each
     as `{name: <p>, from: prop__<p>}` (a presentation column keeps its name).
+    One the sidecar marks `time: instant` is `{name: <p>, derived: {timestamp:
+    {source: prop__<p>}}}` instead; under one marked `time: duration` stands a
+    commented `derived: duration` candidate, its unit the author's.
     Identity columns are never proposed except `id`; on a type with more than
     one origin entry, `origin` (its comment listing each origin id with its
     form and name) and `origin_number` are commented lines under the sentence

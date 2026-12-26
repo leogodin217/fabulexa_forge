@@ -4,6 +4,7 @@ format's contract."""
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -13,6 +14,7 @@ import duckdb
 import pytest
 from _support.clock_change_world import INVOICES, START, write_clock_change_world
 from _support.emit_rows import member_columns, role_elements
+from _support.marked_times_world import write_marked_times_emit
 from _support.sidecar_builder import (
     LifecycleDecl,
     OriginDecl,
@@ -148,6 +150,49 @@ def test_a_placeholder_name_is_in_backticks(full_page: str) -> None:
     assert "<" not in prose
     assert "`records__<kind>.record_id`" in full_page
     assert "`types[<kind>].origins`" in full_page
+
+
+def _times(page: str) -> str:
+    """The first paragraph of the page's section on times, on one line."""
+    section = page.split("## Times\n\n", 1)[1]
+    return section.split("\n\n", 1)[0].replace("\n", " ")
+
+
+_SAYS_WHICH_KIND = (
+    "Every time in the columns below is a whole number of nanoseconds since the start"
+    " of the data. A `prop__` or `elem__` column that holds a time is in nanoseconds"
+    ' too, and `base.json` says which kind with `"time"`: `"instant"` is a moment,'
+    ' counted from the same start; `"duration"` is a length of time.'
+)
+
+
+def test_the_page_says_how_a_date_is_told_from_a_length(tmp_path: Path) -> None:
+    """By `"time"`; and, only where a column has the unit without it, that the
+    data does not say."""
+    emit_dir = write_marked_times_emit(tmp_path / "emit")
+    assert _times(_page(emit_dir)) == (
+        f'{_SAYS_WHICH_KIND} Where a column with `"unit": "ns"` has no `"time"`, the'
+        " data does not say, and only its description can tell."
+    )
+
+    sidecar = json.loads((emit_dir / "base.json").read_text(encoding="utf-8"))
+    for table in sidecar["tables"]:
+        for column in table["columns"]:
+            if column.get("unit") == "ns":
+                column["time"] = "duration"
+    (emit_dir / "base.json").write_text(json.dumps(sidecar), encoding="utf-8")
+    assert _times(_page(emit_dir)) == _SAYS_WHICH_KIND
+
+
+def test_a_bundle_without_marks_keeps_the_text_without_them(tmp_path: Path) -> None:
+    """An emit made before the attribute, or whose author said nothing."""
+    page = _page(write_marked_times_emit(tmp_path / "emit", marked=False))
+
+    assert _times(page) == (
+        "Every time in the columns below is a whole number of nanoseconds since the"
+        ' start of the data. A `prop__` column with `"unit": "ns"` in `base.json` is in'
+        " nanoseconds too, but may hold a length of time instead of a moment."
+    )
 
 
 # ---------------------------------------------------------------------------

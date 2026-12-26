@@ -1951,7 +1951,7 @@ written catalog by post-drift name, never re-looked-up from the source sidecar b
 The table entry renders `category`, `record_kind`, `property`, `description`,
 `engine_owned` and `engine_written`; each column entry renders `references`,
 `history_tracked`, `temporal_class`, the documentation and value-declaration attributes
-(`description`, `unit`, `min`, `max`, `immutable`, `required`, `extra_data`),
+(`description`, `unit`, `time`, `min`, `max`, `immutable`, `required`, `extra_data`),
 `engine_written`, `references_kinds` (in its sorted order), `references_kind_column` and
 `ids_of_kind_in`. A `None` member renders no key — never a `null`. A column `schema_drift`
 renames or retypes carries every one of these attributes on its relabeled spec, exactly as

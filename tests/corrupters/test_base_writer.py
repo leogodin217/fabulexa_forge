@@ -469,8 +469,8 @@ def test_all_temporal_class_values_round_trip(tmp_path: Path) -> None:
 
 
 def test_documented_attributes_round_trip_verbatim(tmp_path: Path) -> None:
-    """Each of the seven optional column attributes -- description, unit,
-    min, max, immutable, required, extra_data -- forwards verbatim on an
+    """Each of the eight optional column attributes -- description, unit,
+    time, min, max, immutable, required, extra_data -- forwards verbatim on an
     untouched column; a column carrying none of them stays absent, never
     emitted as `null`. `tables[].description` forwards the same way."""
     spec = table_spec(
@@ -487,6 +487,7 @@ def test_documented_attributes_round_trip_verbatim(tmp_path: Path) -> None:
                 temporal_class="slice_only",
                 description="The actor's age in years.",
                 unit="years",
+                time="duration",
                 min=0,
                 max=130,
                 immutable=True,
@@ -522,6 +523,7 @@ def test_documented_attributes_round_trip_verbatim(tmp_path: Path) -> None:
     age = columns_by_name["prop__age"]
     assert age["description"] == "The actor's age in years."
     assert age["unit"] == "years"
+    assert age["time"] == "duration"
     assert age["min"] == 0
     assert age["max"] == 130
     assert age["immutable"] is True
@@ -531,6 +533,7 @@ def test_documented_attributes_round_trip_verbatim(tmp_path: Path) -> None:
     for attribute in (
         "description",
         "unit",
+        "time",
         "min",
         "max",
         "immutable",
