@@ -2212,7 +2212,8 @@ def _carried_instant(
     Returns:
         (the kind that owns it, its bundle column) for a `from`, `correlation`
         or `lookup` of a column the sidecar marks an instant, a history grain's
-        `value` standing for its property's column; None otherwise.
+        `value` standing for its property's column; None otherwise, a kind
+        without a records table included (the compile refuses it).
     """
     kind, table = source.kind, source_table_name
     column = col_decl.from_ or col_decl.correlation
@@ -2222,9 +2223,12 @@ def _carried_instant(
     elif column == "value" and source.grain in ("history_point", "history_interval"):
         column = f"{PROP_PREFIX}{source.property}"
         table = f"{RECORDS_TABLE_PREFIX}{kind}"
-    for spec in sidecar.columns(table):
-        if spec.name == column and is_marked_instant(spec):
-            return kind, spec
+    for table_spec in sidecar.tables():
+        if table_spec.name != table:
+            continue
+        for spec in table_spec.columns:
+            if spec.name == column and is_marked_instant(spec):
+                return kind, spec
     return None
 
 

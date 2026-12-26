@@ -453,6 +453,26 @@ class TestNotice:
             f" with derived: {{timestamp: {{source: {source}}}}}"
         ]
 
+    def test_a_history_of_an_unknown_kind_is_refused_as_before(
+        self, marked: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Looking for the mark leaves the compile's own refusal to speak."""
+        grain: dict[str, object] = {
+            "grain": "history_point",
+            "kind": "nosuch",
+            "property": "x",
+        }
+        path = tmp_path / "config.yaml"
+        path.write_text(
+            yaml.safe_dump(_warehouse(grain, [{"name": "v", "from": "value"}])),
+            encoding="utf-8",
+        )
+        out = str(tmp_path / "out.duckdb")
+        assert main(["export", "--fmt", "duckdb", str(marked), str(path), out]) == 1
+        assert (
+            "history value of 'x': source table 'records__nosuch' not found in sidecar"
+        ) in capsys.readouterr().err
+
     def test_a_warehouse_membership_field_names_the_source_mode(
         self, marked: Path, run: Run
     ) -> None:
