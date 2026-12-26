@@ -93,8 +93,7 @@ _RECORDS_PREFIX = "records__"
 _STAR_PREFIX = re.compile(r"^(?:dim|fact)_")
 
 #: Each world's emit span: runtime start to start + `slice_at`, in UTC days
-#: (fdd34de09; retail of 140088cdf). A regenerated emit updates these with the
-#: configs.
+#: (116b9919c). A regenerated emit updates these with the configs.
 CALENDAR_SPANS: dict[str, tuple[date, date]] = {
     "cascade-coffee-supply": (date(2025, 10, 1), date(2027, 1, 1)),
     "nhs": (date(2023, 1, 1), date(2025, 12, 31)),

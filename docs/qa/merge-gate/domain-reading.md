@@ -15,7 +15,16 @@ the same emits, gave the profiles the names and types the owner approved on 2026
 (15 profiles moved, none by rows of an existing table but one: the corrupted ride-sharing
 source's versions, read below); times and peaks stay those of the
 first run. The owner's names of 2026-12-24 stand in the profiles and in every entry below; they
-moved no row. "No table or column moved" in an entry speaks of the emit it names:
+moved no row. "No table or column moved" in an entry speaks of the emit it names.
+
+**Since that run** the published data is of composite 116b9919c (tag
+`base-format-20-freeze-7`), and the matrix has not been run again. Of the seven worlds only
+retail has other rows: the prices of 195 products and the invented names of 169 (composite
+#229), no count, table or column. nhs's base export writes `engine__waiter`'s two dates as
+timestamps; the table is empty. Every `base.json` now marks its times, so the digests that the
+generated `corrupt-every-op.yaml` configs name are those of the emits before.
+
+What moved in the run of 2026-12-23:
 
 | Profile | What moved it |
 |---|---|
