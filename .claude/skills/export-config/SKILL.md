@@ -1224,7 +1224,9 @@ or `junction` tables (`membership: {kind, property}`); `source.events` is the on
   without its kind's table** takes a `render` of its own on the source, keyed by bare
   property name as its `rename` is (`due_on: {instant: timestamp}`;
   `examples/recipes/source/source-log-render/config.yaml`): without one an instant
-  inside `changes` is raw nanoseconds from the start of the data. A table that
+  inside `changes` is raw nanoseconds from the start of the data. (Where the column is
+  marked `time: instant`, forge says so in a notice with the line to add, in source,
+  dimensional and streams; base ships it raw without a word.) A table that
   publishes the property must elect the same, or the export is refused
   (`ElectionKindConflict`). Read `time` on the column: `instant` takes `instant`,
   `duration` takes `duration` in a unit you choose, and `init` proposes both. With

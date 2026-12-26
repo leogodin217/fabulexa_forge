@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Final
 import yaml
 
 from fabulexa_forge._sql import is_integer_type
+from fabulexa_forge.exporters.raw_instants import is_marked_instant
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -49,11 +50,6 @@ LENGTH_NOTE: Final[str] = (
 _UNDATED_NOTE: Final[str] = (
     "a moment: needs `rebase:`, since this data names no start date"
 )
-
-
-def is_marked_instant(column: "ColumnSpec") -> bool:
-    """Whether the sidecar marks a column a moment an `instant` rendering takes."""
-    return column.time == "instant" and column.type == "BIGINT"
 
 
 def is_marked_length(column: "ColumnSpec") -> bool:

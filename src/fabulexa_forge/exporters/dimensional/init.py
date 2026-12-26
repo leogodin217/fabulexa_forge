@@ -26,7 +26,6 @@ from fabulexa_forge.exporters.init_annotations import (
     ORIGIN_LEFT_OUT,
     column_doc_text,
     comment_out,
-    is_marked_instant,
     is_marked_length,
     origin_comment,
     propose_title,
@@ -34,6 +33,7 @@ from fabulexa_forge.exporters.init_annotations import (
     table_description,
 )
 from fabulexa_forge.exporters.keys_init import propose_key_election, render_keys_block
+from fabulexa_forge.exporters.raw_instants import is_marked_instant
 from fabulexa_forge.exporters.slice_only import is_slice_only
 from fabulexa_forge.notices import Notice
 from fabulexa_forge.predicate_values import ROLES_ENGINE_WRITTEN

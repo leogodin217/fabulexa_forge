@@ -57,7 +57,7 @@ if TYPE_CHECKING:
     )
     from fabulexa_forge.exporters.election import Election
     from fabulexa_forge.notices import Notice, NoticeSink
-    from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
+    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
 from fabulexa_forge._sql import is_numeric_type
 from fabulexa_forge.config.models import (
@@ -111,6 +111,10 @@ from fabulexa_forge.exporters.election import check_surface_declared, resolve_el
 from fabulexa_forge.exporters.partial_elections import (
     check_partial_source_type,
     partial_source_error,
+)
+from fabulexa_forge.exporters.raw_instants import (
+    is_marked_instant,
+    raw_instant_notice,
 )
 from fabulexa_forge.exporters.reserved_names import (
     RESERVED_PRESENTATION_COLUMN_NAME,
@@ -2191,6 +2195,109 @@ def _deliver_absence_notices(
             notice_sink(absent.notice(MATCHES_NO_ROW))
 
 
+def _carried_instant(
+    col_decl: "ColumnDecl",
+    source: "SourceDecl",
+    source_table_name: str,
+    sidecar: "Sidecar",
+) -> "tuple[str, ColumnSpec] | None":
+    """The marked instant one output column carries as it is.
+
+    Args:
+        col_decl: The output column declaration.
+        source: The table's grain source.
+        source_table_name: The resolved DuckDB source table name.
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        (the kind that owns it, its bundle column) for a `from`, `correlation`
+        or `lookup` of a column the sidecar marks an instant, a history grain's
+        `value` standing for its property's column; None otherwise, a kind
+        without a records table included (the compile refuses it).
+    """
+    kind, table = source.kind, source_table_name
+    column = col_decl.from_ or col_decl.correlation
+    if col_decl.lookup is not None:
+        kind, column = lookup_terminal(col_decl, source.kind)
+        table = f"{RECORDS_TABLE_PREFIX}{kind}"
+    elif column == "value" and source.grain in ("history_point", "history_interval"):
+        column = f"{PROP_PREFIX}{source.property}"
+        table = f"{RECORDS_TABLE_PREFIX}{kind}"
+    for table_spec in sidecar.tables():
+        if table_spec.name != table:
+            continue
+        for spec in table_spec.columns:
+            if spec.name == column and is_marked_instant(spec):
+                return kind, spec
+    return None
+
+
+def _notify_raw_instants(
+    table_decl: "TableDecl",
+    source_table_name: str,
+    sidecar: "Sidecar",
+    anchor: "EffectiveAnchor | None",
+    notice_sink: "NoticeSink",
+) -> None:
+    """One `instant-written-as-nanoseconds` notice per output column that ships
+    a marked instant as its nanoseconds.
+
+    A `derived: timestamp` takes a records grain's own property alone, so for
+    a looked-up property and a history grain's `value` the notice names the
+    table that can show it, and for a membership's field the source mode. A
+    `derived: timestamp` that elects no form is raw where no anchor resolves:
+    then only the start date is missing.
+
+    Args:
+        table_decl: The declaration, as resolved over this bundle.
+        source_table_name: The resolved DuckDB source table name.
+        sidecar: The open emit's sidecar.
+        anchor: The resolved EffectiveAnchor, or None.
+        notice_sink: Receiver for the notices.
+    """
+    source = table_decl.source
+    for col_decl in table_decl.columns:
+        place = f"table '{table_decl.name}' column '{col_decl.name}'"
+        timestamp = None if col_decl.derived is None else col_decl.derived.timestamp
+        if timestamp is not None:
+            if anchor is None and any(
+                spec.name == timestamp.source and is_marked_instant(spec)
+                for spec in sidecar.columns(source_table_name)
+            ):
+                notice_sink(
+                    raw_instant_notice(place, timestamp.source, None, None, dated=False)
+                )
+            continue
+        carried = _carried_instant(col_decl, source, source_table_name, sidecar)
+        if carried is None:
+            continue
+        kind, column = carried
+        rendering = f"derived: {{timestamp: {{source: {column.name}}}}}"
+        if not column.name.startswith(PROP_PREFIX):
+            remedy = (
+                "leave it out here, since a warehouse renders no field of a"
+                f" membership; a source table of {kind}.{source.property} does, with"
+                f" render: {{{column.name}: {{instant: timestamp}}}}"
+            )
+        elif source.grain == "records" and col_decl.lookup is None:
+            mode = "from" if col_decl.from_ is not None else "correlation"
+            remedy = f"write {rendering} in place of {mode}: {column.name}"
+        else:
+            remedy = (
+                "leave it out here, where no rendering takes it, and show it in a"
+                f" table at grain records of kind '{kind}', with {rendering}"
+            )
+        notice_sink(
+            raw_instant_notice(
+                place,
+                column.name,
+                "no rendering elects it",
+                remedy,
+                dated=anchor is not None,
+            )
+        )
+
+
 # ---------------------------------------------------------------------------
 # Main validation entry point
 # ---------------------------------------------------------------------------
@@ -2338,7 +2445,8 @@ def _validate_declaration(
     *,
     versioned: bool,
 ) -> None:
-    """Every rule `resolve_table` runs after KeyColumnsDeclared, in order.
+    """Every rule `resolve_table` runs after KeyColumnsDeclared, in order, then
+    the raw-instant notices of the declaration they pass (`_notify_raw_instants`).
 
     Args:
         table_decl: The declaration to validate (configured or resolved).
@@ -2445,3 +2553,4 @@ def _validate_declaration(
             )
 
     check_key_columns_stable(table_decl, config, sidecar)
+    _notify_raw_instants(table_decl, source_table_name, sidecar, anchor, notice_sink)
