@@ -102,7 +102,8 @@ compile turns into a relation.
 | CSV data row | Carries exactly the header's field count; a ragged row is `SupplementFileInvalid` naming the 1-based data row |
 | CSV cell → text cell | An empty field (quoted or not) is `None`; any other field is its text, verbatim. A file supplement therefore cannot carry an empty-string `VARCHAR` — the one asymmetry between the two sources |
 | `rows` | Each row's keys equal the declared column set (`supplement_rows_shape`). Each value is a YAML scalar of `str \| int \| float \| None`: `null` → `None`; a string → itself (`''` is the empty string, not `None`); an integer → its decimal text; a float → its shortest round-trip text (`repr`). Rendered at load; no file, no hash |
-| YAML-resolved scalars | A `date` / `datetime` / `time` object (an unquoted `2024-01-01`) and a `bool` (an unquoted `true`, or `yes` / `no` / `on` / `off`, which YAML 1.1 resolves to the same `bool` — a `VARCHAR` cell `NO` would otherwise ship as `false` with no way to tell after load) are refused at parse by `supplement_rows_scalars` with "quote temporal values" / "quote boolean values"; a `BOOLEAN` column takes the quoted text `'true'` and casts like any other cell. The remaining YAML 1.1 implicit resolutions (`12:30:00` sexagesimal → `45000`, leading-zero `010` → `8`, `1_000` → `1000`, `~` → null) are numeric and indistinguishable from an intended number, so they are the author's guard alone: **quote any value YAML would not read as a plain string** |
+| Dates and times | In a `DATE`, `TIME`, `TIMESTAMP` or `TIMESTAMPTZ` column an inline cell stands in a form its type takes, with or without quotes, and is kept as the text written ([`written-times.md`](written-times.md) § Which place takes which); any other form is refused at parse by `supplement_rows_scalars`, naming the row and the column. In a column of another type an unquoted `2024-01-01` or `12:30:00` is refused with "quote temporal values" |
+| YAML-resolved scalars | A `bool` (an unquoted `true`, or `yes` / `no` / `on` / `off`, which YAML 1.1 resolves to the same `bool` — a `VARCHAR` cell `NO` would otherwise ship as `false` with no way to tell after load) is refused by the same validator with "quote boolean values"; a `BOOLEAN` column takes the quoted text `'true'` and casts like any other cell. The remaining YAML 1.1 implicit resolutions (leading-zero `010` → `8`, `1_000` → `1000`, `~` → null) are indistinguishable from an intended value, so they are the author's guard alone: **quote any value YAML would not read as a plain string** |
 | Row order | Preserved as given; a supplement is written in file / list order |
 | Zero data rows | Legal — a header-only CSV or `rows: []` — written as an empty typed table, reported with row count 0 |
 
@@ -124,15 +125,18 @@ column can carry a type the manifest transcription, the pinned forms, or
 
 **The cast is DuckDB's.** A text cell becomes a typed value by `CAST(cell AS
 <declared type>)`, the session's `VARCHAR` → `<type>` cast **verbatim**; a `None`
-cell is `NULL`. Forge specifies neither a stricter reading nor a more lenient one,
-so the cast's own leniency is part of the contract: a `DECIMAL(p, s)` cell with
+cell is `NULL`. But for an inline date or time (§ above), whose spelling is checked
+before the cast reads it, forge specifies neither a stricter reading nor a more
+lenient one, so the cast's own leniency is part of the contract: a `DECIMAL(p, s)` cell with
 more than `s` fraction digits is rounded to `s` (`12.345` → `DECIMAL(5, 2)` is
 `12.35`); an integer column accepts `1.0`, `1e3`, and surrounding whitespace, and
 **rounds** a fractional text rather than refusing it (`1.5` → `BIGINT` is `2` —
 the one leniency that changes a value an author would read as exact, named in the
 field docstring and the `supplement-typed-columns` recipe); a `BOOLEAN` column accepts DuckDB's spellings
 (`true` / `false`, `t` / `f`, `yes` / `no`, `1` / `0`, case-insensitively); a
-`DOUBLE` column accepts `nan` and `inf`.
+`DOUBLE` column accepts `nan` and `inf`; a date in a file accepts DuckDB's
+spellings (`2024-1-5`, `2024/01/05`, `epoch`). The cast refuses an offset after a
+time without seconds, so an inline `TIMESTAMPTZ` cell reaches it with them.
 
 **`TIMESTAMPTZ` requires a resolved anchor.** The session is zone-pinned only when
 an anchor resolves ([`reader.md`](reader.md) § The session-zone pin); an unpinned
@@ -318,7 +322,10 @@ and the validators.
   owned by the session, means a cell the probe accepts is a cell the write
   accepts; a forge-side stricter parser would be a second reading that could
   disagree with the first. The leniencies are documented rather than removed
-  because removing them is exactly that second reading.
+  because removing them is exactly that second reading. An inline date or time is
+  the exception, since it is written in the config and every date of a config has
+  one set of forms; each of them is one the cast reads as the same value, so the
+  check narrows the spelling and adds no reading.
 - **Evaluate before any write.** The writers materialize lazily; without the
   probe a bad cell fails mid-dispatch with earlier tables already on disk. The
   probe turns the failure into a pre-write `ExportError`, which is what lets the

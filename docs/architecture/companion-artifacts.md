@@ -302,8 +302,8 @@ the table's heading.
   `--next` `.duckdb` file only record the deliveries, that a list of values or joins is what is
   possible and not what occurs, and that a whole-number time counts nanoseconds. Each is
   written only where it applies. A whole-number time is recognised by what the column carries
-  (a structural instant, a table's bound, a property the sidecar marks `time: instant`),
-  never by its unit: a duration may count nanoseconds too.
+  (a structural instant, a table's bound, a property the sidecar marks `time: instant`,
+  a history grain's `value` of one), never by its unit: a duration may count nanoseconds too.
 
 **Delivery lines.** A windowed export is not one finished table per name, so each table says
 how to take it:

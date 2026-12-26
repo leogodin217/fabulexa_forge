@@ -20,6 +20,12 @@ from fabulexa_forge.errors import (
     IncrementalPeriodRegimeMismatch,
     IncrementalRangeInvalid,
 )
+from fabulexa_forge.written_time import (
+    DAY,
+    read_length_option,
+    read_range_moment,
+    written_instant,
+)
 
 
 @dataclass(frozen=True)
@@ -274,34 +280,27 @@ def derive_window(
 # Range parsing helpers
 # ---------------------------------------------------------------------------
 
-_DATETIME_FORMATS = [
-    "%Y-%m-%dT%H:%M:%S",
-    "%Y-%m-%d %H:%M:%S",
-    "%Y-%m-%d",
-]
 
-
-def _parse_naive_civil(raw: str) -> datetime:
-    """Parse *raw* as a naive civil datetime (date = midnight).
+def _read_bound(option: str, raw: str, tz: tzinfo) -> datetime:
+    """The instant one range bound names in *tz*.
 
     Args:
-        raw: A string in ISO date or datetime format.
+        option: `--from` or `--to`, for the refusal.
+        raw: The bound as typed.
+        tz: The zone of a bound without an offset.
 
     Returns:
-        A naive datetime.
+        A tz-aware datetime.
 
     Raises:
-        IncrementalRangeInvalid: The string does not match any supported format.
+        IncrementalRangeInvalid: The bound is in no approved form
+            (`read_range_moment`), or names no single instant in *tz*.
     """
-    for fmt in _DATETIME_FORMATS:
-        try:
-            return datetime.strptime(raw, fmt)
-        except ValueError:
-            continue
-    raise IncrementalRangeInvalid(
-        f"cannot parse {raw!r} as a civil date or datetime"
-        " (expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS)"
-    )
+    try:
+        moment = read_range_moment(raw)
+    except ValueError as exc:
+        raise IncrementalRangeInvalid(f"{option} {exc}") from None
+    return moment if moment.tzinfo is not None else _localize_strict(moment, tz)
 
 
 def _localize_strict(naive: datetime, tz: tzinfo) -> datetime:
@@ -340,7 +339,8 @@ def _localize_strict(naive: datetime, tz: tzinfo) -> datetime:
     # fold=0 and fold=1 produce different UTC instants
     if utc0 != utc1:
         raise IncrementalRangeInvalid(
-            f"{naive.isoformat()!r} is ambiguous in {tz!r} (DST fold)"
+            f"{naive.isoformat()!r} is ambiguous in {tz!r} (DST fold);"
+            f" write {written_instant(aware_fold0)} or {written_instant(aware_fold1)}"
         )
 
     return aware_fold0
@@ -349,30 +349,18 @@ def _localize_strict(naive: datetime, tz: tzinfo) -> datetime:
 def _format_range_label_segment(raw: str) -> str:
     """Format one range label segment.
 
-    Bare date → YYYY-MM-DD. Datetime → YYYY-MM-DDTHHMMSS (colon-free).
+    A day → YYYY-MM-DD. A time → YYYY-MM-DDTHHMMSS (colon-free), with its
+    fraction and its offset where it has them.
 
     Args:
-        raw: The raw CLI value.
+        raw: The CLI value, in an approved form.
 
     Returns:
         Filesystem-safe label segment.
     """
-    stripped = raw.strip()
-    # If it parses as a bare date, keep YYYY-MM-DD
-    try:
-        datetime.strptime(stripped, "%Y-%m-%d")
-        return stripped
-    except ValueError:
-        pass
-    # Otherwise re-parse and format as colon-free datetime
-    for fmt in _DATETIME_FORMATS:
-        try:
-            dt = datetime.strptime(stripped, fmt)
-            return dt.strftime("%Y-%m-%dT%H%M%S")
-        except ValueError:
-            continue
-    # Unreachable after _parse_naive_civil validation
-    return stripped
+    if DAY.pattern.fullmatch(raw) is not None:
+        return raw
+    return read_range_moment(raw).isoformat().replace(":", "")
 
 
 def parse_range(
@@ -382,9 +370,9 @@ def parse_range(
 ) -> Window:
     """Parse --from/--to into an explicit Window (index None). Pure.
 
-    Anchor regime: each value is a naive civil datetime (bare date =
-    midnight) localized in anchor.timezone; DST gaps and folds are rejected
-    (author input → fail-fast, matching base_date); each localized instant
+    Anchor regime: each value is a day (its midnight), a time localized in
+    anchor.timezone, or a time with its own offset; without one, DST gaps and
+    folds are rejected (author input → fail-fast, matching base_date); each instant
     converts to a physical-ns offset from anchor.start_instant — the
     derive_window conversion. A pre-anchor bound yields a negative offset:
     legal, it selects nothing (sim time starts at 0). No-anchor regime: each
@@ -405,11 +393,8 @@ def parse_range(
     """
     if anchor is not None:
         tz = anchor.timezone
-        # Parse and strictly localize both bounds
-        naive_from = _parse_naive_civil(raw_from)
-        naive_to = _parse_naive_civil(raw_to)
-        aware_from = _localize_strict(naive_from, tz)
-        aware_to = _localize_strict(naive_to, tz)
+        aware_from = _read_bound("--from", raw_from, tz)
+        aware_to = _read_bound("--to", raw_to, tz)
         start_ns = _instant_to_ns_offset(aware_from, anchor.start_instant)
         end_ns = _instant_to_ns_offset(aware_to, anchor.start_instant)
         if start_ns >= end_ns:
@@ -423,13 +408,13 @@ def parse_range(
 
     # Sim-time (no anchor): each value is an integer ns offset
     try:
-        start_ns = int(raw_from)
+        start_ns = int(read_length_option(raw_from, "nanoseconds"))
     except ValueError:
         raise IncrementalRangeInvalid(
             f"--from {raw_from!r}: expected an integer ns offset (no anchor resolves)"
         ) from None
     try:
-        end_ns = int(raw_to)
+        end_ns = int(read_length_option(raw_to, "nanoseconds"))
     except ValueError:
         raise IncrementalRangeInvalid(
             f"--to {raw_to!r}: expected an integer ns offset (no anchor resolves)"

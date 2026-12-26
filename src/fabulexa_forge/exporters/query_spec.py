@@ -94,6 +94,10 @@ class ColumnProvenance:
     election: the election. The dictionary resolvers give the column none of the
     source column's declared values, which are nanoseconds or the raw texts, and
     a `duration` its unit in place of the source column's; None everywhere else.
+
+    `history_of` is set only for a carry of a history grain's `value`: the
+    property whose changes it holds, as (records table, column). `value` itself
+    says nothing of what they measure; None everywhere else.
     """
 
     source_table: str
@@ -102,6 +106,7 @@ class ColumnProvenance:
     channel: GrainChannelDoc | None = None
     kept_keys: tuple[str, ...] | None = None
     partial: "PartialElection | None" = None
+    history_of: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)

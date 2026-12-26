@@ -32,6 +32,7 @@ from fabulexa_forge.errors import (
 )
 from fabulexa_forge.exporters.query_spec import QuerySpec, TableShape
 from fabulexa_forge.exporters.reserved_names import is_reserved_table_name
+from fabulexa_forge.written_time import CELL_FORMS, read_written
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -71,17 +72,25 @@ class ResolvedSupplement:
     rows: tuple[tuple[str | None, ...], ...]
 
 
-def _render_inline_cell(value: str | int | float | None) -> str | None:
+def _render_inline_cell(
+    value: str | int | float | None, canonical_type: str
+) -> str | None:
     """Render one inline-row cell to its text form.
 
     Args:
         value: The parsed YAML scalar (`str` / `int` / `float` / `None`;
-            `bool` and temporal instances are refused at parse).
+            `bool` and unquoted dates and times are refused at parse, or are
+            their text).
+        canonical_type: The column's canonical type.
 
     Returns:
-        `None` for `None`; the string itself for `str` (including `''`);
-        decimal text for `int`; `repr` (shortest round-trip) for `float`.
+        `None` for `None`; in a TIMESTAMPTZ column the ISO text with its
+        seconds, without which DuckDB reads no offset; else the string itself
+        for `str` (including `''`); decimal text for `int`; `repr` (shortest
+        round-trip) for `float`.
     """
+    if value is not None and canonical_type == "TIMESTAMPTZ":
+        return read_written(value, CELL_FORMS[canonical_type]).isoformat()
     if value is None or isinstance(value, str):
         return value
     if isinstance(value, int):
@@ -100,9 +109,9 @@ def _load_inline_supplement(decl: SupplementDecl) -> ResolvedSupplement:
         The resolved supplement — no `path` / `sha256`.
     """
     assert decl.rows is not None
-    declared_names = list(decl.columns)
+    columns = _supplement_columns(decl)
     text_rows = tuple(
-        tuple(_render_inline_cell(row[name]) for name in declared_names)
+        tuple(_render_inline_cell(row[name], ctype) for name, ctype in columns)
         for row in decl.rows
     )
     return ResolvedSupplement(decl=decl, path=None, sha256=None, rows=text_rows)

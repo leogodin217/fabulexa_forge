@@ -200,7 +200,9 @@ a client may echo the read-only `topic` / `content` it last `GET`d; the path car
 identity.
 
 **Flag-level usage checks (CLI, exit 1 before the funnel).** `--fmt ∈ {jsonl,
-debezium}`; `--speed ∈ [0.1, 1000]`; `--tick > 0`; `--port ∈ [1, 65535]`.
+debezium}`; `--speed ∈ [0.1, 1000]`; `--tick > 0`; `--port ∈ [1, 65535]`. A `--tick`, `--base-date` or `--timezone` that is not
+written as forge reads one is refused earlier, by the parser with exit 2
+([`written-times.md`](written-times.md)).
 
 **Business rules (setup, surfaced via the funnel as `ExportError`).**
 `KafkaRequiresAnchor` (a mixer run requires a resolved anchor for the `CreateTime` and

@@ -9,15 +9,16 @@
 # The two traps typed columns set for an author:
 #
 #   1. QUOTE ANYTHING YAML WOULD NOT READ AS A PLAIN STRING. An unquoted
-#      2024-01-01 is a YAML date and an unquoted true / yes / no is a YAML
-#      bool by the time forge sees the row; both are refused at parse
-#      ("quote temporal values" / "quote boolean values") — a VARCHAR cell
-#      `NO` would otherwise ship as `false`. Numbers may stay unquoted.
+#      true / yes / no is a YAML bool by the time forge sees the row, and is
+#      refused at parse ("quote boolean values") — a VARCHAR cell `NO` would
+#      otherwise ship as `false`. A DATE cell is a day, 2024-01-01, with or
+#      without quotes; in a VARCHAR column an unquoted one is refused too.
+#      Numbers may stay unquoted.
 #   2. THE CAST IS DUCKDB'S, VERBATIM. Every cell is text until the session
 #      casts it to the declared type, and the cast's leniency is the
 #      contract: a DECIMAL(6, 2) cell `0.125` rounds to 0.13, and a BIGINT
 #      cell `1.5` ROUNDS to 2 rather than being refused. A cell that does
-#      not cast at all (`abc` into a DATE) is refused before any table is
+#      not cast at all (`abc` into a BIGINT) is refused before any table is
 #      written (SupplementValueInvalid, naming table / column / row).
 #
 # TIMESTAMP, DATE, and TIME are zone-free. A TIMESTAMPTZ column additionally
@@ -69,7 +70,7 @@ supplements:
         from_units: 0
         to_units: 1000
         rate: 0.10
-        effective_from: '2024-01-01'   # quoted: an unquoted date is a YAML date, refused
+        effective_from: '2024-01-01'   # a day; the quotes are optional in a DATE column
         current: 'true'                # quoted: an unquoted bool is a YAML bool, refused
       - band: volume
         from_units: 1001

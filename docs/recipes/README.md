@@ -152,7 +152,9 @@ cat /tmp/stream-out/patient.jsonl
 ```
 
 Exit 0 means the config loaded and the reshape ran clean — the same gate the tests use.
-The `--base-date` / `--timezone` rebase overrides are accepted by both verbs.
+The `--base-date` / `--timezone` rebase overrides are accepted by both verbs. How a date, a
+time or a length is written, in a config or an option:
+[`written-times.md`](../architecture/written-times.md).
 
 **Corrupters** — `fabulexa-forge corrupt <emit_dir> --config <config_path> --out <out_dir>`,
 against the same bed-world emit built above:

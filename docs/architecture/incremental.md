@@ -490,7 +490,7 @@ writing rules, and the accepted last-window staleness wart are owned by
 |---|---|
 | Calendar | `w{index:05d}_{civil start date}` — e.g. `w00000_2020-03-01` (the partial first window is labeled by its civil date) |
 | Sim-time | `w{index:05d}_ns{start_ns}` |
-| Explicit range, calendar | `r_{from}_{to}` — each bound rendered as its civil input: the bare date when midnight, else `YYYY-MM-DDTHHMMSS` (colon-free, filesystem-safe) |
+| Explicit range, calendar | `r_{from}_{to}` — each bound rendered as written: a day as it is, a time as `YYYY-MM-DDTHHMMSS` (colon-free, filesystem-safe), then its fraction and its offset (`-0500`) where it has them |
 | Explicit range, sim-time | `r_ns{start_ns}_ns{end_ns}` |
 
 Zero-padded indices keep drops sortable; the suffix keeps them human-readable. DuckDB
@@ -526,7 +526,8 @@ not required (cadence is only for `--next`).
 
 | Condition | Result |
 |---|---|
-| Anchor resolves | `--from`/`--to` are naive civil datetimes (a bare date is midnight) localized in `anchor.timezone`, each converted to a physical-ns offset from `anchor.start_instant`; a DST-gap or fold value is an error (author input → fail-fast, matching `base_date`) |
+| A bound in no approved form ([`written-times.md`](written-times.md)) | Usage error, exit 2, before the emit opens |
+| Anchor resolves | `--from`/`--to` are days (a day is its midnight) or times, localized in `anchor.timezone` unless they carry an offset, each converted to a physical-ns offset from `anchor.start_instant`; without an offset a DST-gap or fold value is an error (author input → fail-fast, matching `base_date`), and a fold's names the two texts with an offset |
 | No anchor resolves | `--from`/`--to` are integer sim-time ns |
 | Form does not match the regime, or `from >= to` | `IncrementalRangeInvalid` |
 | `out` already exists | `IncrementalRangeTargetExists` — a range never appends into or overwrites an existing target; deleting it is the re-run |
@@ -608,7 +609,8 @@ and [`tests/incremental/`](../../tests/incremental/). The rules below state *wha
 rejected and *when*.
 
 **Parse-time (Pydantic).** `IncrementalConfig` sets **exactly one** of `period` /
-`sim_period_ns`; `sim_period_ns`, when set, is ≥ 1 (`exactly_one_cadence`).
+`sim_period_ns`; `sim_period_ns`, when set, is ≥ 1 (`exactly_one_cadence`) and a plain
+whole number ([`written-times.md`](written-times.md)).
 
 **Windowed business rule (dimensional).** One rule runs **only when
 `build_query_specs` receives a window** — a full export is untouched — and lives in
@@ -704,7 +706,8 @@ usage error on stderr, exit 1, before the emit opens).
   (see [`dimensional.md`](dimensional.md) § Derived columns); it is what lets an
   ordinal over the grain's raw time key count as horizon-invariant.
 - **Period boundaries resolve narrowly; author input fails fast.** A `base_date` or a
-  range bound is author input interpreted narrowly — a DST gap/fold is rejected. Period
+  range bound is author input interpreted narrowly — a DST gap/fold is rejected unless an
+  offset settles it, which a range bound may carry. Period
   boundaries are derived calendar structure that must always exist, so they resolve to
   the earliest valid instant at or after the civil time. "The period starts at the
   earliest instant of its first civil moment" is a canonical reading, not an invented

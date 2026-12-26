@@ -584,6 +584,12 @@ class TestNotice:
         assert run(unmarked, streams) == []
 
 
+_CHANGED_AT: dict[str, object] = {
+    "name": "changed_at",
+    "derived": {"timestamp": {"source": "sim_time"}},
+}
+
+
 class TestCompanions:
     def test_the_readme_says_what_the_nanoseconds_measure(
         self, marked: Path, tmp_path: Path
@@ -602,6 +608,76 @@ class TestCompanions:
         ) in readme
         assert "- `grace` (BIGINT): The grace of the plan. [ns]\n" in readme
         assert "counts nanoseconds from the start of the data." in readme
+
+    @pytest.mark.parametrize("grain", ["history_point", "history_interval"])
+    @pytest.mark.parametrize(
+        ("prop", "line"),
+        [
+            ("due_on", "[a moment, in nanoseconds from the start of the data]"),
+            ("renews_on", "[a moment, in nanoseconds from the start of the data]"),
+            ("notice", "[a length of time, in nanoseconds]"),
+        ],
+    )
+    def test_a_history_value_says_what_its_property_measures(
+        self,
+        marked: Path,
+        unmarked: Path,
+        tmp_path: Path,
+        grain: str,
+        prop: str,
+        line: str,
+    ) -> None:
+        """A history grain's raw `value`: the column's line and, for a moment,
+        the closing note, though `history.value` itself carries no mark. The
+        table's one other time is rendered, so nothing else calls for the note."""
+        kind = "invoice" if prop == "due_on" else "plan"
+        source: dict[str, object] = {"grain": grain, "kind": kind, "property": prop}
+        columns = [_CHANGED_AT, {"name": "was", "from": "value"}]
+        config = tmp_path / "config.yaml"
+        config.write_text(
+            yaml.safe_dump(_warehouse(source, columns, key=["id", "changed_at"])),
+            encoding="utf-8",
+        )
+        readmes = {}
+        for name, emit in (("marked", marked), ("unmarked", unmarked)):
+            (tmp_path / name).mkdir()
+            _export(emit, config, tmp_path / name / "out.duckdb")
+            (readme,) = (tmp_path / name).glob("*readme.md")
+            readmes[name] = readme.read_text(encoding="utf-8")
+
+        note = "counts nanoseconds from the start of the data."
+        assert (
+            f"- `was` (BIGINT): The value that took effect. {line}\n"
+            in (readmes["marked"])
+        )
+        assert (note in readmes["marked"]) == ("moment" in line)
+        assert "- `was` (BIGINT): The value that took effect.\n" in readmes["unmarked"]
+        assert note not in readmes["unmarked"]
+
+    def test_a_history_value_of_a_dropped_property_measures_nothing(
+        self, marked: Path, tmp_path: Path
+    ) -> None:
+        """A corrupt run took the property's column, and its mark with it."""
+        corrupt = tmp_path / "corrupt.yaml"
+        corrupt.write_text(
+            "seed: 1\noperations:\n  - kind: schema_drift\n"
+            "    target: {table: records__invoice}\n    drop: [prop__due_on]\n",
+            encoding="utf-8",
+        )
+        broken = tmp_path / "broken"
+        argv = ["--config", str(corrupt), "--out", str(broken)]
+        assert main(["corrupt", str(marked), *argv]) == 0
+
+        config = tmp_path / "config.yaml"
+        source = {"grain": "history_point", "kind": "invoice", "property": "due_on"}
+        columns = [_CHANGED_AT, {"name": "was", "from": "value"}]
+        table = _warehouse(source, columns, key=["id", "changed_at"])
+        config.write_text(yaml.safe_dump(table), encoding="utf-8")
+        _export(broken, config, tmp_path / "out.duckdb")
+        (readme,) = tmp_path.glob("*readme.md")
+        assert "- `was` (VARCHAR): The value that took effect.\n" in (
+            readme.read_text(encoding="utf-8")
+        )
 
     def test_a_rendered_time_loses_the_mark_with_the_unit(
         self, marked: Path, tmp_path: Path
