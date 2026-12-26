@@ -552,8 +552,8 @@ involvement — registering the two JSON functions at open — installs
 capability, not transformation: no read the reader serves changes. The
 folds call the comparison function only where a mode hands them kept keys.
 
-**`init` proposes what the sidecar's `time` says, and nothing else.** A column
-marked `instant` is proposed active, in the mode's own format
+**For a payload column, `init` proposes what the sidecar's `time` says, and nothing
+else.** A column marked `instant` is proposed active, in the mode's own format
 ([`date-formats.md`](date-formats.md)). One marked `duration` is
 proposed commented, for the author to give the unit: the sidecar does not say
 which unit its values are whole numbers of, `duration` is exact, and an active

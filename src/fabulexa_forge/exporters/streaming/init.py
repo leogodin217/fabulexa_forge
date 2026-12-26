@@ -56,6 +56,7 @@ from fabulexa_forge.errors import StreamInitNothingToStream
 from fabulexa_forge.exporters.init_annotations import (
     column_doc_text,
     comment_out,
+    formats_note,
     membership_field_doc_text,
     render_lines,
     scenario_comment_lines,
@@ -361,6 +362,8 @@ def _kind_entry(unit: _KindStreamUnit, sidecar: "Sidecar") -> list[str]:
         ],
         "      ",
         form=_date_format(sidecar),
+        note=formats_note(_date_format(sidecar)),
+        own_times=(),
     )
     return _withhold_if_empty(table, _STREAM_INDENT, lines)
 
@@ -402,6 +405,8 @@ def _membership_entry(unit: _MembershipStreamUnit, sidecar: "Sidecar") -> list[s
             ],
             "    ",
             form=_date_format(sidecar),
+            note=formats_note(_date_format(sidecar)),
+            own_times=(),
         ),
         "",
     )

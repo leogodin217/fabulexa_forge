@@ -27,6 +27,8 @@ Covers:
   under a comment naming the property and its targets; a reference with a
   shipped target, or a `slice_only` one, is not; the unedited proposal ships
   no edge into an unshipped kind.
+- Dates: every table's own times and the log's are proposed `epoch_seconds`,
+  under one comment above the tables; marked columns: `test_time_marks.py`.
 - Kept rules: no active `where` / `columns` proposed; `slice_only` columns never
   proposed, one notice each; the keys proposal and the incoherent
   `presentation_keys` raise; the scenario comment iff declared; a type named
@@ -139,6 +141,19 @@ _SPANNING_SLICE_ONLY = [
         )
     ),
     ("order", "prop__entered__fulfilment"),
+]
+
+#: The `render:` every state stub proposes for the table's own times.
+_OWN_TIMES = {
+    "created_sim_time": "epoch_seconds",
+    "deactivated_at": "epoch_seconds",
+    "last_mutation_sim_time": "epoch_seconds",
+}
+
+#: Those lines as written in an active stub.
+_RENDER_LINES = [
+    "      render:",
+    *(f"        {column}: {form}" for column, form in _OWN_TIMES.items()),
 ]
 
 _COMMENTED_STATE_STUB = re.compile(r"^    # - name: ")
@@ -299,8 +314,14 @@ def test_one_active_state_stub_per_kind(spanning: Path) -> None:
     (claim 70)."""
     tables = _active_tables(_generate(spanning))
     assert tables == [
-        *({"name": name, "kind": name} for name in _SPANNING_TYPES),
-        *({"name": name, "kind": kind} for kind, name in _SPANNING_ENGINE_KINDS),
+        *(
+            {"name": name, "kind": name, "render": _OWN_TIMES}
+            for name in _SPANNING_TYPES
+        ),
+        *(
+            {"name": name, "kind": kind, "render": _OWN_TIMES}
+            for kind, name in _SPANNING_ENGINE_KINDS
+        ),
     ]
 
 
@@ -486,9 +507,11 @@ def test_versions_stub_active_for_tracked_kinds_rest_commented(spanning: Path) -
     assert content.endswith(
         "  events:\n"
         "    name: versions\n"
+        "    render:\n"
+        "      event_sim_time: epoch_seconds\n"
         "    sources:\n"
-        "      # a source's render: {<property>: {instant: timestamp}} shows a"
-        " property that is an instant as a time in changes;\n"
+        "      # a source's render: {<property>: {instant: epoch_seconds}} shows a"
+        " property that is an instant as epoch time in changes;\n"
         "      # a table of the kind that publishes the property must elect the"
         " same\n"
         + "".join(
@@ -523,11 +546,78 @@ def test_no_tracked_type_fully_comments_versions_stub(tmp_path: Path) -> None:
         "  # -- no kind carries a tracked property; uncomment to opt in\n"
         "  # events:\n"
         "  #   name: versions\n"
+        "  #   render:\n"
+        "  #     event_sim_time: epoch_seconds\n"
         "  #   sources:\n"
         "  #     - kind: widget  # lifecycle-only: no tracked property\n"
     )
     assert "\n  events:\n" not in content
     _assert_plans_clean(emit_dir, content, tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# Dates: a table's own times and the log's
+# ---------------------------------------------------------------------------
+
+
+def test_one_comment_says_the_format_is_a_starting_point(spanning: Path) -> None:
+    """Above the tables, once: the format proposed, that it is no recommendation,
+    the others by name, and what leaving a table's own time out means."""
+    content = _generate(spanning)
+    assert (
+        "\nsource:\n"
+        "  # Every date below is proposed as epoch_seconds, whole seconds since"
+        " 1970-01-01 00:00 UTC.\n"
+        "  # That is a starting point, not a recommendation: decide what this"
+        " company's application database would do.\n"
+        "  # The other formats: timestamp, date, time, timestamptz,"
+        " epoch_milliseconds, epoch_microseconds, nanoseconds_from_start.\n"
+        "  # A table's own time (created_sim_time) or the log's (event_sim_time)"
+        " taken out of `render` is a timestamp.\n"
+        "  tables:\n"
+    ) in content
+    assert content.count("The other formats") == 1
+
+
+def test_a_junction_uncommented_keeps_the_format(
+    spanning: Path, tmp_path: Path
+) -> None:
+    """Every junction stub named and uncommented as written: the proposal exports,
+    and no column of any table is a date or a timestamp."""
+    lines = _generate(spanning).splitlines()
+    named: list[str] = []
+    for line in lines:
+        if "- name: <name this " in line:
+            named.append(f"    - name: junction_{len(named)}")
+        elif line.startswith("    #   "):
+            named.append(line.replace("# ", "", 1))
+        else:
+            named.append(line)
+    content = "\n".join(named) + "\n"
+    tables = _active_tables(content)
+    junctions = [table for table in tables if "membership" in table]
+    assert len(junctions) == len(_SPANNING_COLLECTIONS)
+    assert all(
+        table["render"]
+        == {"joined_sim_time": "epoch_seconds", "left_sim_time": "epoch_seconds"}
+        for table in junctions
+    )
+
+    out = _export_duckdb(spanning, content, tmp_path)
+
+    with duckdb.connect(str(out), read_only=True) as conn:
+        types = {
+            (str(table), str(column)): str(sql_type)
+            for table, column, sql_type in conn.execute(
+                "SELECT table_name, column_name, data_type"
+                " FROM information_schema.columns"
+            ).fetchall()
+        }
+    assert len({table for table, _ in types}) == len(tables) + 1
+    assert [at for at, sql_type in types.items() if sql_type.startswith("TIME")] == []
+    assert [at for at, sql_type in types.items() if sql_type == "DATE"] == []
+    assert types["order", "updated_at"] == "BIGINT"
+    assert types["versions", "occurred_at"] == "BIGINT"
 
 
 # ---------------------------------------------------------------------------
@@ -743,12 +833,16 @@ def test_type_named_versions_comments_events_stub(tmp_path: Path) -> None:
     row = listed_row("x01", 0, 10 * MS, 10 * MS, {"prop__status": "on"})
     emit_dir = _write_one_type_emit(tmp_path / "emit", decl, [row])
     content = _generate(emit_dir)
-    assert _active_tables(content) == [{"name": "versions", "kind": "versions"}]
+    assert _active_tables(content) == [
+        {"name": "versions", "kind": "versions", "render": _OWN_TIMES}
+    ]
     assert content.endswith(
         "  # NOTE: name 'versions' collides with an earlier proposal above;"
         " rename one before uncommenting\n"
         "  # events:\n"
         "  #   name: versions\n"
+        "  #   render:\n"
+        "  #     event_sim_time: epoch_seconds\n"
         "  #   sources:\n"
         "  #     - kind: versions\n"
     )
@@ -869,16 +963,18 @@ def test_engine_kind_short_name_collision_comments_its_stub(tmp_path: Path) -> N
         "decision",
         "widget",
     ]
-    assert _following(lines, "      kind: widget", 5) == [
+    assert _following(lines, "      kind: widget", 9) == [
         f"      {_PICK_COMMENT.format(where='below')}",
         "      ignore: [prop__pick]",
+        *_RENDER_LINES,
         f"    # {_DECISION_NOTE}",
         "    # A decision",
         "    # engine__decision has no rows in this emit",
     ]
-    assert _following(lines, "    # engine__decision has no rows in this emit", 2) == [
+    assert _following(lines, "    # engine__decision has no rows in this emit", 6) == [
         "    # - name: decision",
         "    #   kind: engine__decision",
+        *(line.replace("    ", "    # ", 1) for line in _RENDER_LINES),
     ]
     assert f"      # - kind: engine__decision  # {_DECISION_NOTE}" in lines
     assert _following(
@@ -926,6 +1022,7 @@ def test_any_kind_reference_into_commented_kinds_ignores_pair(
         "name": "widget",
         "kind": "widget",
         "ignore": ["prop__slot", "ref_kind__slot"],
+        "render": _OWN_TIMES,
     }
     assert _active_sources(content) == [{"kind": "widget", "ignore": ["slot"]}]
     assert (
@@ -947,7 +1044,11 @@ def test_any_kind_reference_with_a_shipped_target_kept(tmp_path: Path) -> None:
     content = _generate(_write_reference_emit(tmp_path / "emit", columns))
     assert "ignore:" not in content
     tables = {table["name"]: table for table in _active_tables(content)}
-    assert tables["widget"] == {"name": "widget", "kind": "widget"}
+    assert tables["widget"] == {
+        "name": "widget",
+        "kind": "widget",
+        "render": _OWN_TIMES,
+    }
 
 
 def test_slice_only_reference_not_named(tmp_path: Path) -> None:

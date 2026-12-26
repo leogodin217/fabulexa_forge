@@ -262,8 +262,8 @@ Each mode reads the same emit and writes a different target shape.
   then per engine kind, named for the kind without its `engine__` namespace
   (`decision`, `queue`), collections commented with the name left to the author,
   the `versions` event log over each kind with a tracked column (an engine kind's
-  under that short name as `item_type`), and never a `where` or a `state`; an engine kind
-  whose short name collides with a type's is proposed commented, and a reference
+  under that short name as `item_type`), every date as epoch time, and never a `where` or a
+  `state`; an engine kind whose short name collides with a type's is proposed commented, and a reference
   whose every target kind is then commented out is written as a commented
   `ignore:` on the referencing table and its `versions` source, so the unedited
   proposal ships no edge into a table it does not ship. An author-declared domain vocabulary
@@ -408,7 +408,8 @@ Each mode reads the same emit and writes a different target shape.
 - ✓ **`init`** — generate a commented candidate config from the sidecar; `--mode`
   selects the target (`dimensional`, the default, `source`, or `streaming`). In every mode a
   column the sidecar marks a moment (`time: instant`) is proposed in a date format (a
-  `timestamp`; `epoch_seconds` for source), the others in a comment, and one it
+  `timestamp`; `epoch_seconds` for source, which gives it to each table's own times and the
+  log's too, as a starting point to decide on), the others in a comment, and one it
   marks a length (`time: duration`) offered commented, for the author to name the unit.
   Dimensional
   proposes **from the registries**: one stub per type in name order (`dim_<T>` or

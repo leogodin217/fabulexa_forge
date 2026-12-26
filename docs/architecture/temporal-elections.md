@@ -452,10 +452,11 @@ byte-identically for the same election.
   string would need a zone policy for offsets the anchor never saw, and the
   parse deliberately reads no anchor. Non-VARCHAR sources are outside the
   family too — reinterpreting a numeric column is a cast, not a parse.
-- **No `init` proposals but a marked instant's.** Where the sidecar marks a payload
-  column `time: instant`, `init` proposes its format, by mode
-  ([`date-formats.md`](date-formats.md) § What `init` proposes). No
-  engine proposes a structural column's election or a declared parse.
+- **No `init` proposals but a marked instant's and source's own times.** Where the
+  sidecar marks a payload column `time: instant`, `init` proposes its format, by mode;
+  source alone also proposes one for each structural instant and for the log's
+  ([`date-formats.md`](date-formats.md) § What `init` proposes). No engine proposes a
+  declared parse.
 - **No corrupter change.** `schema_drift.retype_to` remains the only
   type-breaking surface and is unrelated to elections
   ([`corrupters.md`](corrupters.md)).

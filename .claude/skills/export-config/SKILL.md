@@ -326,7 +326,9 @@ keys (§ Per mode, Dimensional).
    collection: what it is (from the atlas and the descriptions), its row count, its
    grain call, and its output name — or why it ships no table. Naming, the split
    call and the grain call all fall out of this table (§ Decision rules). Then pick
-   the shape and start from `init` (on the real emit) or from the nearest recipe.
+   the shape and start from `init` (on the real emit) or from the nearest recipe. A new
+   **source** dataset has one more decision here: how its database keeps dates
+   (§ Per mode, Source, *Decide how this database keeps its dates*).
 
 3. **Look up only the types you change.** For a block you edit (`source:`, `fk:`,
    `derived:`, `lookup:`, a `streams[]` entry), locate its class with cclsp
@@ -1235,15 +1237,35 @@ or `junction` tables (`membership: {kind, property}`); `source.events` is the on
   `timestamptz`, `epoch_seconds` (`_milliseconds`, `_microseconds`), or
   `nanoseconds_from_start`, the raw count from the start of the data, which is not epoch time.
   Without one the export is refused before it writes, with the line to add for each column.
-  Choose by reader: a `timestamp` or a `date` in a warehouse and a stream, `epoch_seconds` where
-  an application's database keeps numbers (`examples/recipes/source/source-epoch/config.yaml`). A
-  warehouse names it on `derived: {timestamp: {source: prop__due_on, as: date}}`, also over a
+  A warehouse and a stream take a `timestamp` or a `date`; a source dataset decides by its
+  domain (next bullet).
+  A warehouse names it on `derived: {timestamp: {source: prop__due_on, as: date}}`, also over a
   history grain's `value` and a membership's `elem__<f>`, and on a lookup's own `as`. With
   `unit: ns` and no `time` the sidecar does not say (the author did not, or the emit is
   older): read the atlas and the column's description, and never give a length `instant`. A source's
   `rename` reaches properties only: the update that ends a record carries
   `active` and `deactivated_at` under those names, whatever the table renames
   `deactivated_at` to (a source `rename` of it is refused). Say so in the header.
+- **Decide how this database keeps its dates**, a step for every new source dataset.
+  `init --mode source` proposes `epoch_seconds` for every date: a table's own times
+  (`created_sim_time: epoch_seconds`), a junction's, the log's (`events.render:
+  {event_sim_time: epoch_seconds}`) and each marked column. That is a default to be decided
+  on, not a recommendation. Ask: **What would this company's application database do?** Guidance,
+  not a rule:
+  - Ordinary application tables (a shop, a hospital, billing) keep timestamps, and calendar
+    dates as dates: `prop__due_on: {instant: date}`, and so a birth date.
+  - Epoch numbers are at home in event and security logs, in telemetry, and in systems built
+    around an API or a device that counts in epoch
+    (`examples/recipes/source/source-epoch/config.yaml`).
+  - One database is mostly consistent. A mix needs a reason a learner could find, such as one
+    table filled by a device's feed.
+
+  Then change the proposal to match. A table's own time or the log's with no `render` entry is a
+  `timestamp`; a marked column must keep an entry, and a date the sidecar does not mark is not in
+  the proposal: add its line. A column you leave out of a table takes its
+  `render` line with it, or the export is refused. Write the answer and its reason into the
+  decision log: `# - Dates: a shop's own database, so timestamps; due_on is a calendar date. No
+  epoch time.`
 - **Publish a JSON column by named keys** when one key is the fact and another is an
   answer or noise: `render: {prop__context: {json_keys: {keep: [bytes_transferred],
   round: {bytes_transferred: 0}}}}` (`examples/recipes/source/source-json-keys/config.yaml`).

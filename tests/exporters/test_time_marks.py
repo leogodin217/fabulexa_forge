@@ -23,6 +23,13 @@ from fabulexa_forge.cli import main
 
 _MODES = ("source", "dimensional", "streaming")
 
+_OWN_TIMES = {
+    "created_sim_time": "epoch_seconds",
+    "deactivated_at": "epoch_seconds",
+    "last_mutation_sim_time": "epoch_seconds",
+}
+"""What a source proposal gives every table's own times."""
+
 _RAW = {"instant": "nanoseconds_from_start"}
 
 _RAW_TABLES: list[dict[str, object]] = [
@@ -115,30 +122,30 @@ class TestInit:
     def test_source_elects_instants_and_offers_lengths(
         self, marked: Path, tmp_path: Path
     ) -> None:
-        """A table's `render` elects each marked instant and offers each marked
-        length commented; `grace`, unmarked, is not named."""
+        """A table's `render` elects each marked instant, in the format its own
+        times have, and offers each marked length commented; `grace`, unmarked, is
+        not named."""
         text = _init(marked, "source", tmp_path / "source.yaml")
 
         tables = {t["name"]: t for t in yaml.safe_load(text)["source"]["tables"]}
         assert tables["invoice"]["render"] == {
+            **_OWN_TIMES,
             "prop__issued_on": {"instant": "epoch_seconds"},
             "prop__due_on": {"instant": "epoch_seconds"},
         }
         assert tables["plan"]["render"] == {
+            **_OWN_TIMES,
             "prop__opened_on": {"instant": "epoch_seconds"},
             "prop__renews_on": {"instant": "epoch_seconds"},
         }
-        assert "render" not in tables["queue"]
+        assert tables["queue"]["render"] == _OWN_TIMES
         assert "\n        # prop__terms: {duration: minutes}  # a length" in text
         assert "\n        # prop__notice: {duration: minutes}  # a length" in text
         assert "grace" not in text
-        others = (
-            "dates: the format can also be timestamp, date, time, timestamptz,"
-            " epoch_milliseconds, epoch_microseconds, nanoseconds_from_start"
-        )
-        assert f"      render:\n        # {others}\n" in text
         assert (
-            f"    #   render:\n    #     # {others}\n"
+            "    #   render:\n"
+            "    #     joined_sim_time: epoch_seconds\n"
+            "    #     left_sim_time: epoch_seconds\n"
             "    #     elem__enqueued_at: {instant: epoch_seconds}\n"
             "    #     # elem__acquired_delay: {duration: minutes}  # a length"
         ) in text
@@ -147,11 +154,16 @@ class TestInit:
     def test_an_emit_without_marks_gets_neither(
         self, unmarked: Path, tmp_path: Path, mode: str
     ) -> None:
-        """`unit: ns` alone proposes nothing: it says neither."""
+        """`unit: ns` alone proposes nothing: it says neither. A source table's own
+        times need no mark."""
         text = _init(unmarked, mode, tmp_path / "config.yaml")
 
         assert "duration" not in text
-        assert "render:" not in text.replace("a source's render:", "")
+        if mode == "source":
+            for table in yaml.safe_load(text)["source"]["tables"]:
+                assert table["render"] == _OWN_TIMES
+        else:
+            assert "render:" not in text
         assert "derived: {timestamp" not in text
 
     def test_unedited_tables_show_dates_and_raw_lengths(
@@ -171,6 +183,13 @@ class TestInit:
                 out,
                 f"SELECT due_on::VARCHAR, typeof(due_on), terms FROM {table}",
             ) == [(*due, 14 * DAY)]
+            if mode == "source":
+                assert _rows(
+                    out,
+                    "SELECT i.created_at, v.occurred_at, v.changes->'due_on'->>1"
+                    " FROM invoice i JOIN versions v ON v.item_type = 'invoice'"
+                    " AND v.item_id = i.id AND v.event = 'create'",
+                ) == [(1704153600, 1704153600, "1705363200")]
         assert "notice:" not in capsys.readouterr().err
 
     def test_a_dimension_with_history_dates_each_version(
@@ -404,7 +423,7 @@ class TestCompanions:
         neither file says nanoseconds of a column that no longer holds them."""
         config = tmp_path / "source.yaml"
         text = _uncommented(_init(marked, "source", config), "days")
-        text = text.replace("instant: epoch_seconds", "instant: timestamp")
+        text = text.replace("epoch_seconds", "timestamp")
         config.write_text(text, encoding="utf-8")
         _export(marked, config, tmp_path / "out.duckdb")
 
