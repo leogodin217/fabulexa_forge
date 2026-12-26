@@ -103,6 +103,7 @@ def _table(
         window_bounds={},
         computed_docs={},
         counted_instants={},
+        counted_changes=(),
     )
 
 

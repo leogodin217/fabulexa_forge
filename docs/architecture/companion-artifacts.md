@@ -304,8 +304,9 @@ the table's heading.
   written only where it applies. A whole-number time is recognised by what the column carries
   (a structural instant, a table's bound, a property the sidecar marks `time: instant`,
   a history grain's `value` of one), never by its unit: a duration may count nanoseconds too.
-  Epoch time is none: beside it the sentence adds "unless its column says that it counts from
-  1970".
+  Epoch time is none: beside it the sentence adds "unless this file says that it counts from
+  1970". The change log's paragraph says what each date in `changes` counts that the config
+  elects as a whole number: no column carries it.
 
 **Delivery lines.** A windowed export is not one finished table per name, so each table says
 how to take it:

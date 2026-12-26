@@ -26,6 +26,7 @@ from fabulexa_forge.exporters.companion.dictionary import (
 )
 from fabulexa_forge.exporters.companion.reading_guide import (
     COMPARE_AS_TEXT,
+    EPOCH_COUNT,
     FORM_LABELS,
     HOW_TO_READ_HEADING,
     INDEX_COLUMNS,
@@ -38,6 +39,7 @@ from fabulexa_forge.exporters.companion.reading_guide import (
     OVERVIEW_HEADING,
     POINTS_AT,
     PRIMARY_KEY,
+    RAW_COUNT_UNIT,
     TABLES_HEADING,
     UNIQUE,
     VALUES,
@@ -224,13 +226,10 @@ def _value_texts(
 
 
 _TIME_UNITS: Mapping[str, str] = {
-    "instant": "a moment, in nanoseconds from the start of the data",
+    "instant": f"a moment, in {RAW_COUNT_UNIT}",
     "duration": "a length of time, in nanoseconds",
 }
 """What stands in place of the unit on a column the emit marks `time`."""
-
-_EPOCH_UNIT = "a moment, in whole {unit} since 1970-01-01 00:00 UTC, rounded down"
-"""What stands in place of the unit on a column in epoch time."""
 
 
 def _doc_texts(column_doc: ColumnDoc | None) -> list[str]:
@@ -244,7 +243,7 @@ def _doc_texts(column_doc: ColumnDoc | None) -> list[str]:
     if column_doc.unit:
         unit = _TIME_UNITS.get(column_doc.time or "", column_doc.unit)
         if is_epoch_doc(column_doc):
-            unit = _EPOCH_UNIT.format(unit=column_doc.unit)
+            unit = f"a moment, in {EPOCH_COUNT.format(unit=column_doc.unit)}"
         texts.append(f"[{unit}]")
     return texts
 

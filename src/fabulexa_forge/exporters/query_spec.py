@@ -228,6 +228,19 @@ def build_carried_provenance(
 
 
 @dataclass(frozen=True)
+class CountedChange:
+    """One date the event log's `changes` carry as a whole number by election.
+
+    `name` is its key in `changes`, on rows of `item_type`; `render` an epoch
+    format, or the raw count.
+    """
+
+    item_type: str
+    name: str
+    render: "TemporalRender"
+
+
+@dataclass(frozen=True)
 class TableReport:
     """One output table as written.
 
@@ -238,7 +251,8 @@ class TableReport:
     declaration was CSV-dropped. `shape`, `write_mode`, `upsert_key`,
     `provenance`, `kind_values`, `author_descriptions`,
     `author_table_description`, `supplement`, `calendar`, `references`,
-    `window_bounds`, `computed_docs` and `counted_instants` are forwarded
+    `window_bounds`, `computed_docs`, `counted_instants` and
+    `counted_changes` are forwarded
     verbatim from the compiled `QuerySpec` that produced this table — no default, so
     every report-assembly call site states them explicitly.
     `supplement` is set iff this table is a supplement, None for a mode
@@ -251,6 +265,8 @@ class TableReport:
     forge's description of it; disjoint from `provenance`.
     `counted_instants` maps each column that carries a moment as a whole number
     by election to its format: an epoch one, or the raw count.
+    `counted_changes` lists the same of an event log's `changes` entries, empty
+    on every other table.
     """
 
     name: str
@@ -273,6 +289,7 @@ class TableReport:
     window_bounds: "Mapping[str, Literal['valid_from', 'valid_to']]"
     computed_docs: "Mapping[str, ColumnDoc]"
     counted_instants: "Mapping[str, TemporalRender]"
+    counted_changes: "tuple[CountedChange, ...]"
 
 
 @dataclass(frozen=True)
@@ -336,7 +353,8 @@ class QuerySpec:
     every other mode, and forwarded to `TableReport` the same way.
     `counted_instants` maps an output column to the epoch format or the raw
     count its election names (`instant_formats.counted_instants`), stamped by
-    every mode and forwarded likewise.
+    every mode and forwarded likewise; `counted_changes` the event log's
+    `changes` entries that do, stamped by the source compile.
     `staged` is every staged relation (`reader.staging`) the parts read: the
     truncated tape's relations a horizon compile's parts (or the log's arms)
     read, stamped by every horizon compile (`with_staged_reads`; a window's
@@ -372,6 +390,7 @@ class QuerySpec:
     )
     computed_docs: "Mapping[str, ColumnDoc]" = field(default_factory=dict)
     counted_instants: "Mapping[str, TemporalRender]" = field(default_factory=dict)
+    counted_changes: "tuple[CountedChange, ...]" = ()
     staged: "tuple[StagedRelation, ...]" = ()
 
     @property
@@ -569,6 +588,7 @@ def write_query_specs(
                     window_bounds=spec.window_bounds,
                     computed_docs=spec.computed_docs,
                     counted_instants=spec.counted_instants,
+                    counted_changes=spec.counted_changes,
                 )
                 for spec in specs
             )
@@ -598,6 +618,7 @@ def write_query_specs(
                 window_bounds=spec.window_bounds,
                 computed_docs=spec.computed_docs,
                 counted_instants=spec.counted_instants,
+                counted_changes=spec.counted_changes,
             )
         )
     return ExportReport(tables=tuple(tables))

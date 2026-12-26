@@ -102,6 +102,7 @@ from fabulexa_forge.exporters.election import rendered_reference_type
 from fabulexa_forge.exporters.instant_formats import (
     RAW_NANOSECOND_INSTANT,
     SOURCE_FORMAT,
+    elected_instant,
     is_marked_instant,
     missing_format_line,
     refuse_missing_formats,
@@ -3607,7 +3608,7 @@ def _require_instant_formats(
     carries silently gets one line per source that audits it, when no table and
     no source elects it. Runs before the log's agreement gate, which would
     refuse an electing table beside a silent one alone; the line then proposes
-    the format the other has.
+    the format the other has, or its election of another kind as it stands.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -3656,7 +3657,14 @@ def _require_instant_formats(
                     else ""
                 )
                 owner = " and ".join(f"table '{name}'" for name, _out in silent)
-                remedy = render_step(column, form, owner)
+                taken = next(filter(None, elections), None)
+                remedy = (
+                    f"give {column} in the render of {owner} the entry it has"
+                    " elsewhere in this config, since a log takes one rendering per"
+                    " property"
+                    if logged and taken is not None and elected_instant(taken) is None
+                    else render_step(column, form, owner)
+                )
                 lines.append(missing_format_line(silent, remedy, also))
             elif logged and log is not None and not any(elections):
                 lines += [

@@ -72,7 +72,8 @@ nothing electing how, is refused (`InstantFormatMissing`):
   at the opening of a playback head.
 - **All at once:** one refusal lists every such column of the config, each with its line, and
   comes before the config's other business rules. Where a property has a format in another
-  table or in the log's source, the line names that one: a log takes one rendering per property.
+  table or in the log's source, the line names that one: a log takes one rendering per property. An election that is no
+  date format (`duration`) is to be repeated as it stands.
 - **`derived: {timestamp: {source: …}}` names its format:** `timestamp` is in the key, and
   `as` replaces it.
 - **A missing start date** is refused only where a named format needs one. The refusal names
@@ -105,6 +106,10 @@ A comment beside them names the other formats. An unedited proposal exports.
 | an epoch format | `[a moment, in whole seconds since 1970-01-01 00:00 UTC, rounded down]` | `"unit": "seconds"`, `"time": "instant"`, `"since": "1970-01-01T00:00:00Z"` |
 | `nanoseconds_from_start` | `[a moment, in nanoseconds from the start of the data]` | `"unit": "ns"`, `"time": "instant"` |
 | any other format | nothing: the value is a date | `"unit": null` |
+
+Inside an event log's `changes` no column carries a date, so the README's paragraph on the log
+lists each one elected as a whole number: `due_on` of `invoice` counts whole seconds since
+1970-01-01 00:00 UTC, rounded down.
 
 ## Decisions
 

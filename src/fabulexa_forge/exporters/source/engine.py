@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import ExportConfig
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
     from fabulexa_forge.exporters.query_spec import ColumnReference, ExportReport
+    from fabulexa_forge.exporters.source.events import SourceEventLogPlan
     from fabulexa_forge.incremental.windows import Window
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
@@ -80,6 +81,7 @@ from fabulexa_forge.exporters.partial_elections import (
     report_unpublishable_values,
 )
 from fabulexa_forge.exporters.query_spec import (
+    CountedChange,
     QuerySpec,
     TableShape,
     declare_keys_active,
@@ -198,6 +200,26 @@ def _compile_table_spec(
     )
 
 
+def _counted_changes(log: "SourceEventLogPlan") -> tuple[CountedChange, ...]:
+    """The dates a log's `changes` carry as whole numbers, each once.
+
+    Args:
+        log: The resolved log, its sources' agreed `render` set.
+
+    Returns:
+        One entry per (item type, `changes` key), source then audited order.
+    """
+    found = (
+        CountedChange(source.item_type, name, render)
+        for source in log.sources
+        for name, render in counted_instants(
+            (dict(source.audited_properties)[bare], election)
+            for bare, election in source.render
+        ).items()
+    )
+    return tuple(dict.fromkeys(found))
+
+
 def build_source_query_specs(
     plan: SourcePlan, *, cell_sites: bool = True
 ) -> tuple[QuerySpec, ...]:
@@ -270,6 +292,7 @@ def build_source_query_specs(
                 counted_instants=counted_instants(
                     [("occurred_at", plan.events.render)]
                 ),
+                counted_changes=_counted_changes(plan.events),
             )
         )
     return tuple(specs)

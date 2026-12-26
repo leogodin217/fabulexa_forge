@@ -94,6 +94,7 @@ def _dim_date_table_report(*, row_count: int | None = 14610) -> TableReport:
         window_bounds={},
         computed_docs={},
         counted_instants={},
+        counted_changes=(),
     )
 
 
@@ -134,6 +135,7 @@ def _fk_and_date_ref_table_report(
         window_bounds={},
         computed_docs={},
         counted_instants={},
+        counted_changes=(),
     )
 
 
@@ -157,6 +159,7 @@ def _dim_doctor_table_report() -> TableReport:
         window_bounds={},
         computed_docs={},
         counted_instants={},
+        counted_changes=(),
     )
 
 
@@ -183,6 +186,7 @@ def _parse_shape_date_ref_table_report() -> TableReport:
         window_bounds={},
         computed_docs={},
         counted_instants={},
+        counted_changes=(),
     )
 
 
@@ -213,6 +217,7 @@ def _bound_shape_date_ref_table_report(
         window_bounds={column_name: bound},
         computed_docs={},
         counted_instants={},
+        counted_changes=(),
     )
 
 
@@ -407,6 +412,7 @@ def test_date_ref_column_keeps_its_description_beside_an_fk(tmp_path: Path) -> N
         },
         computed_docs={"doctor_fk": fk_doc, "own_fk": fk_doc},
         counted_instants={},
+        counted_changes=(),
     )
 
     docs = {

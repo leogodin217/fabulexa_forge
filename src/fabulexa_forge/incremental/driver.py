@@ -329,6 +329,7 @@ def _build_windowed_report(
                 window_bounds=spec.window_bounds,
                 computed_docs=spec.computed_docs,
                 counted_instants=spec.counted_instants,
+                counted_changes=spec.counted_changes,
             )
             for spec in specs
         )

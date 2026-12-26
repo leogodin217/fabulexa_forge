@@ -49,6 +49,7 @@ def _report(table_name: str = "patients") -> ExportReport:
                 window_bounds={},
                 computed_docs={},
                 counted_instants={},
+                counted_changes=(),
             ),
         )
     )

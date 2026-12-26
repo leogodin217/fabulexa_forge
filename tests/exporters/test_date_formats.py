@@ -464,6 +464,45 @@ class TestRefusal:
             " too: add prop__due_on: {instant: date} to the render of table 'dues'",
         ]
 
+    @pytest.mark.parametrize("beside", ["table", "source"])
+    def test_a_silent_table_beside_another_election(
+        self, marked: Path, tmp_path: Path, refuse: Refuse, beside: str
+    ) -> None:
+        """A date given as a number of days: no format in the line would agree
+        with it in the log, so the line says to repeat it, and that exports."""
+        days = {"duration": "days"}
+        columns = ["prop__due_on"]
+        silent: Config = {"name": "dues", "kind": "invoice", "columns": columns}
+        counted: Config = {
+            "name": "counted",
+            "kind": "invoice",
+            "columns": columns,
+            "render": {"prop__due_on": days},
+        }
+        source: Config = {"kind": "invoice", "only": ["due_on"]}
+        if beside == "source":
+            source["render"] = {"due_on": days}
+        tables = [counted, silent] if beside == "table" else [silent]
+        log: Config = {"name": "log", "sources": [source]}
+        assert refuse(marked, _source(tables, log))[1:] == [
+            "  table 'dues' column 'due_on', in the changes entries of events 'log'"
+            " too: give prop__due_on in the render of table 'dues' the entry it has"
+            " elsewhere in this config, since a log takes one rendering per property"
+        ]
+        silent["render"] = {"prop__due_on": days}
+        out = _export(marked, _source(tables, log), tmp_path)
+        assert _cells(out, "dues", "due_on") == ["22"]
+
+    def test_a_log_alone_names_a_membership_source(
+        self, marked: Path, refuse: Refuse
+    ) -> None:
+        log: Config = {"name": "log", "sources": [{"membership": _QUEUE}]}
+        assert refuse(marked, _source([], log))[1:] == [
+            "  events 'log' property 'enqueued_at': add enqueued_at: {instant:"
+            " epoch_seconds} to the render of events source #1 (kind"
+            " 'engine__queue.waiters')"
+        ]
+
     def test_a_warehouse(self, marked: Path, refuse: Refuse) -> None:
         """Every table of the config, whatever the column's mode."""
 
@@ -811,7 +850,7 @@ class TestCompanions:
         ) in readme
         assert (
             "A time given as a whole number counts nanoseconds from the start of the"
-            " data, unless its column says that it counts from 1970."
+            " data, unless this file says that it counts from 1970."
         ) in readme
         due, issued = columns["due_on"], columns["issued_on"]
         assert (due["unit"], due["time"], due["since"]) == (
@@ -821,6 +860,50 @@ class TestCompanions:
         )
         assert (issued["unit"], issued["time"]) == ("ns", "instant")
         assert "since" not in issued
+
+    def test_a_log_says_what_its_dates_count(
+        self, marked: Path, tmp_path: Path
+    ) -> None:
+        """No column carries them, so the log's paragraph speaks for its entries."""
+        render = {
+            "due_on": _instant("epoch_seconds"),
+            "issued_on": _instant("nanoseconds_from_start"),
+        }
+        source: Config = {
+            "kind": "invoice",
+            "only": ["due_on", "issued_on"],
+            "render": render,
+            "rename": {"due_on": "pay_by"},
+        }
+        table: Config = {
+            "name": "bills",
+            "kind": "invoice",
+            "columns": ["created_sim_time"],
+            "render": {"created_sim_time": "nanoseconds_from_start"},
+        }
+        log: Config = {"name": "log", "sources": [source]}
+        out = _export(marked, _source([table], log), tmp_path)
+        readme = (out / "source-readme.md").read_text(encoding="utf-8")
+        assert (
+            "Some dates in `log.changes` are whole numbers: `issued_on` of `invoice`"
+            " counts nanoseconds from the start of the data; `pay_by` of `invoice`"
+            " counts whole seconds since 1970-01-01 00:00 UTC, rounded down."
+        ) in readme
+        assert "unless this file says that it counts from 1970." in readme
+
+    def test_a_lookup_without_a_format_stays_out_of_the_manifest(
+        self, unmarked: Path, tmp_path: Path
+    ) -> None:
+        """The manifest embeds the config, which says nothing it did not."""
+        looked_up: Config = {"name": "day", "lookup": {"property": "issued_on"}}
+        out = _export(unmarked, _warehouse(_DUE_HISTORY, [looked_up]), tmp_path)
+        (manifest,) = out.glob("*manifest.json")
+        table = json.loads(manifest.read_text("utf-8"))["config"]["dimensional"]
+        assert table["tables"][0]["columns"][1]["lookup"] == {
+            "property": "issued_on",
+            "to": None,
+            "path": None,
+        }
 
     def test_epoch_alone_is_no_count_from_the_start(
         self, unmarked: Path, tmp_path: Path
