@@ -732,6 +732,10 @@ gating are owned by [`declared-keys.md`](declared-keys.md).
 - **Single-branch, like every mode.** Base uses the derivations layer's single-branch
   guard; branch-aware export is parked pending a contract extension
   ([`README.md`](README.md) § Staged roadmap).
+- **No notice for a date shipped as nanoseconds.** Source, dimensional and streaming send
+  `instant-written-as-nanoseconds`; base ships the layer's own values unless `base.render`
+  says otherwise, and its README says that such a column is a moment
+  ([`notices.md`](notices.md) § Rationale).
 - **CSV + DuckDB only.** No Parquet — the cross-mode writer boundary
   ([`writers.md`](writers.md)).
 

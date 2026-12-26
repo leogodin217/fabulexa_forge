@@ -976,6 +976,20 @@ last_mutation_sim_time` projection always yields the raw integer; only
 `derived: timestamp` applies the anchor. Availability is enforced as
 `TimestampSourceAvailable` (§ Validation Rules).
 
+**A marked instant shipped raw draws a notice.** A column that carries a property the
+sidecar marks `time: instant` as it is (`from`, `correlation`, `lookup`, a history grain's
+`value`) draws one `instant-written-as-nanoseconds` [notice](notices.md): `table
+'fact_invoice' column 'due_on': prop__due_on is an instant and no rendering elects it, so
+it ships as raw nanoseconds since the tape began; write derived: {timestamp: {source:
+prop__due_on}} in place of from: prop__due_on`. A `derived: timestamp` reads a `records`
+grain's own property and no other payload value, so three columns cannot be rendered where
+they stand, and the notice says to leave them out and what shows the date: for a looked-up
+property and a history grain's `value`, a table at grain `records` of the property's kind;
+for a membership's `elem__<f>`, a source table of that membership. Where no anchor resolves
+the notice names `rebase:` too, and a `derived: timestamp` without `as` draws it for the
+missing start date alone. A structural instant (`from: created_sim_time`) draws none: the
+config asked for the raw column.
+
 `timestamp`'s `as` field elects the rendering — `date`, `time`, or
 `timestamptz` in place of the default `timestamp` — and the `scd_window`
 object form carries the same election over an SCD-2 bound; both compile
@@ -1867,6 +1881,7 @@ error message. The remaining business rules run against the sidecar in
 | `PredicateValueDeclared` | Every element of `source.where`, `source.state`, `fk.where` and `other_where` casts to its column's type and lies in its declared domain, through the check every mode shares ([`selection-spine.md`](selection-spine.md) § The value check): `PredicateValueUncastable`, `PredicateValueOutsideDomain`, `PredicateSelectsNothing`. A history grain's `value` checks against the history property's own declaration, and so does an `other_where`'s `value` whenever the entries leave exactly one tracked property of the grain's kind: one name, a one-element list, a list with null, a `not_in`, or a kind that tracks one ([`row-predicates.md`](row-predicates.md) § Literal typing). A value outside it is refused: the counterpart would match no row, and the column would be all `NULL` |
 | `MembershipOwnerWhereNotConstant` | A `membership` grain's owner-side `where` key is creation-constant: the owner is read at the tape's end, so only such a column selects the same rows at every horizon. An owner-side key that is no row-selection column (a structural, identity or lifecycle-mechanism column, a bare name) is refused as unresolved |
 | `column-absent-from-corrupted-bundle` (notice, marked bundle only) | A column site (`from`, `correlation`, `lookup`, a derived column's input, `fk where`) or a table predicate (a `where` key, a `state` entry's column) naming a column the bundle's table lacks; on a marked bundle the name resolves as absent with its site's result (§ Over a corrupted bundle) in place of the error an unmarked bundle raises for it (`ProjectionColumnExists` for a `from`; for a predicate key, the reader's `ColumnNotFoundError` on a `prop__` / `ref_*` key, else `PredicateKeyDeclared`). History-grain sites are not column sites. Through the [notice channel](notices.md), in output-table order: predicate keys, then columns in declaration order |
+| `instant-written-as-nanoseconds` (notice) | A column that carries a marked instant renders it (§ Timestamp source and the runtime anchor); one notice per output column, after the table's rules pass | Through the [notice channel](notices.md): the table, the column, the property and what to write |
 | `SliceOnlyColumnRefused` | No config-referenced value-read resolves to a `temporal_class: slice_only` column ([`slice-only.md`](slice-only.md)), or to a `ref_kind__<name>` / `ref_index__<name>` whose sibling `prop__<name>` is `slice_only` (the message names the identity column and its sibling; a `key` entry is refused through its column's own value read). The surface list is exhaustive over the grammar: `from`, `correlation`, records `where` keys, `value_map.from`, `derived: timestamp` `source`, `derived: elapsed` `correlate_on` / `start_source` / `end_source` / `other_where` keys, `derived: date_parse` `from`, `derived: decimal` `from`, `derived: json_keys` `from`, `date_ref` `source` / `from` (the bound shape reads no base column and contributes no name), `fk via: reference` resolved-path hop columns (the check runs over the hops the resolution actually traverses, advancing by each hop's target kind; a `via: value` FK's hops past the first), `fk via: membership` `member_path` hop columns and `as_of`. (`lookup` reads are `LookupColumnSafety`'s. Membership element and member predicates and history-grain scoping are outside the population — those columns carry no class; a membership grain's owner keys are `MembershipOwnerWhereNotConstant`'s.) Always-on, full export included |
 | `OrdinalRefsSiblings` | `ordinal.partition_by` / `order_by` name sibling output columns of the same table |
 | `TimestampSourceAvailable` | Each `derived: timestamp`'s `source` and each `date_ref` instant shape's `source` is available on the table's grain: an instant-carrying structural column of the grain's table category (resolved through the reader's structural-temporal surface, not a private list), the grain's virtual interval-end column where the grain defines one, or a `prop__<name>` present on the grain's projectable surface (§ Timestamp source) |

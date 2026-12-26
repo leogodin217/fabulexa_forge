@@ -135,6 +135,10 @@ from fabulexa_forge.exporters.partial_elections import (
     unpublishable_reason,
     unpublishable_sql,
 )
+from fabulexa_forge.exporters.raw_instants import (
+    is_marked_instant,
+    raw_instant_notice,
+)
 from fabulexa_forge.exporters.selection_spine import membership_event_semi_join
 from fabulexa_forge.exporters.slice_only import is_slice_only
 from fabulexa_forge.exporters.streaming.presentation import (
@@ -537,6 +541,43 @@ def _check_stream_render_anchor(
             " requires a resolved anchor; this emit declares no runtime"
             " calendar and none was supplied"
         )
+
+
+def _notify_raw_instants(
+    sidecar: "Sidecar",
+    stream: "KindStream | MembershipStream",
+    anchor: "EffectiveAnchor | None",
+    notice_sink: "NoticeSink",
+) -> None:
+    """One `instant-written-as-nanoseconds` notice per property or field the
+    sidecar marks an instant and the stream's `render` leaves out.
+
+    Args:
+        sidecar: The open emit's sidecar view.
+        stream: The stream as resolved over this bundle.
+        anchor: The resolved effective anchor, or None: with none the remedy
+            names `rebase` too, since the `instant` entry alone is refused.
+        notice_sink: Receiver for the notices.
+    """
+    if isinstance(stream, KindStream):
+        noun, prefix, names = "property", "prop__", stream.properties
+        columns = sidecar.columns(f"records__{stream.kind}")
+    else:
+        noun, prefix, names = "field", "elem__", stream.fields
+        membership = stream.membership
+        columns = sidecar.membership_table(membership.kind, membership.property).columns
+    marked = {column.name for column in columns if is_marked_instant(column)}
+    for name in names:
+        if f"{prefix}{name}" in marked and name not in (stream.render or {}):
+            notice_sink(
+                raw_instant_notice(
+                    f"stream '{stream.name}'",
+                    f"{noun} '{name}'",
+                    "no render elects it",
+                    f"add render: {{{name}: {{instant: timestamp}}}} to the stream",
+                    dated=anchor is not None,
+                )
+            )
 
 
 def _listed(names: "tuple[str, ...] | None") -> "list[str] | None":
@@ -1845,7 +1886,8 @@ def resolve_streams(
     every stream resolves its row selection
     (`resolve_stream_selection`, the `StreamWhere*` gates, the shared value
     check (`PredicateValue*` errors)) to its spine's SQL, reading
-    no rows. Then resolves the election
+    no rows, and reports each marked instant it sends as nanoseconds
+    (`_notify_raw_instants`). Then resolves the election
     and runs the identity-projection gates over every published surface
     (`resolve_stream_identities`), the naming gates
     (`_validate_stream_naming`), and the kind-vocabulary gates
@@ -1858,8 +1900,8 @@ def resolve_streams(
             published-instant gate (`_check_stream_render_anchor`) and the
             session-zone pin's; None leaves the session's zone. The same
             anchor the resolved streams are later iterated under.
-        notice_sink: The caller-supplied sink the absent-column notices
-            flow through.
+        notice_sink: The caller-supplied sink the absent-column and
+            raw-instant notices flow through.
 
     Returns:
         The StreamResolution the pass resolves.
@@ -1909,6 +1951,7 @@ def resolve_streams(
         selection_by_stream[stream.name] = resolve_stream_selection(
             sidecar, fork_path, stream, notice_sink
         )
+        _notify_raw_instants(sidecar, streams[-1], anchor, notice_sink)
     election = resolve_election(sidecar, config.keys)
     identity_by_stream = resolve_stream_identities(sidecar, election, config)
     _validate_stream_naming(sidecar, streams, identity_by_stream, election)
