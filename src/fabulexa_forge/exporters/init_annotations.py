@@ -11,9 +11,9 @@ YAML shape (a standalone line, a trailing suffix, or nested inside an already
 fully commented alternative block). `propose_title` writes the one active key
 the file-writing engines share. `comment_out` is the one way an engine
 writes an entry it withholds. `render_lines` proposes a table's or a stream's
-`render` from the sidecar's `time` marks. Absence is silence
-throughout: an undocumented item yields `None` (or `[]` for the scenario
-block), never a placeholder.
+`render` from the sidecar's `time` marks and, in source, the table's own
+times. Absence is silence throughout: an undocumented item yields `None` (or
+`[]` for the scenario block), never a placeholder.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from fabulexa_forge.anchor import RAW_COUNT, TemporalRender
 from fabulexa_forge.exporters.instant_formats import is_marked_instant
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Collection, Mapping, Sequence
 
     from fabulexa_forge.reader.documentation import ColumnDoc
     from fabulexa_forge.reader.sidecar import ColumnSpec, OriginEntry, Sidecar
@@ -48,6 +48,11 @@ LENGTH_NOTE: Final[str] = (
 )
 
 
+def other_formats(proposed: TemporalRender) -> str:
+    """Every date format but the proposed one, as a list in one line."""
+    return ", ".join(form for form in get_args(TemporalRender) if form != proposed)
+
+
 def formats_note(proposed: TemporalRender) -> str:
     """What `init` says of the date formats beside its proposal.
 
@@ -58,7 +63,7 @@ def formats_note(proposed: TemporalRender) -> str:
         The comment's text: the other formats, and, beside the raw count, what
         it counts and what the others need.
     """
-    others = ", ".join(form for form in get_args(TemporalRender) if form != proposed)
+    others = other_formats(proposed)
     if proposed == RAW_COUNT:
         return (
             f"dates: {RAW_COUNT} counts from the start of the data, which names no"
@@ -73,36 +78,49 @@ def is_marked_length(column: "ColumnSpec") -> bool:
 
 
 def render_lines(
-    entries: "Sequence[tuple[str, ColumnSpec]]", indent: str, form: TemporalRender
+    entries: "Sequence[tuple[str, ColumnSpec]]",
+    indent: str,
+    form: TemporalRender,
+    *,
+    note: str | None,
+    own_times: "Collection[str]",
 ) -> list[str]:
     """The proposed `render:` of a source table or a stream.
 
-    A marked instant is elected in `form`, under one comment that names the other
-    formats (`formats_note`); a marked length is offered commented
-    (`LENGTH_NOTE`). A column without a mark gets no line: nothing says what it
-    holds.
+    A marked instant is elected in `form`, and so, in the bare form, is each of
+    the table's own times; a marked length is offered commented (`LENGTH_NOTE`).
+    Any other column gets no line: nothing says what it holds.
 
     Args:
         entries: (render key, column) pairs, in proposal order.
         indent: The `render:` key's indent, spaces only.
-        form: The mode's format for a marked instant; the raw count where the
+        form: The mode's format for an instant; the raw count where the
             emit names no start date to render another from.
+        note: The comment above the elected lines (`formats_note`), or None where
+            the proposal says it once for every table.
+        own_times: The render keys that are the table's own times
+            (`created_sim_time`), which no sidecar marks; empty where the
+            proposal leaves them alone.
 
     Returns:
-        `render:` and one line per marked column, every line commented when no
-        entry is active; `[]` when no column is marked.
+        `render:` and one line per own time and marked column, every line
+        commented when no entry is active; `[]` when there is none.
     """
     lines: list[str] = []
     active = False
     for key, column in entries:
-        if is_marked_instant(column):
+        if key in own_times:
+            active = True
+            lines.append(f"{indent}  {key}: {form}")
+        elif is_marked_instant(column):
             active = True
             lines.append(f"{indent}  {key}: {{instant: {form}}}")
         elif is_marked_length(column):
             line = f"{indent}  {key}: {{duration: minutes}}  # {LENGTH_NOTE}"
             lines += comment_out([line], f"{indent}  ")
     if active:
-        return [f"{indent}render:", f"{indent}  # {formats_note(form)}", *lines]
+        noted = [] if note is None else [f"{indent}  # {note}"]
+        return [f"{indent}render:", *noted, *lines]
     return [f"{indent}# render:", *lines] if lines else []
 
 

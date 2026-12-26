@@ -91,13 +91,19 @@ chosen that column, and says how it reads.
 
 ## What `init` proposes
 
-| Mode | A marked date | Without a start date |
-|---|---|---|
-| source | `{instant: epoch_seconds}` | the same: a source export needs `rebase` in any case |
-| dimensional | `derived: {timestamp: {source: …}}` | the same with `as: nanoseconds_from_start` |
-| streaming | `{instant: timestamp}` | `{instant: nanoseconds_from_start}` |
+| Mode | A marked date | A table's own times, and the log's | Without a start date |
+|---|---|---|---|
+| source | `{instant: epoch_seconds}` | `created_sim_time: epoch_seconds` and its like; `event_sim_time: epoch_seconds` on the log | the same: a source export needs `rebase` in any case |
+| dimensional | `derived: {timestamp: {source: …}}` | no format named: `timestamp` | the same with `as: nanoseconds_from_start` |
+| streaming | `{instant: timestamp}` | none proposed | `{instant: nanoseconds_from_start}` |
 
-A comment beside them names the other formats. An unedited proposal exports.
+A comment names the other formats: beside each date, or, in source, once above the tables,
+where it also says that epoch time is a starting point. A source proposal gives every date
+one format, on data without marks too, and in the junctions it offers commented. An unedited
+proposal exports.
+
+**What a config leaves out does not change:** a table's own time without a `render` entry is
+a `timestamp`, and a config that names none exports as it did.
 
 ## What a reader is told
 
@@ -140,7 +146,9 @@ lists each one elected as a whole number: `due_on` of `invoice` counts whole sec
    lets a config rename a column `due_on` and fill it with `1900800000000000`.
 8. **`epoch_seconds` for source.** `to_timestamp`, `from_unixtime` and `datetime.fromtimestamp`
    read a bare number as seconds; milliseconds in them is a date in the year 55000. *Lost:*
-   milliseconds, right for one family of applications and silently wrong elsewhere.
+   milliseconds, right for one family of applications and silently wrong elsewhere. It is what
+   `init` starts from, not what forge recommends: the dataset's author decides by the domain
+   (the `export-config` skill, § Per mode, Source).
 9. **The three warehouse columns take a format now** instead of being told to leave: a
    looked-up date (`lookup: {…, as: date}`), a history grain's `value` and a membership's
    field (`derived: {timestamp: {source: value}}`). Under the rule a column without a way to
@@ -148,6 +156,10 @@ lists each one elected as a whole number: `due_on` of `invoice` counts whole sec
    *Lost:* a refusal that says to leave the column out.
 10. **A start date the data lacks is not guessed.** `init` proposes the raw count there, so
     that the proposal exports and its comment says what `rebase` would add.
+11. **One format for every date of a source proposal** (owner, 2026-12-26), a starting point the
+    author decides on. *Lost:* a format for marked dates alone, which showed `created_at` as a
+    timestamp beside `due_on` as epoch time, a mix nobody chose; changing what a missing entry
+    means, which would move every published source export.
 
 ## Related
 

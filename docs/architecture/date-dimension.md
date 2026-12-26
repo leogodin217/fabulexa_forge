@@ -459,8 +459,8 @@ window's write, and before each shaped ask returns.
 - **No key declarations.** The dimensional mode has no `declare_keys` surface;
   `dim_date`'s `keys` is `None` like every dimensional table's, and the manifest's
   `primary_key` / `unique` are `null` for it.
-- **`init` proposes none.** No engine proposes a calendar or a `date_ref` — the
-  temporal elections' posture that no engine proposes an election.
+- **`init` proposes none.** No engine proposes a calendar or a `date_ref`: its range is
+  the author's to declare.
 - **`fk` is untouched.** Its grammar and resolution are its own; the one shared
   surface is `references`, which states an `fk`'s resolved
   target beside a `date_ref`'s `dim_date.date_key`.

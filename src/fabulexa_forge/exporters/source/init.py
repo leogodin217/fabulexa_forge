@@ -21,9 +21,11 @@ Absent `columns` / `where` propose the full classified default (source's own
 absent-selection rule), so no column enumeration is active; a type with more
 than one origin entry carries one commented `columns:` line adding `origin`
 and `origin_number` to that default (docs/architecture/origin-columns.md).
-A table's `render` follows the sidecar's `time` marks: an instant is elected
-active, a length of time offered commented, its unit the author's
-(`init_annotations.render_lines`); a column without a mark gets neither.
+Every date is proposed as epoch time, under one comment that says it is a
+starting point (`_DATES_NOTE`): a table's own times (`created_sim_time`), the
+log's, and each column the sidecar marks an instant. A marked length of time is
+offered commented, its unit the author's (`init_annotations.render_lines`); a
+column without a mark gets neither.
 `slice_only`
 columns are never proposed and each gets one 'slice-only-column-omitted'
 notice.
@@ -42,6 +44,7 @@ from fabulexa_forge.exporters.init_annotations import (
     ORIGIN_LEFT_OUT,
     comment_out,
     origin_comment,
+    other_formats,
     propose_title,
     render_lines,
     scenario_comment_lines,
@@ -51,7 +54,11 @@ from fabulexa_forge.exporters.keys_init import propose_key_election, render_keys
 from fabulexa_forge.exporters.slice_only import is_slice_only
 from fabulexa_forge.exporters.source.plan import default_column_names
 from fabulexa_forge.notices import Notice
-from fabulexa_forge.reader.records_columns import PROP_PREFIX, RECORDS_TABLE_PREFIX
+from fabulexa_forge.reader.records_columns import (
+    PROP_PREFIX,
+    RECORDS_TABLE_PREFIX,
+    structural_instant_columns,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -68,12 +75,30 @@ _EVENTS_NAME: Final[str] = "versions"
 #: (contract § Records-category tables; `engine_owned` ⇔ an `engine__` name).
 _ENGINE_NAMESPACE: Final[str] = "engine__"
 
+#: What the proposal says once, above every table, of the format it gives each
+#: date.
+_DATES_NOTE: Final[tuple[str, ...]] = (
+    f"# Every date below is proposed as {SOURCE_FORMAT}, whole seconds since"
+    " 1970-01-01 00:00 UTC.",
+    "# That is a starting point, not a recommendation: decide what this company's"
+    " application database would do.",
+    f"# The other formats: {other_formats(SOURCE_FORMAT)}.",
+    "# A table's own time (created_sim_time) or the log's (event_sim_time) taken out"
+    " of `render` is a timestamp.",
+)
+
+#: The log's `render:`, unindented: its own time is its one key.
+_LOG_RENDER: Final[tuple[str, ...]] = (
+    "render:",
+    f"  event_sim_time: {SOURCE_FORMAT}",
+)
+
 #: The comment under the active `versions` stub's `sources:` naming a source's own
 #: `render`. The proposal elects none there: a source takes its kind's table's
 #: election, and the setting is for a log exported without that table.
 _SOURCE_RENDER_NOTE: Final[tuple[str, ...]] = (
-    "# a source's render: {<property>: {instant: timestamp}} shows a property that is"
-    " an instant as a time in changes;",
+    f"# a source's render: {{<property>: {{instant: {SOURCE_FORMAT}}}}} shows a"
+    " property that is an instant as epoch time in changes;",
     "# a table of the kind that publishes the property must elect the same",
 )
 
@@ -353,7 +378,7 @@ def _state_stub(
         (commented when the proposal is inactive), then the commented origin
         `columns:` line (`_origin_columns_lines`), then the per-property
         comment lines and the `ignore:` line when `unshipped` is non-empty,
-        then the `render:` of its marked times (`_state_render_lines`).
+        then the `render:` of its times (`_state_render_lines`).
     """
     lines: list[str] = []
     if not proposal.active:
@@ -393,17 +418,21 @@ def _state_render_lines(sidecar: Sidecar, kind: str) -> list[str]:
         kind: A type or engine kind.
 
     Returns:
-        `render_lines` over the kind's non-`slice_only` `prop__` columns.
+        `render_lines` over the kind's columns, less its `slice_only` ones.
     """
     return render_lines(
         [
             (col.name, col)
             for col in sidecar.columns(f"{RECORDS_TABLE_PREFIX}{kind}")
-            if col.name.startswith(PROP_PREFIX)
-            and not is_slice_only(sidecar, kind, col.name)
+            if not (
+                col.name.startswith(PROP_PREFIX)
+                and is_slice_only(sidecar, kind, col.name)
+            )
         ],
         f"{_ENTRY_INDENT}  ",
         form=SOURCE_FORMAT,
+        note=None,
+        own_times=structural_instant_columns("records"),
     )
 
 
@@ -438,8 +467,8 @@ def _junction_stub(sidecar: Sidecar, owner: str, prop: str) -> list[str]:
         prop: The collection property.
 
     Returns:
-        The stub's lines, every one commented out, the `render:` of its marked
-        times last (`render_lines`).
+        The stub's lines, every one commented out, the `render:` of its times
+        last (`render_lines`).
     """
     table = sidecar.membership_table(owner, prop)
     description = table.description
@@ -452,6 +481,8 @@ def _junction_stub(sidecar: Sidecar, owner: str, prop: str) -> list[str]:
                 [(col.name, col) for col in table.columns],
                 f"{_ENTRY_INDENT}  ",
                 form=SOURCE_FORMAT,
+                note=None,
+                own_times=structural_instant_columns("membership"),
             ),
             _ENTRY_INDENT,
         ),
@@ -516,7 +547,7 @@ def _events_block(
     proposals: tuple[_KindProposal, ...],
     unshipped: dict[str, tuple[_UnshippedReference, ...]],
 ) -> list[str]:
-    """The `source.events` stub, named `versions`.
+    """The `source.events` stub, named `versions`, its own time as epoch time.
 
     Under `sources:`, the comment naming a source's own `render`
     (`_SOURCE_RENDER_NOTE`). One active source per active proposal with a
@@ -571,6 +602,7 @@ def _events_block(
         return [
             "  events:",
             f"    name: {_EVENTS_NAME}",
+            *(f"    {line}" for line in _LOG_RENDER),
             "    sources:",
             *(f"      {line}" for line in _SOURCE_RENDER_NOTE),
             *(
@@ -600,6 +632,7 @@ def _events_block(
         *note,
         "  # events:",
         f"  #   name: {_EVENTS_NAME}",
+        *(f"  #   {line}" for line in _LOG_RENDER),
         "  #   sources:",
         *(
             f"  #     {entry}"
@@ -616,8 +649,8 @@ def generate_source_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
     (source.md § `init --mode source` inference contract).
 
     In order: the scenario comment block when declared; header comments;
-    `mode: source`; the cross-mode `keys` block (unchanged); `source:
-    tables:` holding
+    `mode: source`; the cross-mode `keys` block (unchanged); `source:`, the
+    comment on its dates (`_DATES_NOTE`) and `tables:` holding
     1. one active `state` stub per type (`Sidecar.types()`) in name order,
        then per engine kind (`Sidecar.engine_kinds()`) in name order; a
        type's named for the type, an engine kind's for its kind name with the
@@ -629,17 +662,19 @@ def generate_source_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
        under the sentence saying why they are left out; on a kind whose
        records table has zero rows a note saying so. A proposed name equal
        to an earlier active proposal's (an engine kind whose short name
-       equals a type's) is written commented under the collision note; on a
-       kind with columns the sidecar marks `time`, a `render:` electing each
-       instant `epoch_seconds` and offering each length of time commented;
+       equals a type's) is written commented under the collision note; a
+       `render:` electing `epoch_seconds` for each of the table's own times and
+       each instant the sidecar marks, and offering each marked length of time
+       commented;
     2. one commented junction stub per collection: owners in the order of
        1, each owner's collections in registry order
        (`TypeEntry.collections` / `EngineKindEntry.collections`), each located
        through `Sidecar.membership_table(owner, property)` (its
        `description` beside it), `name` left for the author, with the same
        `render:`;
-    then the `versions` events stub, a comment under its `sources:` naming a
-    source's own `render`: one active source per active kind
+    then the `versions` events stub, its `render:` electing `epoch_seconds` for
+    the log's own time, a comment under its `sources:` naming a source's own
+    `render`: one active source per active kind
     proposal with a `tracked` `prop__` column (types, then engine kinds,
     each in name order), an engine kind's carrying `item_type: <its short
     name>`; untracked kinds, collision-commented engine kinds and every
@@ -694,6 +729,7 @@ def generate_source_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
         "",
         *render_keys_block(keys_proposal),
         "source:",
+        *(f"  {line}" for line in _DATES_NOTE),
         *_tables_block(sidecar, proposals, unshipped, keys_proposal.active),
         *_events_block(sidecar, proposals, unshipped),
     ]
