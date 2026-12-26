@@ -345,6 +345,31 @@ def test_parse_range_dst_fold_civil_input_raises() -> None:
         parse_range("2020-11-01T01:30:00", "2020-11-02", anchor)
 
 
+def test_parse_range_offset_names_either_hour_of_a_fold() -> None:
+    """With an offset a bound is one instant: the two texts the refusal of a
+    doubled hour offers load, an hour apart, each with a label of its own."""
+    anchor = _anchor("2020-11-01T04:00:00+00:00", "America/New_York")
+    with pytest.raises(IncrementalRangeInvalid) as refusal:
+        parse_range("2020-11-01T01:30", "2020-11-02", anchor)
+    first, second = "2020-11-01T01:30:00-04:00", "2020-11-01T01:30:00-05:00"
+    assert str(refusal.value).endswith(f"write {first} or {second}")
+
+    windows = [parse_range(text, "2020-11-02", anchor) for text in (first, second)]
+    assert [w.start_ns / _NS_PER_HOUR for w in windows] == [1.5, 2.5]
+    assert [w.label for w in windows] == [
+        "r_2020-11-01T013000-0400_2020-11-02",
+        "r_2020-11-01T013000-0500_2020-11-02",
+    ]
+
+
+@pytest.mark.parametrize("bound", ["2020-3-1", "20200301", "2020-03-01T08", "now"])
+def test_parse_range_refuses_another_form(bound: str) -> None:
+    """The refusal names the option and the forms."""
+    anchor = _anchor("2020-03-01T00:00:00+00:00", "UTC")
+    with pytest.raises(IncrementalRangeInvalid, match="--from .*write a day"):
+        parse_range(bound, "2020-03-08", anchor)
+
+
 # ---------------------------------------------------------------------------
 # parse_range — sim-time regime
 # ---------------------------------------------------------------------------

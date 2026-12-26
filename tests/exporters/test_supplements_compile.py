@@ -22,6 +22,7 @@ from fabulexa_forge.errors import (
 )
 from fabulexa_forge.exporters.supplements import (
     ResolvedSupplement,
+    _load_inline_supplement,
     check_supplement_sources_not_outputs,
     compile_supplement_specs,
 )
@@ -270,6 +271,36 @@ def test_timestamptz_with_anchor_compiles_and_renders(tmp_path: "Path") -> None:
         )
 
     assert row[0] == "2024-01-15 07:00:00-05"
+
+
+@pytest.mark.parametrize(
+    ("sql_type", "cell", "shown"),
+    [
+        ("DATE", "2024-06-01", "2024-06-01"),
+        ("DATE", "9999-12-31", "9999-12-31"),
+        ("TIME", "09:05", "09:05:00"),
+        ("TIMESTAMP", "2024-06-01", "2024-06-01 00:00:00"),
+        ("TIMESTAMP", "2024-06-01T09:05", "2024-06-01 09:05:00"),
+        ("TIMESTAMP", "2024-06-01 09:05:00.5", "2024-06-01 09:05:00.5"),
+        ("TIMESTAMPTZ", "2024-06-01T09:05", "2024-06-01 09:05:00-04"),
+        ("TIMESTAMPTZ", "2024-06-01T09:05Z", "2024-06-01 05:05:00-04"),
+        ("TIMESTAMPTZ", "2024-06-01T09:05-05:00", "2024-06-01 10:05:00-04"),
+    ],
+)
+def test_every_approved_form_of_an_inline_cell_casts(
+    tmp_path: "Path", sql_type: str, cell: str, shown: str
+) -> None:
+    """What the config takes, DuckDB reads: an offset without seconds too, which
+    its own cast refuses."""
+    zone = ZoneInfo("America/New_York")
+    anchor = EffectiveAnchor(datetime(2024, 1, 1, tzinfo=zone), zone)
+    decl = SupplementDecl(name="s", columns={"d": sql_type}, rows=[{"d": cell}])
+    resolved = _load_inline_supplement(decl)
+    with open_emit(build_test_emit(tmp_path)) as emit:
+        pin_session_timezone(emit, anchor)
+        (spec,) = compile_supplement_specs(emit, [resolved], anchor, "create")
+        sql = f"SELECT CAST(d AS VARCHAR) FROM ({spec.parts[0]})"
+        assert list(emit.query(sql, ())) == [(shown,)]
 
 
 def test_reserved_name_raises_export_error(tmp_path: "Path") -> None:

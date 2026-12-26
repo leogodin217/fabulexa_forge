@@ -165,7 +165,8 @@ documented with the producer's in
 
 **Flag-level usage checks (CLI, exit 1 before the `(ReaderError, ExporterError)`
 funnel).** `--window` / `--join` require `--consumer`; each `--window` value must be
-`> 0`; each `--join` must parse as exactly `fact_topic:dimension_topic` (one `:`);
+`> 0` (one that is no plain whole number of milliseconds is refused by the parser, exit 2);
+each `--join` must parse as exactly `fact_topic:dimension_topic` (one `:`);
 `--consumer-offset` must be `earliest` or `latest`.
 
 **Business rules (setup, surfaced via the funnel as `ExportError` → exit 1).** Both

@@ -141,7 +141,8 @@ carried on every event independent of whether an anchor resolved.
 **Parse-time** (Pydantic, on `ClockConfig` in
 [`config/models.py`](../../src/fabulexa_forge/config/models.py)): `speed` and
 `idle_cap_seconds` carry `Field(gt=0)`, so any non-positive value is rejected at parse
-time. The `mode_fields_consistent` after-validator enforces per-mode field presence:
+time. `idle_cap_seconds`, and `--idle-cap` on the command line, is a finite number of
+seconds in plain digits ([`written-times.md`](written-times.md)). The `mode_fields_consistent` after-validator enforces per-mode field presence:
 `realtime` requires `speed` and allows an optional `idle_cap_seconds` (absent =
 uncapped); `fast` forbids both `speed` and `idle_cap_seconds`. The exact field grammar is
 the contract of the model.

@@ -17,6 +17,7 @@ from fabulexa_forge.config.models import (
     DateRefSpec,
     ExportConfig,
 )
+from fabulexa_forge.written_time import UnquotedTime
 
 _MINIMAL_DIMENSIONAL = {
     "tables": [
@@ -68,19 +69,21 @@ def test_date_dimension_config_from_equals_to_accepted() -> None:
     assert cfg.from_ == cfg.to
 
 
-def test_date_dimension_config_unquoted_yaml_date_refused() -> None:
-    """A YAML loader-resolved `date` object (unquoted date) is refused, naming
-    the string rule rather than failing on a type-union message."""
-    with pytest.raises(ValidationError, match="quoted ISO date string"):
-        DateDimensionConfig.model_validate(
-            {"from": date(2024, 1, 1), "to": "2024-12-31"}
-        )
+def test_date_dimension_config_unquoted_date_is_the_quoted_one() -> None:
+    """A bound without quotes, as the config loader hands it on, is the same
+    day as with them."""
+    cfg = DateDimensionConfig.model_validate(
+        {"from": UnquotedTime("2024-01-01"), "to": "2024-12-31"}
+    )
+    assert cfg.from_ == date(2024, 1, 1)
 
 
 def test_date_dimension_config_integer_bound_refused() -> None:
     """An integer bound (which `date` would otherwise read as a Unix
-    timestamp) is refused by the same string rule."""
-    with pytest.raises(ValidationError, match="quoted ISO date string"):
+    timestamp) is refused with the form to write."""
+    with pytest.raises(
+        ValidationError, match=r"number 1735689600 .*write a day \(2026-01-05\)"
+    ):
         DateDimensionConfig.model_validate({"from": "2024-01-01", "to": 1735689600})
 
 
@@ -93,7 +96,7 @@ def test_date_dimension_config_string_that_is_not_an_iso_date_refused(
     """A quoted bound that is not `YYYY-MM-DD` is refused by the same rule:
     Pydantic's `date` would read `'86400'` as 1970-01-02 and a datetime as its
     day."""
-    with pytest.raises(ValidationError, match="quoted ISO date string"):
+    with pytest.raises(ValidationError, match=r"write a day \(2026-01-05\)"):
         DateDimensionConfig.model_validate({"from": bound, "to": "2030-12-31"})
 
 
