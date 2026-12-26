@@ -13,10 +13,12 @@ config's `title` at the top level and makes `columns[].references` a list of
 places the value may point, the documentation all resolved through
 `emit.sidecar.documentation()` via the report's carried provenance
 (`companion/dictionary.py`), the same resolution the README renders.
-Absent -> JSON `null` (the manifest's stable-field-set posture). One field
-is present only when used: `scenario_description_origin`
+Absent -> JSON `null` (the manifest's stable-field-set posture). Two fields
+are present only when used: `scenario_description_origin`
 (`"readme_overlay"`) appears when the overlay's `scenario` slot replaced or
-withheld the emit's narrative, so a manifest without the slot is unchanged.
+withheld the emit's narrative, and `columns[].time` (`"instant"` /
+`"duration"`) on a column that holds a marked time's nanoseconds, so a manifest
+without the slot, or of an emit without marks, is unchanged.
 The version bumps only for an always-present key added, removed, or redefined;
 an optional present-when-used key does not bump it (companion-artifacts.md).
 """
@@ -172,7 +174,8 @@ def _column_json(
 ) -> dict[str, object]:
     """One `columns` entry: name, type, its resolved documentation mirror,
     and the places its value may point, None for a column that references
-    nothing."""
+    nothing. `time` stands beside `unit` only on a column that holds the
+    nanoseconds of a time the emit marks; no other entry has the key."""
     column_doc = resolve_column_doc(doc, table, name, type_text)
     enum_options = [
         {"value": option.value, "description": option.description}
@@ -183,6 +186,11 @@ def _column_json(
         "type": type_text,
         "description": None if column_doc is None else column_doc.description,
         "unit": None if column_doc is None else column_doc.unit,
+        **(
+            {}
+            if column_doc is None or column_doc.time is None
+            else {"time": column_doc.time}
+        ),
         "enum_options": enum_options or None,
         "references": [
             _reference_json(reference) for reference in table.references.get(name, ())

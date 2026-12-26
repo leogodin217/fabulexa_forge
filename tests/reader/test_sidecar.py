@@ -869,7 +869,7 @@ def test_row_census_drops_malformed_counts() -> None:
 
 
 def test_column_documentation_attributes_parse_verbatim_when_well_typed() -> None:
-    """Each of the seven optional column attributes parses verbatim when
+    """Each of the eight optional column attributes parses verbatim when
     correctly typed."""
     raw = _minimal_raw()
     raw["tables"] = [
@@ -882,6 +882,7 @@ def test_column_documentation_attributes_parse_verbatim_when_well_typed() -> Non
                     "type": "VARCHAR",
                     "description": "A test column.",
                     "unit": "ns",
+                    "time": "instant",
                     "min": 0,
                     "max": 100,
                     "immutable": True,
@@ -895,6 +896,7 @@ def test_column_documentation_attributes_parse_verbatim_when_well_typed() -> Non
     col = Sidecar.from_raw(raw).column("history", "x")
     assert col.description == "A test column."
     assert col.unit == "ns"
+    assert col.time == "instant"
     assert col.min == 0
     assert col.max == 100
     assert col.immutable is True

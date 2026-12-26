@@ -1,5 +1,5 @@
 """The documentation view: one typed surface over an emit's five documentation
-sources — scenario narrative, table prose, per-column description/unit, and
+sources — scenario narrative, table prose, per-column description/unit/time, and
 declared-value glosses.
 
 Permissive verbatim carry: nothing is validated, nothing is inferred, absence
@@ -40,11 +40,16 @@ class ColumnDoc:
     column the plan computes. This reader's documentation view never
     produces "author" or "forge" — both are stamped only downstream, by the
     export plans and the companion dictionary.
+
+    time is the sidecar's mark on a column whose unit is "ns": "instant" for a
+    moment counted from the start of the data, "duration" for a length of time.
+    None where nothing says which, a structural column's instant included.
     """
 
     description: str | None
     unit: str | None
     origin: Literal["contract", "sidecar", "author", "forge"]
+    time: str | None = None
 
 
 @dataclass(frozen=True)
@@ -388,7 +393,12 @@ class Documentation:
             return structural
         if col.description is None and col.unit is None:
             return None
-        return ColumnDoc(description=col.description, unit=col.unit, origin="sidecar")
+        return ColumnDoc(
+            description=col.description,
+            unit=col.unit,
+            origin="sidecar",
+            time=col.time,
+        )
 
     def structural_columns(self) -> tuple[StructuralColumn, ...]:
         """The structural columns this emit's tables have, once each.

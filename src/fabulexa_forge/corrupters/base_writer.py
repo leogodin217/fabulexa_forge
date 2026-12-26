@@ -236,6 +236,7 @@ _COLUMN_ATTRIBUTES: tuple[str, ...] = (
     "temporal_class",
     "description",
     "unit",
+    "time",
     "min",
     "max",
     "immutable",
@@ -268,8 +269,8 @@ def _build_table_entry(
 
     `{name, type}` per column, and `rows`, come from `written` (the catalog
     and row count just written); `references` / `history_tracked` /
-    `temporal_class` / `description` / `unit` / `min` / `max` / `immutable` /
-    `required` / `may_be_emptied` / `extra_data` / `engine_written` /
+    `temporal_class` / `description` / `unit` / `time` / `min` / `max` /
+    `immutable` / `required` / `may_be_emptied` / `extra_data` / `engine_written` /
     `references_kind_column` / `ids_of_kind_in` come from the matching
     `WorkingTable.spec` `ColumnSpec`, joined by post-drift name, and
     `references_kinds` as its sorted list -- so a renamed or retyped column
@@ -362,7 +363,7 @@ def write_base_emit(
     `description` / `engine_owned` / `engine_written` carried from each
     `WorkingTable.spec` (C1/C3 require the first three; the rest forward when
     carried); per-column `references` / `history_tracked` / `temporal_class` /
-    `description` / `unit` / `min` / `max` / `immutable` / `required` /
+    `description` / `unit` / `time` / `min` / `max` / `immutable` / `required` /
     `may_be_emptied` / `extra_data` / `engine_written` / `references_kinds`
     (sorted) / `references_kind_column` / `ids_of_kind_in` read from each column's
     `WorkingTable.spec` `ColumnSpec` (joined to the written catalog by post-drift

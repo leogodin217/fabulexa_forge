@@ -10,7 +10,8 @@ never an indented line; callers place and prefix it to match their own site's
 YAML shape (a standalone line, a trailing suffix, or nested inside an already
 fully commented alternative block). `propose_title` writes the one active key
 the file-writing engines share. `comment_out` is the one way an engine
-writes an entry it withholds. Absence is silence
+writes an entry it withholds. `render_lines` proposes a table's or a stream's
+`render` from the sidecar's `time` marks. Absence is silence
 throughout: an undocumented item yields `None` (or `[]` for the scenario
 block), never a placeholder.
 """
@@ -21,11 +22,13 @@ from typing import TYPE_CHECKING, Final
 
 import yaml
 
+from fabulexa_forge._sql import is_integer_type
+
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from fabulexa_forge.reader.documentation import ColumnDoc
-    from fabulexa_forge.reader.sidecar import OriginEntry, Sidecar
+    from fabulexa_forge.reader.sidecar import ColumnSpec, OriginEntry, Sidecar
 
 #: What `init` says above the commented lines that would ship the origin columns
 #: (docs/architecture/origin-columns.md).
@@ -33,6 +36,68 @@ ORIGIN_LEFT_OUT: Final[str] = (
     "origin and origin_number say which step of the simulation made the row;"
     " they are left out because they can give away planted causes"
 )
+
+#: What `init` says beside a length of time's rendering. The line stays commented:
+#: the sidecar does not say which unit the values are whole numbers of, and an
+#: active unit that does not fit would stop the unedited proposal's export.
+LENGTH_NOTE: Final[str] = (
+    "a length of time: choose days, hours or minutes, the largest that every value"
+    " is a whole number of; if none is, leave it in nanoseconds"
+)
+
+#: What `init` says beside a stream's instant when the emit names no start date.
+_UNDATED_NOTE: Final[str] = (
+    "a moment: needs `rebase:`, since this data names no start date"
+)
+
+
+def is_marked_instant(column: "ColumnSpec") -> bool:
+    """Whether the sidecar marks a column a moment an `instant` rendering takes."""
+    return column.time == "instant" and column.type == "BIGINT"
+
+
+def is_marked_length(column: "ColumnSpec") -> bool:
+    """Whether the sidecar marks a column a length a `duration` rendering takes."""
+    return column.time == "duration" and is_integer_type(column.type)
+
+
+def render_lines(
+    entries: "Sequence[tuple[str, ColumnSpec]]", indent: str, dated: bool
+) -> list[str]:
+    """The proposed `render:` of a source table or a stream.
+
+    A marked instant is elected `{instant: timestamp}`; a marked length is
+    offered commented (`LENGTH_NOTE`). A column without a mark gets no line:
+    nothing says what it holds.
+
+    Args:
+        entries: (render key, column) pairs, in proposal order.
+        indent: The `render:` key's indent, spaces only.
+        dated: Whether the emit names the wall-clock start an instant is
+            rendered from; without one the instants are commented too.
+
+    Returns:
+        `render:` and one line per marked column, every line commented when no
+        entry is active; `[]` when no column is marked.
+    """
+    lines: list[str] = []
+    active = False
+    for key, column in entries:
+        if is_marked_instant(column):
+            line = f"{indent}  {key}: {{instant: timestamp}}"
+            if dated:
+                active = True
+                lines.append(line)
+                continue
+            line += f"  # {_UNDATED_NOTE}"
+        elif is_marked_length(column):
+            line = f"{indent}  {key}: {{duration: minutes}}  # {LENGTH_NOTE}"
+        else:
+            continue
+        lines += comment_out([line], f"{indent}  ")
+    if active:
+        return [f"{indent}render:", *lines]
+    return [f"{indent}# render:", *lines] if lines else []
 
 
 def comment_out(lines: "Sequence[str]", indent: str) -> list[str]:
@@ -153,13 +218,13 @@ def _render_column_doc(doc: "ColumnDoc") -> str:
 
     Returns:
         `"description (unit)"`, `"description"`, or `"(unit)"` — whichever
-        of description/unit are present.
+        of description/unit are present; a marked time's unit is followed by
+        its mark, `(ns, instant)`.
     """
-    if doc.description is None:
-        return f"({doc.unit})"
     if doc.unit is None:
-        return doc.description
-    return f"{doc.description} ({doc.unit})"
+        return str(doc.description)
+    unit = doc.unit if doc.time is None else f"{doc.unit}, {doc.time}"
+    return f"({unit})" if doc.description is None else f"{doc.description} ({unit})"
 
 
 def column_doc_text(

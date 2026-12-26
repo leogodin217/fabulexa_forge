@@ -29,6 +29,10 @@ kind, with each kind's resolvable alternatives (`record_id` always,
 `presentation_id` where the registry claims the kind) offered as
 swap-not-join comments.
 
+A stream's `render` follows the sidecar's `time` marks, as source's does
+(`init_annotations.render_lines`): an instant is elected active where the emit
+names its start date, a length of time offered commented, its unit the author's.
+
 `slice_only` columns are never proposed; one
 'slice-only-column-omitted' notice each.
 
@@ -51,6 +55,7 @@ from fabulexa_forge.exporters.init_annotations import (
     column_doc_text,
     comment_out,
     membership_field_doc_text,
+    render_lines,
     scenario_comment_lines,
     table_description,
 )
@@ -340,6 +345,14 @@ def _kind_entry(unit: _KindStreamUnit, sidecar: "Sidecar") -> list[str]:
             for prop in unit.properties
         ],
     )
+    lines += render_lines(
+        [
+            (prop, sidecar.column(table.name, f"{PROP_PREFIX}{prop}"))
+            for prop in unit.properties
+        ],
+        "      ",
+        dated=sidecar.runtime() is not None,
+    )
     return _withhold_if_empty(table, _STREAM_INDENT, lines)
 
 
@@ -370,6 +383,18 @@ def _membership_entry(unit: _MembershipStreamUnit, sidecar: "Sidecar") -> list[s
             (field, membership_field_doc_text(sidecar, table.name, field))
             for field in unit.fields
         ],
+    )
+    lines += comment_out(
+        render_lines(
+            [
+                (col.name[len("elem__") :], col)
+                for col in table.columns
+                if col.name.startswith("elem__")
+            ],
+            "    ",
+            dated=sidecar.runtime() is not None,
+        ),
+        "",
     )
     return _withhold_if_empty(table, _MEMBERSHIP_INDENT, lines)
 
@@ -488,10 +513,11 @@ def generate_stream_init_config(emit: "Emit", notice_sink: "NoticeSink") -> str:
     (`Sidecar.types()`), then engine kinds in name order
     (`Sidecar.engine_kinds()`), each with its records table's description as
     a comment and every non-`slice_only` property block-listed with its
-    documentation, or `properties: []`; a kind with no tracked property
-    among those proposed carries the lifecycle-only advisory comment. A kind
-    with no rows keeps its place, every line commented out under a note;
-    uncommented, it is the entry a kind with rows gets. Then
+    documentation, or `properties: []`, then the `render:` of those the sidecar
+    marks `time` (`render_lines`; membership entries take theirs too); a kind with
+    no tracked property among those proposed carries the lifecycle-only advisory
+    comment. A kind with no rows keeps its place, every line commented out under
+    a note; uncommented, it is the entry a kind with rows gets. Then
     the `keys` menu, proposed through the cross-mode
     `exporters.keys_init.propose_key_election` / `render_keys_block`
     contract. Then the trailing comment naming the never-proposed blocks,

@@ -222,14 +222,24 @@ def _value_texts(
     return VALUES.format(values=values), []
 
 
+_TIME_UNITS: Mapping[str, str] = {
+    "instant": "a moment, in nanoseconds from the start of the data",
+    "duration": "a length of time, in nanoseconds",
+}
+"""What stands in place of the unit on a column the emit marks `time`."""
+
+
 def _doc_texts(column_doc: ColumnDoc | None) -> list[str]:
-    """A column's description and its `[unit]`, each when it has one."""
+    """A column's description and its `[unit]`, each when it has one. A marked
+    time says what its nanoseconds measure; an unmarked `ns` stays `[ns]`,
+    since nothing says which it is."""
     if column_doc is None:
         return []
     description = _one_line(column_doc.description or "")
     texts = [description] if description else []
     if column_doc.unit:
-        texts.append(f"[{column_doc.unit}]")
+        unit = _TIME_UNITS.get(column_doc.time or "", column_doc.unit)
+        texts.append(f"[{unit}]")
     return texts
 
 
