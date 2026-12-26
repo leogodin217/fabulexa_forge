@@ -3489,17 +3489,17 @@ def _declared_instants(
 
     Never read from the unit: a column with `unit: ns` and no `time` may hold
     either, and an author told to read a length of time as a date is misled. A
-    column a corrupt run retyped keeps its mark and takes no `instant` election,
-    so it is left out.
+    marked column a corrupt run retyped keeps its mark and takes no `instant`
+    election, so it is left out.
 
     Args:
         sidecar: The open emit's sidecar.
         source: The resolved source.
 
     Returns:
-        Bare name -> its column's name, for each BIGINT `prop__` column (a
-        membership source's `elem__`) with `time: instant` or `engine_written:
-        lifecycle_entered`.
+        Bare name -> its column's name, for each `prop__` column (a membership
+        source's `elem__`) that is a BIGINT with `time: instant`, or has no
+        `time` and `engine_written: lifecycle_entered`.
     """
     if source.property is None:
         prefix = _PROP_PREFIX
@@ -3511,9 +3511,10 @@ def _declared_instants(
         column.name[len(prefix) :]: column.name
         for column in columns
         if column.name.startswith(prefix)
-        and column.type == "BIGINT"
         and (
-            column.time == "instant" or column.engine_written == _INSTANT_ENGINE_WRITTEN
+            column.engine_written == _INSTANT_ENGINE_WRITTEN
+            if column.time is None
+            else column.time == "instant" and column.type == "BIGINT"
         )
     }
 
