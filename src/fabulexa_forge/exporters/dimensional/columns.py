@@ -1341,6 +1341,7 @@ def build_column_provenance(
     col_decl: "ColumnDecl",
     source_table_name: str,
     anchor_kind: str,
+    history_property: str | None,
     channels: "Mapping[str, GrainChannelDoc]",
 ) -> ColumnProvenance | None:
     """Stamp one output column's provenance entry, or None for a computed column.
@@ -1356,12 +1357,14 @@ def build_column_provenance(
     documentation channel declares the post-map domain rather than the
     source property's. A `derived: json_keys` column under `keep` stamps its
     published keys, and a `derived: duration` or `bool_parse` column its election.
-    A carry of a grain channel (a key of `channels`) stamps the channel's documentation.
+    A carry of a grain channel (a key of `channels`) stamps the channel's documentation,
+    and one of a history grain's `value` the property it holds.
 
     Args:
         col_decl: The output column declaration.
         source_table_name: The grain's resolved DuckDB source table name.
         anchor_kind: The grain's record kind (table_decl.source.kind).
+        history_property: A history grain's property; None on every other grain.
         channels: The grain's channels by surface column (the journey
             grain's `lifecycle`, `state`, `run`); empty on every other grain.
 
@@ -1398,6 +1401,11 @@ def build_column_provenance(
         channel=channels.get(src),
         kept_keys=kept_keys,
         partial=partial[1] if partial is not None else None,
+        history_of=(
+            (f"{RECORDS_TABLE_PREFIX}{anchor_kind}", f"prop__{history_property}")
+            if history_property is not None and src == "value"
+            else None
+        ),
     )
 
 
@@ -1473,10 +1481,13 @@ def build_table_provenance(
         Output column name -> ColumnProvenance, for every faithfully carried
         column; computed columns get no entry.
     """
+    source = table_decl.source
+    on_history = source.grain in ("history_point", "history_interval")
+    history_property = source.property if on_history else None
     provenance: dict[str, ColumnProvenance] = {}
     for col_decl in table_decl.columns:
         entry = build_column_provenance(
-            col_decl, source_table_name, anchor_kind, channels
+            col_decl, source_table_name, anchor_kind, history_property, channels
         )
         if entry is not None:
             provenance[col_decl.name] = entry

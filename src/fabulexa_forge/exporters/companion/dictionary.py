@@ -335,8 +335,9 @@ def _resolve_source_doc(
         the start column's took-effect prose would be wrong on the end
         bound; every other carried column resolves through
         `Documentation.column_doc`, a structural one described by
-        `STRUCTURAL_DESCRIPTIONS`. None when the source carries neither
-        description nor unit.
+        `STRUCTURAL_DESCRIPTIONS`, and a history grain's `value` with the unit
+        and the mark of its property where the sidecar marks that a time. None
+        when the source carries neither description nor unit.
     """
     if provenance.channel is not None:
         return ColumnDoc(
@@ -359,7 +360,38 @@ def _resolve_source_doc(
     if family is None:
         return column_doc
     lookup_key, _name = structural_lookup_key(family, provenance.source_column)
-    return replace(column_doc, description=STRUCTURAL_DESCRIPTIONS[family, lookup_key])
+    column_doc = replace(
+        column_doc, description=STRUCTURAL_DESCRIPTIONS[family, lookup_key]
+    )
+    marked = _marked_history_property(doc, provenance)
+    if marked is None:
+        return column_doc
+    return replace(column_doc, unit=marked.unit, time=marked.time)
+
+
+def _marked_history_property(
+    doc: "Documentation", provenance: "ColumnProvenance"
+) -> "ColumnDoc | None":
+    """The doc of the property a history grain's `value` holds, when the
+    sidecar marks it a time.
+
+    Args:
+        doc: The emit's documentation view.
+        provenance: The carried column's provenance entry.
+
+    Returns:
+        Its ColumnDoc; None on any other carry, for a property without a mark,
+        and for one a corrupt run dropped from its records table.
+    """
+    if provenance.history_of is None:
+        return None
+    table, column = provenance.history_of
+    if column not in {spec.name for spec in doc.table_entry(table).columns}:
+        return None
+    property_doc = doc.column_doc(table, column)
+    if property_doc is None or property_doc.time is None:
+        return None
+    return property_doc
 
 
 def _date_ref_description(table: "TableReport", column_name: str) -> str:
