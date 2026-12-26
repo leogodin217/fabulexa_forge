@@ -8,9 +8,9 @@ datasets:
     description: >-
       A tiny first dataset: 12 groups and the 27 people who belong to them, or
       to none, for practising joins between two tables.
-    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v13/parent-child.tar.gz
-    sha256: 4d9c3ab00c6af87032c9337283f0b739d9246b778a50ff1736b2a82211a3525d
-    size_bytes: 19608
+    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v14/parent-child.tar.gz
+    sha256: c454ae070e7225bc00f274f73aefd14bfde63b33005480702f1bc98d9c7fb6a6
+    size_bytes: 23899
     base_format_version: 20
     configs: [base.yaml]
     commands:
@@ -20,9 +20,9 @@ datasets:
       A small ride-hailing service in one city over one week: 10,000 riders, 6
       drivers and 1,531 trips, with the wait for a driver when all of them are
       busy.
-    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v13/ride-sharing.tar.gz
-    sha256: a57a0c2a8a56cb6ccc1b6bc970170a6fe882b8cd846ba8be55202a3d91fb6bf5
-    size_bytes: 1503870
+    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v14/ride-sharing.tar.gz
+    sha256: d4c2103046e6cd6e15f0240a24c9ea33e58f7b1eeb8a674000ea5f73faf9a60f
+    size_bytes: 1488481
     base_format_version: 20
     configs: [dimensional.yaml, source.yaml, base.yaml, stream.yaml]
     commands:
@@ -35,9 +35,9 @@ datasets:
       A ride-hailing marketplace in three zones over thirty days: riders and
       drivers matched zone by zone, with waits, failed matches and zones that
       run short of drivers.
-    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v13/ride-sharing-marketplace.tar.gz
-    sha256: 287c05bc92e74ea3a9763236f7836d139c8cdf71a73c5e120667d712dab146ee
-    size_bytes: 2609535
+    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v14/ride-sharing-marketplace.tar.gz
+    sha256: 92dc8c7f2d4c3484d5c4725d2b838d987be911910a20bb9f8de520680c346182
+    size_bytes: 2608389
     base_format_version: 20
     configs: [dimensional.yaml, source.yaml, base.yaml, stream.yaml]
     commands:
@@ -50,9 +50,9 @@ datasets:
       An online electronics shop over nearly three years: 11,447 customers,
       199 products and what each customer did on the site, with five incidents
       that hurt the checkout and three Black Fridays.
-    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v13/retail.tar.gz
-    sha256: e1d459849175ae57b96b194145ff954498c2e3892ee3c442bb2281de0e6c1c0e
-    size_bytes: 29973732
+    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v14/retail.tar.gz
+    sha256: 4b35e0625ac5c27582b4c66719ed5f677cb962c9d2758015623be4f4403e55a1
+    size_bytes: 29969090
     base_format_version: 20
     configs: [dimensional.yaml, source.yaml, base.yaml, stream.yaml]
     commands:
@@ -66,9 +66,9 @@ datasets:
       companies: plans, negotiated terms, seats, metered usage, price ladders,
       promotions and credits. Everything a monthly invoice is worked out from,
       and no invoice: computing it is the exercise.
-    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v13/saas-billing.tar.gz
-    sha256: 6f0123a63c2f513a01d6034f1d9717afef2fe0c767700384a96a1248515571da
-    size_bytes: 62702181
+    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v14/saas-billing.tar.gz
+    sha256: 36f3d151a2857382189e5271efbd9d0694b6b3c724ad4dc772431e3b7eb7f078
+    size_bytes: 63609857
     base_format_version: 20
     configs: [dimensional.yaml]
     commands:
@@ -80,9 +80,9 @@ datasets:
       its live feed, where no row names the attack) and the labeled evaluation
       (the warehouse and the answer key, which name it). Never hand students
       the labeled tier, or the downloaded pack itself.
-    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v13/security-logs.tar.gz
-    sha256: 1bf732faa50431f3c716f39a662d3041eedf052cc1933507a1a823febf34cc78
-    size_bytes: 43898401
+    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v14/security-logs.tar.gz
+    sha256: af998b524f32efa87449e8773b9f6f2a895733903ccea355e633d754c706f47c
+    size_bytes: 43905326
     base_format_version: 20
     configs: [source.yaml, stream.yaml, dimensional.yaml, base.yaml]
     commands:
@@ -95,9 +95,9 @@ datasets:
       An acute NHS hospital trust over three years: 15,359 patients moving
       through A&E, wards, outpatient clinics, diagnostics, cancer and surgical
       pathways, and competing for consultants, beds and clinic slots.
-    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v13/nhs.tar.gz
-    sha256: 233657d7e3d07a934128b0702f3929c09c156f98be49f64ae47014229cb5dc34
-    size_bytes: 16512893
+    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v14/nhs.tar.gz
+    sha256: d326da44e221e8bf7657ad18eb54f821161d48cc48fe50131237d6fe78bbd570
+    size_bytes: 16423543
     base_format_version: 20
     configs: [dimensional.yaml, source.yaml, base.yaml, stream.yaml]
     commands:
@@ -110,9 +110,9 @@ datasets:
       A coffee-equipment wholesaler's whole company over fifteen months: seven
       departments on one set of customers, machines and staff, for a course
       that starts at the first SELECT and ends at change streams.
-    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v13/cascade-coffee-supply.tar.gz
-    sha256: 0f672e6031b5c491a54548275e921152c7b89ba9e65954ad58f8eedf98a89c6d
-    size_bytes: 79853423
+    url: https://github.com/leogodin217/fabulexa_forge/releases/download/datasets-v14/cascade-coffee-supply.tar.gz
+    sha256: 710e0536fb76f3dccd25709569ffdcb4986bd61778fda76fc31b177db85e18eb
+    size_bytes: 79418647
     base_format_version: 20
     configs: [dimensional.yaml, source.yaml, base.yaml, stream.yaml]
     commands:

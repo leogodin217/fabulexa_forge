@@ -74,7 +74,7 @@ layouts. Loading is offline and deterministic.
   installed user.
 - An empty catalog may declare an **`empty_reason`** (valid only when `datasets`
   is empty): one line saying why nothing is listed. The shipped catalog lists the
-  eight packs of the `datasets-v13` release, base format 20; the `datasets-v11`
+  eight packs of the `datasets-v14` release, base format 20; the `datasets-v11`
   release holds the base format 15 packs, for forge commits before the re-vendor
   (tag `base-format-15`).
 
@@ -245,8 +245,7 @@ neither forge nor the contract
 
 - **Place.** `bundle/COLUMNS.md`, beside the file its reader has open, in every
   pack, `--no-atlas` ones included. It is generated at build time and is no input: a
-  file of that name in the example's `bundle/` is not packed. The packs of
-  `datasets-v13` were built before it and have none.
+  file of that name in the example's `bundle/` is not packed.
 - **No second copy of a text.** Each column's sentence is the one an export's README
   gives (`STRUCTURAL_DESCRIPTIONS`), its definition is the contract's
   (`Documentation.structural_columns()`), both read where forge keeps them. The page
