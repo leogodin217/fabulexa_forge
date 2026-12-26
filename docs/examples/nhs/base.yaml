@@ -110,8 +110,9 @@
 #   RENDER   appointments' requested_at and appointment_at and the three
 #            diaries' next_opening_at are sim instants stored as BIGINT
 #            nanoseconds: elected `instant: timestamp`, as source.yaml does.
-#            engine__waiter's requested_at and deadline stay raw BIGINT: the
-#            table is empty, so there is no row to check their meaning on.
+#            So are engine__waiter's requested_at and deadline: the table is
+#            empty, but base.json says that both hold a date, and an export must
+#            say how a date it names is written.
 #            patients.birth_date is a %Y-%m-%d string on all 15,359 rows:
 #            rendered a DATE, as in the extract.
 #
@@ -153,6 +154,10 @@ base:
       render:
         prop__requested_at: {instant: timestamp}
         prop__opening_at: {instant: timestamp}
+    - table: records__engine__waiter
+      render:
+        prop__requested_at: {instant: timestamp}
+        prop__deadline: {instant: timestamp}
     - table: records__outpatient_clinic
       render: &diary_render
         prop__booking__next_opening: {instant: timestamp}

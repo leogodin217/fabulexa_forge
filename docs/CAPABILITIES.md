@@ -989,9 +989,9 @@ operations in one config. See [`architecture/corrupters.md`](architecture/corrup
   reader opens. Packs are built by a deterministic repo-side builder
   (`tools/build_dataset_pack.py`) that loads every packed config — export,
   stream or corrupt — through its own loader, and that writes a page into every
-  pack, `bundle/COLUMNS.md`, on what the columns every raw table has mean (packs
-  built after `datasets-v13`). The shipped catalog lists the
-  eight packs of the `datasets-v13` release, base format 20: parent-child,
+  pack, `bundle/COLUMNS.md`, on what the columns every raw table has mean. The
+  shipped catalog lists the
+  eight packs of the `datasets-v14` release, base format 20: parent-child,
   ride-sharing, ride-sharing-marketplace, retail, saas-billing, security-logs, nhs
   and cascade-coffee-supply. The `datasets-v11` release holds the base format 15
   packs, for forge commits before the re-vendor (tag `base-format-15`). See

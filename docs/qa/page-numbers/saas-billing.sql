@@ -38,6 +38,74 @@ CREATE VIEW reviews AS
 SELECT company_id, started_at FROM dimensional.fact_company_status_history
 WHERE state = 'reviewed';
 
+-- Each company's usage charge of a month, by stages 3 to 7 of the page, under both readings of the
+-- price: the negotiated percentage as of month end, and as of each session. Bands, allowance and
+-- seats are those of month end in both; the bands fill in the order of use.
+CREATE TABLE usage_charges AS
+WITH free AS (
+  SELECT DISTINCT s.usage_event_id
+  FROM sessions s JOIN dimensional.dim_account a USING (account_id)
+  JOIN dimensional.dim_plan_terms p USING (plan)
+  LEFT JOIN dimensional.dim_promotion o ON o.sku_id = s.sku_id
+    AND s.occurred_at >= o.starts_at AND s.occurred_at < o.ends_at
+  WHERE o.sku_id IS NOT NULL OR s.occurred_at < a.created_at + to_days(p.trial_days::INT)
+), used AS (
+  SELECT account_id, sku_id, date_trunc('month', occurred_at) AS month, occurred_at, volume,
+    sum(volume) OVER (PARTITION BY account_id, sku_id, date_trunc('month', occurred_at)
+      ORDER BY occurred_at, usage_event_id) AS upto
+  FROM sessions ANTI JOIN free USING (usage_event_id)
+), months AS (
+  SELECT DISTINCT account_id, month, month + INTERVAL 1 MONTH AS next_month FROM used
+), seat_months AS (
+  SELECT m.account_id, m.month,
+    sum(date_diff('day', greatest(s.valid_from, m.month),
+      least(coalesce(s.valid_to, m.next_month), m.next_month)))
+      / any_value(date_diff('day', m.month, m.next_month)) AS billable
+  FROM months m JOIN seats s USING (account_id)
+  WHERE s.status = 'active' AND s.valid_from < m.next_month
+    AND coalesce(s.valid_to > m.month, true)
+  GROUP BY m.account_id, m.month
+), at_end AS (
+  SELECT m.account_id, m.month, t.pct_of_list_rate AS pct,
+    coalesce(b.billable, 0)
+      * coalesce(t.included_units_per_seat_override, p.included_units_per_seat) AS allowance
+  FROM months m JOIN terms t ON t.account_id = m.account_id AND t.valid_from < m.next_month
+    AND coalesce(t.valid_to >= m.next_month, true)
+  JOIN dimensional.dim_plan_terms p USING (plan)
+  LEFT JOIN seat_months b ON b.account_id = m.account_id AND b.month = m.month
+), own AS (
+  SELECT m.account_id, m.month, c.sku_id, greatest(c.from_units - 1, 0) AS above,
+    c.to_units, c.rate, c.pct_of_list
+  FROM months m JOIN dimensional.custom_tier c ON c.account_id = m.account_id
+    AND c.effective_from < m.next_month
+    AND coalesce(c.effective_to >= m.next_month - INTERVAL 1 DAY, true)
+), standard AS (
+  SELECT m.account_id, m.month, k.sku_id, coalesce(r.from_units, 0) AS above,
+    r.to_units, coalesce(r.rate, k.standard_rate) AS rate, NULL AS pct_of_list
+  FROM months m CROSS JOIN dimensional.dim_sku k
+  LEFT JOIN dimensional.dim_rate_tier r ON r.sku_id = k.sku_id
+    AND r.effective_from < m.next_month AND coalesce(r.effective_to >= m.next_month, true)
+  WHERE k.billing_model = 'metered'
+), bands AS (
+  FROM own UNION ALL FROM standard ANTI JOIN own USING (account_id, month, sku_id)
+), billed AS (
+  SELECT u.*, e.pct, greatest(0, upto - if(sku_id = 'SKU-001', allowance, 0)) AS last_unit,
+    greatest(0, upto - volume - if(sku_id = 'SKU-001', allowance, 0)) AS first_unit
+  FROM used u JOIN at_end e USING (account_id, month)
+), rated AS (
+  SELECT u.account_id, u.month, u.occurred_at, u.pct, b.rate,
+    k.standard_rate * b.pct_of_list AS own_price,
+    greatest(0, least(last_unit, coalesce(b.to_units, last_unit)) - greatest(first_unit, b.above))
+      AS units
+  FROM billed u JOIN bands b USING (account_id, month, sku_id)
+  JOIN dimensional.dim_sku k USING (sku_id)
+)
+SELECT u.account_id, u.month,
+  round(sum(units * coalesce(own_price, rate * pct) / 100), 2) AS at_month_end,
+  round(sum(units * coalesce(own_price, rate * t.pct_of_list_rate) / 100), 2) AS at_use
+FROM rated u ASOF JOIN terms t ON t.account_id = u.account_id AND u.occurred_at >= t.valid_from
+GROUP BY u.account_id, u.month;
+
 -- ---- the vendor at a glance -------------------------------------------------
 
 -- @ README.md
@@ -265,17 +333,50 @@ WHERE month_end BETWEEN effective_from AND coalesce(effective_to, month_end)
 -- ---- deliberate ambiguities -------------------------------------------------
 
 -- @ README-overlay.md
--- > month end (above) vs the instant of each usage event. {They differ whenever terms change
---   mid-month}.
--- Sessions whose company pays another percentage at the end of the month.
-SELECT count(*) > 0 FROM sessions s
-JOIN dimensional.dim_account_terms at_event ON at_event.account_id = s.account_id
-  AND s.occurred_at >= at_event.valid_from
-  AND (at_event.valid_to IS NULL OR s.occurred_at < at_event.valid_to)
-JOIN dimensional.dim_account_terms at_end ON at_end.account_id = s.account_id
-  AND date_trunc('month', s.occurred_at) + INTERVAL 1 MONTH > at_end.valid_from
-  AND (at_end.valid_to IS NULL OR date_trunc('month', s.occurred_at) + INTERVAL 1 MONTH <= at_end.valid_to)
-WHERE at_event.pct_of_list_rate <> at_end.pct_of_list_rate;
+-- > {Standard prices change on the 1st of a month}, and for them both readings give the same
+--   bill. {An enterprise company's percentage of the list rate changes at a review}, which can
+--   fall on {any day}, and then the readings can give {two} bills.
+WITH moved AS (SELECT * FROM terms WHERE pct_of_list_rate <> pct_before)
+SELECT (SELECT bool_and(effective_from = date_trunc('month', effective_from)
+    AND coalesce(effective_to = date_trunc('month', effective_to), true)) FROM dimensional.dim_rate_tier),
+  (SELECT bool_and(plan = 'enterprise') FROM moved) AND (SELECT count(*) = 0 FROM moved ANTI JOIN reviews
+    ON reviews.company_id = moved.account_id AND reviews.started_at = moved.valid_from),
+  (SELECT count(DISTINCT day(valid_from)) = 31 FROM moved),
+  (SELECT count(*) > 0 FROM usage_charges WHERE abs(at_month_end - at_use) >= 0.01);
+
+-- @ README-overlay.md
+-- > `CMP-00079` gets new terms on {2029-09-30} at {20:13}: it now pays {} percent of the list rate
+--   for usage instead of {}. As of month end, all of September's usage is charged at {} percent:
+--   ${}. At the instant of use, only the last {} of its {} sessions are: ${}. {Both charges are
+--   above} the company's commit of ${}, so the ${} between them reaches the invoice.
+SELECT valid_from::DATE = DATE '2029-09-30', strftime(valid_from, '%H:%M') = '20:13',
+  pct_of_list_rate, pct_before, pct_of_list_rate, at_month_end,
+  (SELECT count(*) FROM sessions s WHERE s.account_id = t.account_id AND s.occurred_at >= valid_from
+    AND s.occurred_at < month + INTERVAL 1 MONTH),
+  (SELECT count(*) FROM sessions s WHERE s.account_id = t.account_id
+    AND date_trunc('month', s.occurred_at) = month),
+  at_use, least(at_month_end, at_use) > committed_spend_usd, committed_spend_usd, at_use - at_month_end
+FROM terms t JOIN usage_charges USING (account_id)
+WHERE account_id = 'CMP-00079' AND month = DATE '2029-09-01' AND date_trunc('month', valid_from) = month;
+
+-- @ README-overlay.md
+-- > In {May 2028} it goes the other way: the same company moves from {} to {} percent {on the 27th},
+--   and the charge is ${} as of month end and ${} at the instant of use. There the new commit
+--   of ${} {covers either charge},
+SELECT month = DATE '2028-05-01', pct_before, pct_of_list_rate, day(valid_from) = 27,
+  at_month_end, at_use, committed_spend_usd, greatest(at_month_end, at_use) < committed_spend_usd
+FROM terms t JOIN usage_charges USING (account_id)
+WHERE account_id = 'CMP-00079' AND month = DATE '2028-05-01' AND date_trunc('month', valid_from) = month;
+
+-- @ README-overlay.md
+-- > the readings differ on {} monthly usage charges of {} companies, by ${} in all.
+SELECT count(*), count(DISTINCT account_id), sum(abs(at_month_end - at_use))
+FROM usage_charges WHERE abs(at_month_end - at_use) >= 0.01;
+
+-- @ README-overlay.md
+-- > that September evening it falls from ${} to ${}.
+SELECT seat_price_before, seat_price FROM terms
+WHERE account_id = 'CMP-00079' AND valid_from::DATE = DATE '2029-09-30';
 
 -- @ README-overlay.md
 -- > `dim_rate_tier` has {} rows for Analytics band {}: `RT-005` ({}) retired at {2028-07-01 00:00} and
@@ -292,7 +393,8 @@ WHERE name = 'Analytics' AND ordinal = (SELECT ordinal FROM dimensional.dim_rate
 -- Analytics sessions in the month the price changed, and those whose own instant and month end
 -- find different rows of the ladder.
 -- @ README-overlay.md
--- > {Here they give the same one}: {this price changed at 00:00 on the 1st}
+-- > "effective at month end" and "effective at event time" {give the same bill}: {it changed at
+--   00:00 on the 1st},
 WITH changed AS (
   SELECT sku_id, effective_from AS changed_at FROM dimensional.dim_rate_tier WHERE rate_tier_id = 'RT-010'
 )

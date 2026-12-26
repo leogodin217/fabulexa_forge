@@ -5,7 +5,7 @@ cups to about 600 cafés, roasters, bakeries, hotels and offices in Oregon and
 the south-west of Washington, repairs what it sells, and bills on account. From
 2025-10-01 to the end of 2026 its seven departments share one set of customers,
 machines and staff: 18,243 orders,
-18,392 bills, 4,115 support cases, 3,624 technicians' jobs and 20,253 shifts. In that
+18,392 bills, 4,116 support cases, 3,618 technicians' jobs and 20,253 shifts. In that
 time 69 people work there. The business and its people are invented; the cities are
 real.
 

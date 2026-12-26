@@ -216,8 +216,9 @@ STRUCTURAL_DESCRIPTIONS: "Mapping[tuple[str, str], str]" = {
     ),
     ("records", "origin"): "What brought the record into the data.",
     ("records", "origin_number"): (
-        "The record's number among those with the same origin, from 0, possibly"
-        " with gaps; NULL when it has none."
+        "Numbers the records with the same origin from 0, possibly with gaps;"
+        " NULL when the record has none. Where one record made others, the"
+        " numbers start at 0 again for each record that did."
     ),
     ("records", "ref_kind__<name>"): (
         "The type of record the matching id belongs to; NULL when there is none."

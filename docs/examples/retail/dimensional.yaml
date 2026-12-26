@@ -18,8 +18,8 @@
 # storefront host serves the shop; five incidents degrade it, and while it is
 # degraded checkout completion for regular shoppers collapses. A seasonal
 # calendar shapes traffic: weekends, Black Friday and Cyber Monday, the holiday
-# season, an October 2024 loyalty push aimed at VIP shoppers only. Prices and
-# margins follow the product's category.
+# season, an October 2024 loyalty push aimed at VIP shoppers only. Prices follow
+# the product's category and market tier, margins its category.
 #
 # Census
 # ------

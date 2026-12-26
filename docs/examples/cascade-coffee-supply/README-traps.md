@@ -211,7 +211,7 @@ most of them apart, and the list of planted mistakes the rest.
 
   | picked_orders | with_a_wait | average_of_the_waits | average_of_the_orders |
   |---:|---:|---:|---:|
-  | 18,162 | 10,912 | 5.7 | 3.4 |
+  | 18,162 | 10,913 | 5.7 | 3.4 |
 - **Three processes in one table.** `fact_invoice_status` follows every bill
   three times: the money (`collection`), its age (`aging`) and the reminders
   (`dunning`). Without `WHERE process = ...` every bill counts three times:
@@ -317,7 +317,7 @@ most of them apart, and the list of planted mistakes the rest.
 
   | paid | counted_again | applied |
   |---:|---:|---:|
-  | 9,618,597.5 | 19,532,260.5 | 9,618,597.5 |
+  | 9,618,582.5 | 19,532,200.5 | 9,618,582.5 |
 
   The same happens with `dim_order.amount_cents` behind a join to
   `fact_order_line`: there, add up `line_amount_cents`. And a bill that was paid in
