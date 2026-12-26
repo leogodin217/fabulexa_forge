@@ -294,9 +294,10 @@ def _build_windowed_report(
     full exports: DuckDB carries the spec's declared keys, CSV always None.
     `shape`, `write_mode`, `upsert_key`, `provenance`, `kind_values`,
     `author_descriptions`, `author_table_description`, `supplement`,
-    `calendar`, `references`, `window_bounds`, and `computed_docs` are
-    forwarded from each spec verbatim, but for a range's `references`, whose
-    entries into a table delivered in part are marked (`mark_range_partials`).
+    `calendar`, `references`, `window_bounds`, `computed_docs` and
+    `counted_instants` are forwarded from each spec verbatim, but for a range's
+    `references`, whose entries into a table delivered in part are marked
+    (`mark_range_partials`).
 
     Args:
         specs: The compiled windowed QuerySpecs, in plan iteration order.
@@ -327,6 +328,7 @@ def _build_windowed_report(
                 references=spec.references,
                 window_bounds=spec.window_bounds,
                 computed_docs=spec.computed_docs,
+                counted_instants=spec.counted_instants,
             )
             for spec in specs
         )

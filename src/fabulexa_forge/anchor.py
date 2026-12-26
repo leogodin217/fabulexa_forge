@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Final, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fabulexa_forge.errors import (
@@ -26,8 +26,59 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import RuntimeAnchor
 
 
-TemporalRender = Literal["timestamp", "date", "time", "timestamptz"]
-"""The instant-rendering election vocabulary, shared by every attach point."""
+TemporalRender = Literal[
+    "timestamp",
+    "date",
+    "time",
+    "timestamptz",
+    "epoch_seconds",
+    "epoch_milliseconds",
+    "epoch_microseconds",
+    "nanoseconds_from_start",
+]
+"""The instant-rendering election vocabulary, shared by every attach point
+(docs/architecture/date-formats.md)."""
+
+RAW_COUNT: Final = "nanoseconds_from_start"
+"""The rendering that is the base layer's own number: it reads no anchor."""
+
+REBASE_STEP: Final = "add rebase: {base_date: <YYYY-MM-DD>, timezone: <zone>}"
+"""What gives an export over data without a start date one to render from."""
+
+EPOCH_UNITS: "Final[dict[str, str]]" = {
+    "epoch_seconds": "seconds",
+    "epoch_milliseconds": "milliseconds",
+    "epoch_microseconds": "microseconds",
+}
+"""Each epoch rendering -> the unit it counts from 1970-01-01 00:00 UTC."""
+
+_MICROSECONDS_PER_UNIT: "Final[dict[str, int]]" = {
+    "epoch_seconds": 1_000_000,
+    "epoch_milliseconds": 1_000,
+    "epoch_microseconds": 1,
+}
+
+
+def is_epoch(render: TemporalRender) -> bool:
+    """Whether a rendering is epoch time."""
+    return render in EPOCH_UNITS
+
+
+def is_counted(render: TemporalRender) -> bool:
+    """Whether a rendering is a whole number (BIGINT), not a date or a time."""
+    return render == RAW_COUNT or is_epoch(render)
+
+
+def requires_anchor(render: TemporalRender) -> bool:
+    """Whether an elected rendering reads the anchor; the raw count does not."""
+    return render != RAW_COUNT
+
+
+def rebase_hint(render: TemporalRender) -> str:
+    """What the refusal of an elected rendering without an anchor adds: for an
+    epoch rendering, the setting that gives one; else nothing."""
+    return f"; {REBASE_STEP}" if is_epoch(render) else ""
+
 
 TemporalGrain = Literal["second", "minute"]
 """The grain-election vocabulary: the clock resolution every rendered temporal
@@ -276,8 +327,37 @@ def render_ts(event_sim_time: int, anchor: EffectiveAnchor | None) -> str | int:
     return instant_local.isoformat()
 
 
+def _floor_divide(expr: str, divisor: int) -> str:
+    """An integer expression divided by `divisor`, rounded down: DuckDB's `//`
+    cuts toward zero, a unit late below it."""
+    return f"(({expr} - ((({expr}) % {divisor}) + {divisor}) % {divisor}) // {divisor})"
+
+
+def _epoch_expr(
+    anchor: EffectiveAnchor, qualified_source: str, render: TemporalRender
+) -> str:
+    """A sim-instant as whole units since 1970, rounded down.
+
+    The nanoseconds are floored to the microsecond before the zoned renderer
+    reads them, since its own division cuts toward zero; the epoch count is
+    then that rendering's, so a grain cuts it as it cuts `timestamptz`.
+
+    Args:
+        anchor: The resolved anchor.
+        qualified_source: The BIGINT-ns source SQL.
+        render: An epoch rendering.
+
+    Returns:
+        A BIGINT SQL expression.
+    """
+    ns = f"CAST({qualified_source} AS BIGINT)"
+    floored = f"({_floor_divide(ns, 1000)} * 1000)"
+    instant_expr = anchor_temporal_expr(anchor, floored, "timestamptz")
+    return _floor_divide(f"epoch_us({instant_expr})", _MICROSECONDS_PER_UNIT[render])
+
+
 def anchor_temporal_expr(
-    anchor: EffectiveAnchor,
+    anchor: EffectiveAnchor | None,
     qualified_source: str,
     render: TemporalRender,
 ) -> str:
@@ -292,13 +372,19 @@ def anchor_temporal_expr(
     byte-identical SQL to before the grain election existed.
 
     Args:
-        anchor: The resolved anchor (the no-anchor path never reaches here).
+        anchor: The resolved anchor; None only for the raw count, which reads
+            none.
         qualified_source: The fully table-qualified BIGINT-ns source SQL.
         render: The elected temporal rendering.
 
     Returns:
         A SQL expression of the elected type (no alias).
     """
+    if render == RAW_COUNT:
+        return f"CAST({qualified_source} AS BIGINT)"
+    assert anchor is not None, "validated: every other rendering has an anchor"
+    if is_epoch(render):
+        return _epoch_expr(anchor, qualified_source, render)
     zone = str(anchor.timezone)
     origin = anchor.start_instant.isoformat()
     instant_expr = (
@@ -339,9 +425,9 @@ def render_anchor_temporal_expr(
     Interpolations stay pinned: zone = the anchor's IANA key, origin = the
     anchor instant's ISO form. The one renderer every wallclock mode shares.
 
-    When `anchor` is None, `render` must be the caller-side default
-    `timestamp` and the raw source column is aliased through unchanged (the
-    existing no-anchor path). Callers enforce the elected-rendering-requires-
+    When `anchor` is None, `render` is the raw count or the caller-side default
+    `timestamp`, and the raw source column is aliased through unchanged (the
+    no-anchor path). Callers enforce the elected-rendering-requires-
     anchor rule at validation; a non-default election with a None anchor is a
     caller bug.
 

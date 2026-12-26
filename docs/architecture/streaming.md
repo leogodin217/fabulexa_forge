@@ -377,7 +377,9 @@ integer `presentation_id`:
   or the rendering is `timestamptz`. A `DATE` is `2026-01-05`, a `TIME` `08:00:00`. The value
   equals the table modes'; the spelling does not, since their CSV puts a space where this
   has a `T`. A value Python's `datetime` cannot hold (`infinity`, a year outside 1 to 9999)
-  and a `TIMESTAMP_NS` print DuckDB's text with the `T`.
+  and a `TIMESTAMP_NS` print DuckDB's text with the `T`. Epoch time and the raw count
+  (`epoch_seconds`, `nanoseconds_from_start`) are JSON integers, `int64` in the Debezium
+  schema ([`date-formats.md`](date-formats.md)).
 
 **A value its field cannot carry goes out as the text it is.** `history.value` is text, and a
 corrupt run may have damaged it. The stream mends nothing and hides nothing:
@@ -674,7 +676,7 @@ from the after-images then has the column.
 | Fact | Result |
 |---|---|
 | Value | The event's own records row's `created_sim_time`, rendered through the anchor and spelled as `ts` is, without the offset: `2026-01-05T08:00:00`. It is the instant source's column holds, which a CSV writes `2026-01-05 08:00:00` |
-| `render.created_sim_time` | Source's bare rendering: `timestamp` (the default), `date`, `time` or `timestamptz`. `rebase.grain` applies as it does to every rendered instant |
+| `render.created_sim_time` | Source's bare rendering: `timestamp` (the default) or any other format of [`date-formats.md`](date-formats.md), a JSON integer under epoch time and the raw count. `rebase.grain` applies as it does to every rendered instant |
 | Events | The same value in every event of the record that has an after-image: `c`, `u` and `r`, a seek's `r` and the closing `r` included. A `d` has none (`after: null`, and Debezium's `before` is the key alone), so it does not carry the column; a consumer has the value from the `c` or `r` |
 | Under a `state` | The creation, not the entry: a record that comes back gets a second `c` whose `ts` is the return and whose creation instant has not moved |
 | Position | After the identity entries, before the properties |
@@ -684,7 +686,7 @@ from the after-images then has the column.
 
 | Condition | Result |
 |---|---|
-| No anchor resolves | Refused (`TemporalRenderRequiresAnchor`), with or without a `render` entry: raw nanoseconds under a name like `registered_at` would read as a wrong value |
+| No anchor resolves | Refused (`TemporalRenderRequiresAnchor`), unless `render` names the raw count `nanoseconds_from_start`: raw nanoseconds under a name like `registered_at` would read as a wrong value |
 | The name equals another output key | Refused (`StreamOutputNameCollision`) |
 | The field is set and `properties` names a property called `created_sim_time`, or `rename` has that key | Refused at load. Without the field, such a property is an ordinary one |
 | A bare rendering on any other `render` key | Refused at load; a property that holds an instant takes `{instant: <rendering>}` |
@@ -1722,7 +1724,7 @@ until it is named.
 |---|---|
 | ≥ 1 records kind with rows | Live `content: state-changes` config; the membership alternative fully commented (below) |
 | Each type, in type-name order, then each engine kind, in name order, with rows | One live stream: `name: <kind>`, `kind: <kind>`, `properties` = the kind's `prop__` properties in sidecar order, bare, minus `slice_only`, block-listed with each property's documentation — `properties: []` when none remains. Engine-written columns are proposed like any property; `ref_index__*` / `ref_kind__*` / `origin` / `origin_number` are identity columns and never proposed, and `presentation_id` is not property-selectable. An any-kind property proposes the pair (§ Output names and `rename`) |
-| A proposed property or element field the sidecar marks `time` | A `render:` on the entry: an `instant` elected `{instant: timestamp}`, or commented with a note that it needs `rebase:` where the emit has no `runtime` (elected, it would refuse the stream); a `duration` a commented `{duration: minutes}` line that says how to choose the unit |
+| A proposed property or element field the sidecar marks `time` | A `render:` on the entry: an `instant` elected `{instant: timestamp}`, or `{instant: nanoseconds_from_start}` where the emit has no `runtime` (any other format would refuse the stream), under a comment naming the other formats; a `duration` a commented `{duration: minutes}` line that says how to choose the unit |
 | A kind none of whose proposed properties is history-tracked | Its stream proposed **live**, headed by a comment noting the feed is lifecycle-only (`c`/`d`); deleting it opts out |
 | A kind with no rows (its sidecar entry's `rows` is 0) | Its entry keeps its place with every line commented out, under a note that the emit has no rows for it: its topic would be empty. Uncommented, it is the entry a kind with rows gets, and streams as a declared-but-empty topic. The `keys` block still elects for it |
 | Key election | The `keys` block per the key-election `init` contract ([`key-election.md`](key-election.md) § `init` proposals): the shared election menu, spliced verbatim — a uniform `record_index` active election plus per-kind commented alternatives (`record_id` always, `presentation_id` where the registry claims the kind). The uniform proposal is gate-clean by construction, so the emitted config parses and streams clean with no repair pass |
@@ -1986,8 +1988,8 @@ and dropped. The mixer discards its render pass's notices likewise.
 | `StreamKindFieldRequired` | `kind: false` only where the sidecar lets the reference name one kind | `"stream '{name}': rename.{key}.kind is false, but '{key}' may name more than one kind ({kinds}): its id cannot be joined without the kind field"` |
 | `StreamOutputNameCollision` | per stream, output keys, the creation instant's name included, pairwise distinct and disjoint from the reserved names — each published identity surface's **resolved** output key, and the membership `event`; an any-kind pair claims `<p>_kind` (or `<r>_kind`) like any key | `"stream '{name}': output name '{key}' collides with '{other}'"` |
 | `column-absent-from-corrupted-bundle` (notice, marked bundle only) | a `properties`, `fields`, `only`, `ignore`, `render`, `rename`, `where` or `state` name the bundle's table lacks, on a marked bundle, is dropped with its site's result (§ Over a corrupted bundle) in place of `StreamPropertyResolvable`, `MembershipFieldResolvable`, `StreamChangeScopeUnresolvable`, `StreamRenameUnresolvable`, the render-key rule or `StreamWhereColumnUnresolved`, which an unmarked bundle raises; an identity surface name is strict | A per-site **notice**, never an error: `table '{bundle table}': column '{column}' is named by stream '{name}' ({field}) but is absent from this corrupted bundle …; {result}` |
-| `instant-written-as-nanoseconds` (notice) | a `properties` or `fields` name the sidecar marks `time: instant` has a `render` entry; without one its value goes out as an integer of nanoseconds. One per (stream, name), in the eager pass | `"stream '{name}': property '{property}' is an instant and no render elects it, so it ships as raw nanoseconds since the tape began; add render: {{{property}: {{instant: timestamp}}}} to the stream"`; with no anchor it names `rebase` too, since the entry alone is then refused ([`notices.md`](notices.md)) |
-| Creation instant anchor | a stream that names `created_sim_time` has a resolved anchor, whether or not `render` elects its form | `TemporalRenderRequiresAnchor`, naming the stream and the field |
+| `InstantFormatMissing` | a `properties` or `fields` name the sidecar marks `time: instant` has a `render` entry; all streams' at once, in the eager pass | `"stream '{name}' property '{property}': add {property}: {{instant: timestamp}} to the render of stream '{name}'"`, a line each; with no anchor it names `rebase` too ([`date-formats.md`](date-formats.md)) |
+| Creation instant anchor | a stream that names `created_sim_time` has a resolved anchor, unless `render` names the raw count | `TemporalRenderRequiresAnchor`, naming the stream and the field |
 | `StreamKindLabelUnknown` | every `kind_labels` key names a sidecar kind | `"kind_labels: '{kind}' is not a kind in this emit"` |
 | `StreamKindLabelCollision` | no label, and no per-stream `kind_label`, equals a **different** kind's rendered name over the emit's whole kind universe. Two streams sharing one `kind_label` is legal — the rule is the masquerade refusal, not cross-stream uniqueness | `"stream '{name}': kind_label '{label}' collides with kind '{kind}'"`; the config-level variant carries no stream prefix |
 | `StreamWhereNotConstant` | a `prop__<p>` key's class is `constant`, and a `ref_kind__<p>` key's `<p>` is `constant` (tracked and `slice_only` refused) | `"stream '{name}': where key '{key}' is not creation-constant ({class})"` |

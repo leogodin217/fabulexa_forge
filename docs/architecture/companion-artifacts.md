@@ -303,7 +303,8 @@ the table's heading.
   possible and not what occurs, and that a whole-number time counts nanoseconds. Each is
   written only where it applies. A whole-number time is recognised by what the column carries
   (a structural instant, a table's bound, a property the sidecar marks `time: instant`),
-  never by its unit: a duration may count nanoseconds too.
+  never by its unit: a duration may count nanoseconds too. Epoch time is none: beside it the
+  sentence adds "unless its column says that it counts from 1970".
 
 **Delivery lines.** A windowed export is not one finished table per name, so each table says
 how to take it:
@@ -413,7 +414,8 @@ Normative rules the code conforms to:
 - **Format version.** `manifest_format_version` bumps when a key every
   manifest carries is added, removed, or changes meaning. An optional key
   written only when its feature is used (`scenario_description_origin`;
-  `columns[].time`, on a column that holds the nanoseconds of a time the emit marks)
+  `columns[].time`, on a column that holds the nanoseconds of a time the emit marks or a moment
+  elected as a whole number; `columns[].since`, on one in epoch time)
   does not bump it. The embedded config copy follows the config models, so a
   new optional config key appears there (as `null`) without a bump. It is 7: every
   manifest carries `title`, and `columns[].references` is a list of objects or `null`.

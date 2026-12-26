@@ -143,7 +143,10 @@ author named, so the column's unit is that word: `days`, `hours` or `minutes`. T
 nanoseconds the README writes `[a moment, in nanoseconds from the start of the data]` or `[a
 length of time, in nanoseconds]` in the unit's place, and the manifest's column has `time`
 beside `unit`. A column with `ns` and no mark stays `[ns]`, since nothing says which it is, and
-its manifest entry has no `time` key. A column under
+its manifest entry has no `time` key. A moment elected as a whole number says what it counts,
+marked or not: epoch time reads `[a moment, in whole seconds since 1970-01-01 00:00 UTC, rounded
+down]`, its manifest entry `"unit": "seconds"`, `"time": "instant"` and `"since":
+"1970-01-01T00:00:00Z"` ([`date-formats.md`](date-formats.md)). A column under
 `duration` or `bool_parse` has no declared values: the source's are nanoseconds, or the texts
 it publishes as TRUE and FALSE.
 

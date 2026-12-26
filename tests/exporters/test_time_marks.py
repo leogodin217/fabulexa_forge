@@ -1,6 +1,7 @@
 """What a sidecar's `time` marks change (`instant` / `duration` on a `prop__` or
-`elem__` column): the `init` proposals, the raw-instant notice, the README and
-manifest of an export, and a corrupted copy, which keeps them.
+`elem__` column): the `init` proposals, the README and manifest of an export, and
+a corrupted copy, which keeps them. What an export without a format for a marked
+date gets is `test_date_formats.py`'s.
 
 Every test reads the marked-times world (`_support.marked_times_world`) through
 the CLI. Its unmarked twin has the same rows and says nothing of its times:
@@ -10,7 +11,6 @@ over it each surface is what it is for an emit made before the attribute.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
 from pathlib import Path
 
 import duckdb
@@ -21,15 +21,26 @@ from _support.marked_times_world import DAY, MARKS, write_marked_times_emit
 
 from fabulexa_forge.cli import main
 
-Run = Callable[[Path, dict[str, object]], list[str]]
-"""`TestNotice.run`: export or stream a config over an emit, for its notices."""
-
 _MODES = ("source", "dimensional", "streaming")
 
+_RAW = {"instant": "nanoseconds_from_start"}
+
 _RAW_TABLES: list[dict[str, object]] = [
-    {"name": "invoices", "kind": "invoice"},
-    {"name": "plans", "kind": "plan"},
-    {"name": "waits", "membership": {"kind": "engine__queue", "property": "waiters"}},
+    {
+        "name": "invoices",
+        "kind": "invoice",
+        "render": {"prop__issued_on": _RAW, "prop__due_on": _RAW},
+    },
+    {
+        "name": "plans",
+        "kind": "plan",
+        "render": {"prop__opened_on": _RAW, "prop__renews_on": _RAW},
+    },
+    {
+        "name": "waits",
+        "membership": {"kind": "engine__queue", "property": "waiters"},
+        "render": {"elem__enqueued_at": _RAW},
+    },
 ]
 _RAW_LOG: dict[str, object] = {
     "name": "versions",
@@ -67,8 +78,8 @@ def _export(emit: Path, config: Path, out: Path) -> Path:
 
 
 def _export_raw(emit: Path, tmp_path: Path) -> Path:
-    """Export every table and a log with no rendering set; returns the directory
-    that holds the companions."""
+    """Export every table and a log, each date as its raw count and each length as
+    it is; returns the directory that holds the companions."""
     config = tmp_path / "raw.yaml"
     source = {"tables": _RAW_TABLES, "events": _RAW_LOG}
     config.write_text(
@@ -110,20 +121,25 @@ class TestInit:
 
         tables = {t["name"]: t for t in yaml.safe_load(text)["source"]["tables"]}
         assert tables["invoice"]["render"] == {
-            "prop__issued_on": {"instant": "timestamp"},
-            "prop__due_on": {"instant": "timestamp"},
+            "prop__issued_on": {"instant": "epoch_seconds"},
+            "prop__due_on": {"instant": "epoch_seconds"},
         }
         assert tables["plan"]["render"] == {
-            "prop__opened_on": {"instant": "timestamp"},
-            "prop__renews_on": {"instant": "timestamp"},
+            "prop__opened_on": {"instant": "epoch_seconds"},
+            "prop__renews_on": {"instant": "epoch_seconds"},
         }
         assert "render" not in tables["queue"]
         assert "\n        # prop__terms: {duration: minutes}  # a length" in text
         assert "\n        # prop__notice: {duration: minutes}  # a length" in text
         assert "grace" not in text
+        others = (
+            "dates: the format can also be timestamp, date, time, timestamptz,"
+            " epoch_milliseconds, epoch_microseconds, nanoseconds_from_start"
+        )
+        assert f"      render:\n        # {others}\n" in text
         assert (
-            "    #   render:\n"
-            "    #     elem__enqueued_at: {instant: timestamp}\n"
+            f"    #   render:\n    #     # {others}\n"
+            "    #     elem__enqueued_at: {instant: epoch_seconds}\n"
             "    #     # elem__acquired_delay: {duration: minutes}  # a length"
         ) in text
 
@@ -141,9 +157,12 @@ class TestInit:
     def test_unedited_tables_show_dates_and_raw_lengths(
         self, marked: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """The source and the dimensional proposal export unedited, with no
-        raw-instant notice: the due date is a time, the terms nanoseconds."""
-        for mode, table in (("source", "invoice"), ("dimensional", "fact_invoice")):
+        """The source and the dimensional proposal export unedited: the due date
+        is epoch time in one and a time in the other, the terms nanoseconds."""
+        for mode, table, due in (
+            ("source", "invoice", ("1705968000", "BIGINT")),
+            ("dimensional", "fact_invoice", ("2024-01-23 00:00:00", "TIMESTAMP")),
+        ):
             config = tmp_path / f"{mode}.yaml"
             _init(marked, mode, config)
             out = _export(marked, config, tmp_path / f"{mode}.duckdb")
@@ -151,7 +170,7 @@ class TestInit:
             assert _rows(
                 out,
                 f"SELECT due_on::VARCHAR, typeof(due_on), terms FROM {table}",
-            ) == [("2024-01-23 00:00:00", "TIMESTAMP", 14 * DAY)]
+            ) == [(*due, 14 * DAY)]
         assert "notice:" not in capsys.readouterr().err
 
     def test_a_dimension_with_history_dates_each_version(
@@ -198,23 +217,30 @@ class TestInit:
         assert after["due_on"] == "2024-01-23T00:00:00"
         assert after["terms"] == 14 * DAY
 
-    def test_a_stream_of_an_undated_emit_stays_runnable(
+    def test_without_a_start_date_the_raw_count_is_proposed(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        """With no start date an elected instant would refuse the stream, so it
-        is offered commented, naming what it needs."""
+        """Any other format would refuse the unedited proposal; the comment says
+        what it takes."""
         emit = _undated(tmp_path / "undated")
         config = tmp_path / "stream.yaml"
         text = _init(emit, "streaming", config)
         capsys.readouterr()
 
         assert (
-            "      # render:\n"
-            "        # issued_on: {instant: timestamp}  # a moment: needs `rebase:`"
+            "      render:\n"
+            "        # dates: nanoseconds_from_start counts from the start of the data,"
+            " which names no start date; with `rebase:` a date can also be timestamp,"
         ) in text
         assert _stream(emit, config) == 0
         after = _last_after(capsys.readouterr().out, "invoice")
         assert after["due_on"] == 22 * DAY
+
+        config = tmp_path / "dimensional.yaml"
+        text = _init(emit, "dimensional", config)
+        assert "as: nanoseconds_from_start}}}  # When it is due." in text
+        out = _export(emit, config, tmp_path / "out.duckdb")
+        assert _rows(out, "SELECT due_on FROM fact_invoice") == [(22 * DAY,)]
 
 
 def _stream(emit: Path, config: Path) -> int:
@@ -233,11 +259,6 @@ def _last_after(output: str, entity: str) -> dict[str, object]:
     return after
 
 
-_RAW = "so it ships as raw nanoseconds since the tape began"
-_TIMESTAMP = {"instant": "timestamp"}
-_QUEUE = {"kind": "engine__queue", "property": "waiters"}
-
-
 def _undated(dest: Path) -> Path:
     """The marked twin over an emit that names no start date."""
     emit = write_marked_times_emit(dest)
@@ -245,343 +266,6 @@ def _undated(dest: Path) -> Path:
     del sidecar["runtime"]
     (emit / "base.json").write_text(json.dumps(sidecar), encoding="utf-8")
     return emit
-
-
-def _instant_notices(err: str) -> list[str]:
-    """The raw-instant notice lines of a run's stderr, `notice: ` cut."""
-    return [
-        line.removeprefix("notice: ")
-        for line in err.splitlines()
-        if _RAW in line or "its changes entries are raw nanoseconds" in line
-    ]
-
-
-def _source(tables: list[dict[str, object]], **events: object) -> dict[str, object]:
-    """A source config over `tables`, with a log when `events` is given."""
-    section: dict[str, object] = {"tables": tables, **events}
-    return {"title": "T", "mode": "source", "source": section}
-
-
-def _warehouse(
-    grain: dict[str, object], columns: list[dict[str, object]], **table: object
-) -> dict[str, object]:
-    """A dimensional config of one table `facts`, its key `id`."""
-    decl: dict[str, object] = {
-        "name": "facts",
-        "role": "fact",
-        "source": grain,
-        "key": ["id"],
-        "columns": [{"name": "id", "from": "record_id"}, *columns],
-        **table,
-    }
-    return {
-        "title": "T",
-        "mode": "dimensional",
-        "dimensional": {"tables": [decl]},
-    }
-
-
-class TestNotice:
-    @pytest.fixture
-    def run(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Run:
-        """Export or stream a config over an emit; its raw-instant notices."""
-
-        def _run(emit: Path, config: dict[str, object]) -> list[str]:
-            path = tmp_path / "config.yaml"
-            path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
-            capsys.readouterr()
-            if "streams" in config:
-                assert _stream(emit, path) == 0
-            else:
-                out = tmp_path / "out.duckdb"
-                out.unlink(missing_ok=True)
-                _export(emit, path, out)
-            return _instant_notices(capsys.readouterr().err)
-
-        return _run
-
-    def test_one_line_for_a_table_and_the_log(
-        self, marked: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """Every marked instant once, never a length or the unmarked `grace`;
-        a property of the log says so, one the log does not audit does not."""
-        _export_raw(marked, tmp_path)
-
-        notices = _instant_notices(capsys.readouterr().err)
-        assert [line.split(" is an instant")[0] for line in notices] == [
-            "table 'invoices' column 'issued_on': prop__issued_on",
-            "table 'invoices' column 'due_on': prop__due_on",
-            "table 'plans' column 'opened_on': prop__opened_on",
-            "table 'plans' column 'renews_on': prop__renews_on",
-            "table 'waits' column 'enqueued_at': elem__enqueued_at",
-        ]
-        assert notices[1] == (
-            "table 'invoices' column 'due_on': prop__due_on is an instant and no"
-            f" render elects it, {_RAW}, in the changes entries of events"
-            " 'versions' too; add render: {prop__due_on: {instant: timestamp}} to"
-            " table 'invoices'"
-        )
-        assert "changes entries" not in notices[2]
-        assert notices[4].endswith(
-            "in the changes entries of events 'versions' too; add render:"
-            " {elem__enqueued_at: {instant: timestamp}} to table 'waits'"
-        )
-
-    def test_a_log_alone_names_the_source(self, marked: Path, run: Run) -> None:
-        """No table publishes the property: the log's own line."""
-        notices = run(marked, _source([_RAW_TABLES[1]], events=_RAW_LOG))
-
-        assert (
-            "events 'versions', events source #1 (kind 'invoice'): property"
-            " 'due_on' is an instant and no render elects it, so its changes"
-            " entries are raw nanoseconds since the tape began; add render:"
-            " {due_on: {instant: timestamp}} to the source"
-        ) in notices
-
-    def test_two_tables_of_a_kind_share_a_line(self, marked: Path, run: Run) -> None:
-        """The column is named as the author renamed it, and a table that
-        renders the instant is not named."""
-        columns = ["prop__due_on"]
-        tables: list[dict[str, object]] = [
-            {"name": "bills", "kind": "invoice", "columns": columns},
-            {
-                "name": "dues",
-                "kind": "invoice",
-                "columns": columns,
-                "rename": {"prop__due_on": "pay_by"},
-            },
-            {
-                "name": "dated",
-                "kind": "invoice",
-                "columns": columns,
-                "render": {"prop__due_on": _TIMESTAMP},
-            },
-        ]
-
-        assert run(marked, _source(tables)) == [
-            "table 'bills' column 'due_on' and table 'dues' column 'pay_by':"
-            f" prop__due_on is an instant and no render elects it, {_RAW}; add"
-            " render: {prop__due_on: {instant: timestamp}} to table 'bills' and"
-            " 'dues'"
-        ]
-
-    def test_the_named_setting_silences_table_and_log(
-        self, marked: Path, run: Run
-    ) -> None:
-        table = {
-            **_RAW_TABLES[0],
-            "render": {"prop__issued_on": _TIMESTAMP, "prop__due_on": _TIMESTAMP},
-        }
-        log: dict[str, object] = {"name": "log", "sources": [{"kind": "invoice"}]}
-        assert run(marked, _source([table], events=log)) == []
-
-    @pytest.mark.parametrize("mode", ["source", "dimensional"])
-    def test_a_window_says_it_once(
-        self,
-        marked: Path,
-        tmp_path: Path,
-        capsys: pytest.CaptureFixture[str],
-        mode: str,
-    ) -> None:
-        """A window compiles the config at both of its ends."""
-        config = (
-            _source([_RAW_TABLES[0]])
-            if mode == "source"
-            else _warehouse(
-                {"grain": "records", "kind": "invoice"},
-                [
-                    {"name": "issued_on", "from": "prop__issued_on"},
-                    {"name": "due_on", "from": "prop__due_on"},
-                ],
-            )
-        )
-        path = tmp_path / "config.yaml"
-        path.write_text(
-            yaml.safe_dump({**config, "incremental": {"period": "day"}}),
-            encoding="utf-8",
-        )
-        out = str(tmp_path / "out.duckdb")
-        assert (
-            main(["export", "--fmt", "duckdb", "--next", str(marked), str(path), out])
-            == 0
-        )
-
-        notices = _instant_notices(capsys.readouterr().err)
-        assert [line.split("'")[3] for line in notices] == ["issued_on", "due_on"]
-
-    @pytest.mark.parametrize("mode", ["from", "correlation"])
-    def test_a_warehouse_column_names_its_rendering(
-        self, marked: Path, run: Run, mode: str
-    ) -> None:
-        grain: dict[str, object] = {"grain": "records", "kind": "invoice"}
-        raw = _warehouse(
-            grain,
-            [
-                {"name": "payable_by", mode: "prop__due_on"},
-                {"name": "terms", "from": "prop__terms"},
-            ],
-        )
-        assert run(marked, raw) == [
-            "table 'facts' column 'payable_by': prop__due_on is an instant and no"
-            f" rendering elects it, {_RAW}; write derived: {{timestamp: {{source:"
-            f" prop__due_on}}}} in place of {mode}: prop__due_on"
-        ]
-        rendered = {"timestamp": {"source": "prop__due_on"}}
-        column: dict[str, object] = {"name": "payable_by", "derived": rendered}
-        assert run(marked, _warehouse(grain, [column])) == []
-
-    @pytest.mark.parametrize(
-        ("column", "source"),
-        [
-            ({"from": "value"}, "prop__due_on"),
-            ({"lookup": {"property": "issued_on"}}, "prop__issued_on"),
-        ],
-    )
-    def test_a_column_no_rendering_takes_names_the_table_that_shows_it(
-        self, marked: Path, run: Run, column: dict[str, object], source: str
-    ) -> None:
-        """A history grain's `value` and a looked-up property."""
-        grain: dict[str, object] = {
-            "grain": "history_point",
-            "kind": "invoice",
-            "property": "due_on",
-        }
-        assert run(marked, _warehouse(grain, [{"name": "shown", **column}])) == [
-            f"table 'facts' column 'shown': {source} is an instant and no"
-            f" rendering elects it, {_RAW}; leave it out here, where no rendering"
-            " takes it, and show it in a table at grain records of kind 'invoice',"
-            f" with derived: {{timestamp: {{source: {source}}}}}"
-        ]
-
-    def test_a_history_of_an_unknown_kind_is_refused_as_before(
-        self, marked: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """Looking for the mark leaves the compile's own refusal to speak."""
-        grain: dict[str, object] = {
-            "grain": "history_point",
-            "kind": "nosuch",
-            "property": "x",
-        }
-        path = tmp_path / "config.yaml"
-        path.write_text(
-            yaml.safe_dump(_warehouse(grain, [{"name": "v", "from": "value"}])),
-            encoding="utf-8",
-        )
-        out = str(tmp_path / "out.duckdb")
-        assert main(["export", "--fmt", "duckdb", str(marked), str(path), out]) == 1
-        assert (
-            "history value of 'x': source table 'records__nosuch' not found in sidecar"
-        ) in capsys.readouterr().err
-
-    def test_a_warehouse_membership_field_names_the_source_mode(
-        self, marked: Path, run: Run
-    ) -> None:
-        grain: dict[str, object] = {"grain": "membership", **_QUEUE}
-        columns: list[dict[str, object]] = [
-            {"name": "enqueued_at", "from": "elem__enqueued_at"},
-            {"name": "delay", "from": "elem__acquired_delay"},
-        ]
-        assert run(marked, _warehouse(grain, columns)) == [
-            "table 'facts' column 'enqueued_at': elem__enqueued_at is an instant"
-            f" and no rendering elects it, {_RAW}; leave it out here, since a"
-            " warehouse renders no field of a membership; a source table of"
-            " engine__queue.waiters does, with render: {elem__enqueued_at:"
-            " {instant: timestamp}}"
-        ]
-
-    def test_a_stream_names_its_property_and_field(
-        self, marked: Path, run: Run
-    ) -> None:
-        """Once each, though a stream resolves its config twice; `due_on` is
-        rendered and `terms` a length."""
-        kinds: dict[str, object] = {
-            "content": "state-changes",
-            "streams": [
-                {
-                    "name": "bills",
-                    "kind": "invoice",
-                    "properties": ["issued_on", "due_on", "terms"],
-                    "render": {"due_on": _TIMESTAMP},
-                }
-            ],
-        }
-        assert run(marked, kinds) == [
-            "stream 'bills': property 'issued_on' is an instant and no render"
-            f" elects it, {_RAW}; add render: {{issued_on: {{instant: timestamp}}}}"
-            " to the stream"
-        ]
-        waits: dict[str, object] = {
-            "content": "membership-events",
-            "streams": [
-                {"name": "waits", "membership": _QUEUE, "fields": ["enqueued_at"]}
-            ],
-        }
-        assert run(marked, waits) == [
-            "stream 'waits': field 'enqueued_at' is an instant and no render"
-            f" elects it, {_RAW}; add render: {{enqueued_at: {{instant:"
-            " timestamp}} to the stream"
-        ]
-
-    def test_without_a_start_date_the_notice_names_rebase(
-        self, tmp_path: Path, run: Run
-    ) -> None:
-        """An unrendered column needs both settings, a rendered one the start
-        date alone; with both there is none."""
-        emit = _undated(tmp_path / "undated")
-        rebase = "add rebase: {base_date: <YYYY-MM-DD>, timezone: <zone>}"
-        config = _warehouse(
-            {"grain": "records", "kind": "invoice"},
-            [
-                {"name": "issued_on", "from": "prop__issued_on"},
-                {
-                    "name": "due_on",
-                    "derived": {"timestamp": {"source": "prop__due_on"}},
-                },
-            ],
-        )
-        assert run(emit, config) == [
-            "table 'facts' column 'issued_on': prop__issued_on is an instant and no"
-            f" rendering elects it and this data names no start date, {_RAW};"
-            f" {rebase} and write derived: {{timestamp: {{source:"
-            " prop__issued_on}} in place of from: prop__issued_on",
-            "table 'facts' column 'due_on': prop__due_on is an instant and this"
-            f" data names no start date, {_RAW}; {rebase}",
-        ]
-        dated = {**config, "rebase": {"base_date": "2024-01-01", "timezone": "UTC"}}
-        assert [line.split("'")[3] for line in run(emit, dated)] == ["issued_on"]
-
-        stream: dict[str, object] = {
-            "content": "state-changes",
-            "streams": [{"name": "bills", "kind": "invoice", "properties": ["due_on"]}],
-        }
-        assert run(emit, stream) == [
-            "stream 'bills': property 'due_on' is an instant and no render elects"
-            f" it and this data names no start date, {_RAW}; {rebase} and add"
-            " render: {due_on: {instant: timestamp}} to the stream"
-        ]
-
-    def test_base_sends_none(self, marked: Path, run: Run) -> None:
-        """Base ships the raw layer on purpose; its README words the column."""
-        assert run(marked, {"title": "T", "mode": "base"}) == []
-
-    def test_an_emit_without_marks_draws_none(
-        self,
-        unmarked: Path,
-        tmp_path: Path,
-        capsys: pytest.CaptureFixture[str],
-        run: Run,
-    ) -> None:
-        """The same raw columns in every mode, unmarked."""
-        _export_raw(unmarked, tmp_path)
-        assert "notice:" not in capsys.readouterr().err
-
-        column: dict[str, object] = {"name": "due_on", "from": "prop__due_on"}
-        grain: dict[str, object] = {"grain": "records", "kind": "invoice"}
-        assert run(unmarked, _warehouse(grain, [column])) == []
-        stream: dict[str, object] = {"name": "b", "kind": "invoice"}
-        stream["properties"] = ["due_on"]
-        streams = {"content": "state-changes", "streams": [stream]}
-        assert run(unmarked, streams) == []
 
 
 class TestCompanions:
@@ -606,10 +290,11 @@ class TestCompanions:
     def test_a_rendered_time_loses_the_mark_with_the_unit(
         self, marked: Path, tmp_path: Path
     ) -> None:
-        """The proposal with its lengths in days: neither file says nanoseconds
-        of a column that no longer holds them."""
+        """The proposal with its dates as timestamps and its lengths in days:
+        neither file says nanoseconds of a column that no longer holds them."""
         config = tmp_path / "source.yaml"
         text = _uncommented(_init(marked, "source", config), "days")
+        text = text.replace("instant: epoch_seconds", "instant: timestamp")
         config.write_text(text, encoding="utf-8")
         _export(marked, config, tmp_path / "out.duckdb")
 
@@ -624,7 +309,8 @@ class TestCompanions:
         self, marked: Path, unmarked: Path, tmp_path: Path
     ) -> None:
         """The twins' data files are equal byte for byte, and so are their
-        manifests but for the marks and the sidecar's digest."""
+        manifests but for the sidecar's digest and the lengths' marks: a date's
+        `time` comes with the format the config names, marked or not."""
         outs = {}
         for name, emit in (("marked", marked), ("unmarked", unmarked)):
             (tmp_path / name).mkdir()
@@ -639,12 +325,15 @@ class TestCompanions:
             name: json.loads((out / "source-manifest.json").read_text("utf-8"))
             for name, out in outs.items()
         }
-        found = {
-            (table["name"], column["name"]): column.pop("time")
-            for table in manifests["marked"]["tables"]
-            for column in table["columns"]
-            if "time" in column
-        }
+        found, elected = (
+            {
+                (table["name"], column["name"]): column.pop("time")
+                for table in manifests[name]["tables"]
+                for column in table["columns"]
+                if "time" in column
+            }
+            for name in ("marked", "unmarked")
+        )
         output = {
             "records__invoice": "invoices",
             "records__plan": "plans",
@@ -653,6 +342,9 @@ class TestCompanions:
         assert found == {
             (output[table], column.split("__", 1)[1]): mark
             for (table, column), mark in MARKS.items()
+        }
+        assert elected == {
+            place: mark for place, mark in found.items() if mark == "instant"
         }
         for manifest in manifests.values():
             del manifest["emit"]["sidecar_sha256"]
@@ -663,7 +355,7 @@ def test_a_corrupted_copy_keeps_the_marks(
     marked: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Under a new name and under a new type too. The retyped instant takes no
-    `instant` rendering, so neither `init` nor the notice proposes one, and the
+    `instant` rendering, so `init` proposes none, no export asks for one, and the
     proposal exports unedited."""
     drift = {
         "kind": "schema_drift",
@@ -691,8 +383,17 @@ def test_a_corrupted_copy_keeps_the_marks(
     assert "issued_on" not in text
     assert "# prop__days_to_pay: {duration: minutes}" in text
     _export(corrupted, config, tmp_path / "out.duckdb")
+
+    config.write_text(
+        yaml.safe_dump(
+            {"title": "T", "mode": "source"}
+            | {"source": {"tables": [{"name": "invoices", "kind": "invoice"}]}}
+        ),
+        encoding="utf-8",
+    )
     capsys.readouterr()
-    _export_raw(corrupted, tmp_path)
+    args = ["export", "--fmt", "duckdb", str(corrupted), str(config)]
+    assert main([*args, str(tmp_path / "raw.duckdb")]) == 1
     err = capsys.readouterr().err
-    assert "prop__due_on is an instant" in err
-    assert "issued_on is an instant" not in err
+    assert "column 'due_on'" in err
+    assert "issued_on" not in err

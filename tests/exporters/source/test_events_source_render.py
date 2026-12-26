@@ -48,7 +48,7 @@ from fabulexa_forge.errors import (
     SourceColumnUnresolved,
 )
 from fabulexa_forge.exporters.election import resolve_election
-from fabulexa_forge.exporters.raw_instants import RAW_NANOSECOND_INSTANT
+from fabulexa_forge.exporters.instant_formats import RAW_NANOSECOND_INSTANT
 from fabulexa_forge.exporters.source.engine import export_source
 from fabulexa_forge.exporters.source.events import build_event_log_sql
 from fabulexa_forge.exporters.source.plan import build_source_plan

@@ -646,6 +646,13 @@ class StreamPropertyNotAddressable(ExportError):
     declare it in identity, not properties"`."""
 
 
+class InstantFormatMissing(ExportError):
+    """A config ships columns the sidecar marks moments (`time: instant`) and
+    names no format for them. The message lists every such column with the
+    setting to add (docs/architecture/date-formats.md). Raised as the config is
+    checked against the emit, before any row is read or written."""
+
+
 class SupplementFileMissing(ConfigError):
     """A supplement's resolved `file` does not exist or is not a regular file,
     or the config has no directory to resolve it against."""

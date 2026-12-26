@@ -62,19 +62,22 @@ nothing electing how, is refused (`InstantFormatMissing`):
 
 | Where | Refused | The line it names |
 |---|---|---|
-| a source table | a marked `prop__<p>` or `elem__<f>` with no `render` entry | `add render: {prop__due_on: {instant: epoch_seconds}} to table 'invoices'` |
-| the event log | a marked property a source audits, rendered neither by the source nor by a table | the same, on the source or on the tables that publish it |
-| a warehouse column | `from`, `correlation` or `lookup` of a marked property; a history grain's `value` of one; a membership's marked field | `write derived: {timestamp: {source: prop__due_on}} in place of from: prop__due_on` |
-| a stream | a marked property or field with no `render` entry | `add render: {due_on: {instant: timestamp}} to the stream` |
-| base | a marked column the config itself renames or describes, with no `render` entry | `add {table: records__invoice, render: {prop__due_on: {instant: timestamp}}} to base.render` |
+| a source table | a marked `prop__<p>` or `elem__<f>` with no `render` entry | `add prop__due_on: {instant: epoch_seconds} to the render of table 'invoices'` |
+| the event log | a marked property a source audits, rendered neither by the source nor by a table | the same, on the tables that publish it, else `add due_on: … to the render of events source #1 (kind 'invoice')` |
+| a warehouse column | `from`, `correlation` or `lookup` of a marked property; a history grain's `value` of one; a membership's marked field | `write derived: {timestamp: {source: prop__due_on}} in place of from: prop__due_on`; for a lookup, `add as: timestamp to its lookup` |
+| a stream | a marked property or field with no `render` entry | `add due_on: {instant: timestamp} to the render of stream 'invoices'` |
+| base | a marked column the config itself renames or describes, with no `render` entry | `add prop__due_on: {instant: timestamp} to the render of records__invoice under base.render` |
 
 - **When:** as the config is checked against the data, before a row is read or written, and
   at the opening of a playback head.
-- **All at once:** one refusal lists every such column of the config, each with its line.
+- **All at once:** one refusal lists every such column of the config, each with its line, and
+  comes before the config's other business rules. Where a property has a format in another
+  table or in the log's source, the line names that one: a log takes one rendering per property.
 - **`derived: {timestamp: {source: …}}` names its format:** `timestamp` is in the key, and
   `as` replaces it.
 - **A missing start date** is refused only where a named format needs one. The refusal names
-  `rebase:` and, for a marked column, `nanoseconds_from_start`.
+  `rebase:`; where a marked column's `derived: timestamp` would fall back to the raw integer,
+  it names `nanoseconds_from_start` too.
 - **Data without marks:** nothing is refused that was not. A column with `unit: ns` and no
   `time` may hold a length, so nothing asks its format. The notice
   `instant-written-as-nanoseconds` stays for the one date such data declares, an audited

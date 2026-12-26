@@ -17,7 +17,7 @@ import re
 from datetime import datetime
 from typing import TYPE_CHECKING, Final, Literal
 
-from fabulexa_forge.anchor import render_ts
+from fabulexa_forge.anchor import is_epoch, render_ts
 from fabulexa_forge.exporters.date_dimension import DATE_DIMENSION_TABLE_NAME
 from fabulexa_forge.exporters.reserved_names import RESERVED_TABLE_NAMES
 
@@ -208,6 +208,11 @@ _LISTS = (
 )
 _RAW_TIMES = (
     "A time given as a whole number counts nanoseconds from the start of the data."
+)
+
+_RAW_TIMES_BESIDE_EPOCH = (
+    "A time given as a whole number counts nanoseconds from the start of the data,"
+    " unless its column says that it counts from 1970."
 )
 
 # ---------------------------------------------------------------------------
@@ -433,6 +438,7 @@ def _closing_notes(
     windowed: WindowedArtifactState | None,
     lists: bool,
     raw_times: bool,
+    epoch_times: bool,
 ) -> list[str]:
     """The notes that close the section, in the README's order."""
     notes: list[str] = []
@@ -441,7 +447,7 @@ def _closing_notes(
     if lists:
         notes.append(_LISTS)
     if raw_times:
-        notes.append(_RAW_TIMES)
+        notes.append(_RAW_TIMES_BESIDE_EPOCH if epoch_times else _RAW_TIMES)
     return notes
 
 
@@ -477,7 +483,12 @@ def how_to_read(
     paragraphs.extend(
         _form_paragraph(form, tables, windowed) for form in _present_forms(tables)
     )
-    paragraphs.extend(_closing_notes(fmt, windowed, lists, raw_times))
+    epoch_times = any(
+        is_epoch(render)
+        for table in tables
+        for render in table.counted_instants.values()
+    )
+    paragraphs.extend(_closing_notes(fmt, windowed, lists, raw_times, epoch_times))
     return "\n\n".join(paragraphs)
 
 

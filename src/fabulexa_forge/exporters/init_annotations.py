@@ -18,12 +18,13 @@ block), never a placeholder.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, get_args
 
 import yaml
 
 from fabulexa_forge._sql import is_integer_type
-from fabulexa_forge.exporters.raw_instants import is_marked_instant
+from fabulexa_forge.anchor import RAW_COUNT, TemporalRender
+from fabulexa_forge.exporters.instant_formats import is_marked_instant
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -46,10 +47,24 @@ LENGTH_NOTE: Final[str] = (
     " is a whole number of; if none is, leave it in nanoseconds"
 )
 
-#: What `init` says beside a stream's instant when the emit names no start date.
-_UNDATED_NOTE: Final[str] = (
-    "a moment: needs `rebase:`, since this data names no start date"
-)
+
+def formats_note(proposed: TemporalRender) -> str:
+    """What `init` says of the date formats beside its proposal.
+
+    Args:
+        proposed: The format the proposal names.
+
+    Returns:
+        The comment's text: the other formats, and, beside the raw count, what
+        it counts and what the others need.
+    """
+    others = ", ".join(form for form in get_args(TemporalRender) if form != proposed)
+    if proposed == RAW_COUNT:
+        return (
+            f"dates: {RAW_COUNT} counts from the start of the data, which names no"
+            f" start date; with `rebase:` a date can also be {others}"
+        )
+    return f"dates: the format can also be {others}"
 
 
 def is_marked_length(column: "ColumnSpec") -> bool:
@@ -58,19 +73,20 @@ def is_marked_length(column: "ColumnSpec") -> bool:
 
 
 def render_lines(
-    entries: "Sequence[tuple[str, ColumnSpec]]", indent: str, dated: bool
+    entries: "Sequence[tuple[str, ColumnSpec]]", indent: str, form: TemporalRender
 ) -> list[str]:
     """The proposed `render:` of a source table or a stream.
 
-    A marked instant is elected `{instant: timestamp}`; a marked length is
-    offered commented (`LENGTH_NOTE`). A column without a mark gets no line:
-    nothing says what it holds.
+    A marked instant is elected in `form`, under one comment that names the other
+    formats (`formats_note`); a marked length is offered commented
+    (`LENGTH_NOTE`). A column without a mark gets no line: nothing says what it
+    holds.
 
     Args:
         entries: (render key, column) pairs, in proposal order.
         indent: The `render:` key's indent, spaces only.
-        dated: Whether the emit names the wall-clock start an instant is
-            rendered from; without one the instants are commented too.
+        form: The mode's format for a marked instant; the raw count where the
+            emit names no start date to render another from.
 
     Returns:
         `render:` and one line per marked column, every line commented when no
@@ -80,19 +96,13 @@ def render_lines(
     active = False
     for key, column in entries:
         if is_marked_instant(column):
-            line = f"{indent}  {key}: {{instant: timestamp}}"
-            if dated:
-                active = True
-                lines.append(line)
-                continue
-            line += f"  # {_UNDATED_NOTE}"
+            active = True
+            lines.append(f"{indent}  {key}: {{instant: {form}}}")
         elif is_marked_length(column):
             line = f"{indent}  {key}: {{duration: minutes}}  # {LENGTH_NOTE}"
-        else:
-            continue
-        lines += comment_out([line], f"{indent}  ")
+            lines += comment_out([line], f"{indent}  ")
     if active:
-        return [f"{indent}render:", *lines]
+        return [f"{indent}render:", f"{indent}  # {formats_note(form)}", *lines]
     return [f"{indent}# render:", *lines] if lines else []
 
 

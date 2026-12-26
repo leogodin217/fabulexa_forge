@@ -119,6 +119,7 @@ def plain_table_report(
         references={},
         window_bounds={},
         computed_docs={},
+        counted_instants={},
     )
 
 
@@ -420,6 +421,7 @@ def documented_actor_table_report(
         references={},
         window_bounds={},
         computed_docs={},
+        counted_instants={},
     )
 
 
@@ -497,6 +499,7 @@ def event_log_table_report(
         references={},
         window_bounds={},
         computed_docs={},
+        counted_instants={},
     )
 
 
@@ -540,4 +543,5 @@ def value_mapped_table_report(
         references={},
         window_bounds={},
         computed_docs={},
+        counted_instants={},
     )

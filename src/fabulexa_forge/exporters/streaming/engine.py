@@ -55,7 +55,13 @@ from fabulexa_forge._sql import (
     render_wire_instant_expr,
     sql_literal,
 )
-from fabulexa_forge.anchor import anchor_temporal_expr, render_ts
+from fabulexa_forge.anchor import (
+    anchor_temporal_expr,
+    is_counted,
+    rebase_hint,
+    render_ts,
+    requires_anchor,
+)
 from fabulexa_forge.config.models import (
     DecimalElection,
     InstantElection,
@@ -120,6 +126,11 @@ from fabulexa_forge.exporters.election import (
     resolve_election,
     surface_type,
 )
+from fabulexa_forge.exporters.instant_formats import (
+    is_marked_instant,
+    refuse_missing_formats,
+    render_step,
+)
 from fabulexa_forge.exporters.json_keys import (
     JsonKeysRead,
     emit_unseen_json_keys,
@@ -134,10 +145,6 @@ from fabulexa_forge.exporters.partial_elections import (
     render_partial_expr,
     unpublishable_reason,
     unpublishable_sql,
-)
-from fabulexa_forge.exporters.raw_instants import (
-    is_marked_instant,
-    raw_instant_notice,
 )
 from fabulexa_forge.exporters.selection_spine import membership_event_semi_join
 from fabulexa_forge.exporters.slice_only import is_slice_only
@@ -509,7 +516,7 @@ def _check_stream_render_anchor(
     election posture) — a stream with a `created_sim_time` field, or a render
     map carrying an `instant` entry, refuses at the eager pass with no
     resolved anchor, before any fold materializes. A config with neither
-    requires no anchor.
+    requires no anchor, nor does either under the raw count.
 
     Args:
         config: The validated streaming configuration.
@@ -523,41 +530,43 @@ def _check_stream_render_anchor(
         return
     for stream in config.streams:
         if isinstance(stream, KindStream) and stream.created_sim_time is not None:
+            created = column_elections(stream)[CREATED_COLUMN]
+            assert isinstance(created, str), "the creation instant's form is bare"
+            if not requires_anchor(created):
+                continue
             raise TemporalRenderRequiresAnchor(
                 f"created_sim_time on stream '{stream.name}': a wall-clock"
                 " creation instant requires a resolved anchor; this emit"
                 " declares no runtime calendar and none was supplied"
+                f"{rebase_hint(created)}"
             )
     instant_entries = [
-        (stream.name, key)
+        (stream.name, key, election.instant)
         for stream in config.streams
         for key, election in (stream.render or {}).items()
-        if isinstance(election, InstantElection)
+        if isinstance(election, InstantElection) and requires_anchor(election.instant)
     ]
     if instant_entries:
-        name, key = instant_entries[0]
+        name, key, render = instant_entries[0]
         raise TemporalRenderRequiresAnchor(
             f"render key '{key}' on stream '{name}': temporal rendering"
             " requires a resolved anchor; this emit declares no runtime"
-            " calendar and none was supplied"
+            f" calendar and none was supplied{rebase_hint(render)}"
         )
 
 
-def _notify_raw_instants(
-    sidecar: "Sidecar",
-    stream: "KindStream | MembershipStream",
-    anchor: "EffectiveAnchor | None",
-    notice_sink: "NoticeSink",
-) -> None:
-    """One `instant-written-as-nanoseconds` notice per property or field the
-    sidecar marks an instant and the stream's `render` leaves out.
+def _unformatted_instants(
+    sidecar: "Sidecar", stream: "KindStream | MembershipStream"
+) -> list[str]:
+    """The refusal's lines for one stream: a property or field the sidecar marks
+    an instant and the stream's `render` leaves out.
 
     Args:
         sidecar: The open emit's sidecar view.
         stream: The stream as resolved over this bundle.
-        anchor: The resolved effective anchor, or None: with none the remedy
-            names `rebase` too, since the `instant` entry alone is refused.
-        notice_sink: Receiver for the notices.
+
+    Returns:
+        One line per such name, after-image order.
     """
     if isinstance(stream, KindStream):
         noun, prefix, names = "property", "prop__", stream.properties
@@ -567,17 +576,12 @@ def _notify_raw_instants(
         membership = stream.membership
         columns = sidecar.membership_table(membership.kind, membership.property).columns
     marked = {column.name for column in columns if is_marked_instant(column)}
-    for name in names:
-        if f"{prefix}{name}" in marked and name not in (stream.render or {}):
-            notice_sink(
-                raw_instant_notice(
-                    f"stream '{stream.name}'",
-                    f"{noun} '{name}'",
-                    "no render elects it",
-                    f"add render: {{{name}: {{instant: timestamp}}}} to the stream",
-                    dated=anchor is not None,
-                )
-            )
+    return [
+        f"stream '{stream.name}' {noun} '{name}': "
+        + render_step(name, "timestamp", f"stream '{stream.name}'")
+        for name in names
+        if f"{prefix}{name}" in marked and name not in (stream.render or {})
+    ]
 
 
 def _listed(names: "tuple[str, ...] | None") -> "list[str] | None":
@@ -1886,8 +1890,8 @@ def resolve_streams(
     every stream resolves its row selection
     (`resolve_stream_selection`, the `StreamWhere*` gates, the shared value
     check (`PredicateValue*` errors)) to its spine's SQL, reading
-    no rows, and reports each marked instant it sends as nanoseconds
-    (`_notify_raw_instants`). Then resolves the election
+    no rows. Then refuses every marked instant a stream sends without a format,
+    all streams' at once (`_unformatted_instants`), resolves the election
     and runs the identity-projection gates over every published surface
     (`resolve_stream_identities`), the naming gates
     (`_validate_stream_naming`), and the kind-vocabulary gates
@@ -1900,8 +1904,8 @@ def resolve_streams(
             published-instant gate (`_check_stream_render_anchor`) and the
             session-zone pin's; None leaves the session's zone. The same
             anchor the resolved streams are later iterated under.
-        notice_sink: The caller-supplied sink the absent-column and
-            raw-instant notices flow through.
+        notice_sink: The caller-supplied sink the absent-column notices flow
+            through.
 
     Returns:
         The StreamResolution the pass resolves.
@@ -1935,12 +1939,15 @@ def resolve_streams(
             equals a different kind's rendered name.
         TemporalRenderRequiresAnchor: No anchor resolved, and a stream sets
             `created_sim_time` or declares an `instant` render entry.
+        InstantFormatMissing: A stream publishes a property or field the
+            sidecar marks an instant with no `render` entry.
     """
     if anchor is not None:
         pin_session_timezone(emit, anchor)
     sidecar = emit.sidecar
     fork_path = require_single_branch(sidecar)
     _check_stream_render_anchor(config, anchor)
+    unformatted: list[str] = []
     streams: list[KindStream | MembershipStream] = []
     selection_by_stream: dict[str, StreamSelection | None] = {}
     for stream in config.streams:
@@ -1951,7 +1958,8 @@ def resolve_streams(
         selection_by_stream[stream.name] = resolve_stream_selection(
             sidecar, fork_path, stream, notice_sink
         )
-        _notify_raw_instants(sidecar, streams[-1], anchor, notice_sink)
+        unformatted += _unformatted_instants(sidecar, streams[-1])
+    refuse_missing_formats(unformatted, dated=anchor is not None)
     election = resolve_election(sidecar, config.keys)
     identity_by_stream = resolve_stream_identities(sidecar, election, config)
     _validate_stream_naming(sidecar, streams, identity_by_stream, election)
@@ -2103,23 +2111,26 @@ def _stream_order_by_sql(
     return ", ".join(terms)
 
 
-def _instant_text_sql(
-    anchor: "EffectiveAnchor", ns_expr: str, render: "TemporalRender"
+def _instant_wire_sql(
+    anchor: "EffectiveAnchor | None", ns_expr: str, render: "TemporalRender"
 ) -> str:
-    """A sim-instant's wire text in its elected rendering, as `ts` prints it.
+    """A sim-instant's wire value in its elected rendering: its text as `ts`
+    prints it, or a counted rendering's whole number.
 
     The sim-time is floored to the microsecond first, as `render_ts` does: the
     temporal renderer's own division cuts toward zero, a microsecond later for
     an instant before the anchor.
 
     Args:
-        anchor: The resolved effective anchor.
+        anchor: The resolved effective anchor; None only for the raw count.
         ns_expr: The sim-time (ns) expression, integer or its text.
         render: The elected rendering.
 
     Returns:
-        A VARCHAR SQL expression.
+        A VARCHAR SQL expression; a BIGINT one for a counted rendering.
     """
+    if is_counted(render):
+        return anchor_temporal_expr(anchor, ns_expr, render)
     ns = f"CAST({ns_expr} AS BIGINT)"
     floored = f"({ns} - (({ns} % 1000) + 1000) % 1000)"
     return render_wire_instant_expr(
@@ -2136,9 +2147,9 @@ class _RenderSeam:
     """The declaring stream's name, for guard attribution."""
     anchor: "EffectiveAnchor | None"
     """The resolved effective anchor — never None when `elections` carries an
-    `instant` entry or a bare rendering (`_check_stream_render_anchor`'s
-    guarantee), save in a seam that only counts companions and renders
-    nothing (`_kind_text_sites`)."""
+    `instant` entry or a bare rendering that reads one
+    (`_check_stream_render_anchor`'s guarantee), save in a seam that only counts
+    companions and renders nothing (`_kind_text_sites`)."""
     elections: "Mapping[str, StreamRenderElection | TemporalRender]"
     """The stream's elections by fold column (`column_elections`)."""
     wires: "Mapping[str, WireType]"
@@ -2371,8 +2382,7 @@ def _render_column_sql(seam: _RenderSeam, column: str) -> str:
     if election is None:
         return typed_cell_sql(qualified, seam.wires.get(column, STRING_WIRE))
     if isinstance(election, str):
-        assert seam.anchor is not None, "validated: a creation instant has an anchor"
-        return _instant_text_sql(seam.anchor, qualified, election)
+        return _instant_wire_sql(seam.anchor, qualified, election)
     if isinstance(election, DecimalElection):
         precision, scale = election.decimal
         return render_decimal_expr(
@@ -2394,8 +2404,7 @@ def _render_column_sql(seam: _RenderSeam, column: str) -> str:
             column,
         )
     if isinstance(election, InstantElection):
-        assert seam.anchor is not None, "validated: instant election has an anchor"
-        return _instant_text_sql(
+        return _instant_wire_sql(
             seam.anchor, read_history_value(qualified, "BIGINT").expr, election.instant
         )
     return render_json_keys_expr(

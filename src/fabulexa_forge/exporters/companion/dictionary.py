@@ -30,7 +30,9 @@ integer into a DATE/TIMESTAMPTZ value the unit no longer describes; every
 other declared unit rides its rendering (decimal, json_keys' `round`,
 cast-back) unchanged, since none of those change *what* the value counts. The
 sidecar's `time` mark says what those nanoseconds measure, so it goes where the
-unit "ns" goes and stops where it stops. A
+unit "ns" goes and stops where it stops. A column that carries a moment as a
+whole number by election (`TableReport.counted_instants`) has the unit the
+number counts, whatever its source says. A
 column under a `duration` election (`ColumnProvenance.partial`) has the
 elected unit in place of the source's. Neither it nor a column under a
 `bool_parse` election has declared values: the source's are nanoseconds, or the
@@ -80,6 +82,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING, Literal
 
+from fabulexa_forge.anchor import EPOCH_UNITS, is_epoch
 from fabulexa_forge.config.models import DurationElection
 from fabulexa_forge.exporters.date_dimension import is_calendar_key
 from fabulexa_forge.reader.documentation import (
@@ -424,7 +427,36 @@ def _ns_unit_survives(unit: str | None, output_type: str) -> bool:
 def resolve_column_doc(
     doc: "Documentation", table: "TableReport", column_name: str, output_type: str
 ) -> "ColumnDoc | None":
-    """One output column's resolved documentation.
+    """One output column's resolved documentation, a counted instant's included.
+
+    Args:
+        doc: The emit's documentation view.
+        table: The output table report.
+        column_name: The output column name (post-rename).
+        output_type: The column's materialized DuckDB type text.
+
+    Returns:
+        `_resolve_value_doc`'s answer; on a column that carries a moment as a
+        whole number by election (`TableReport.counted_instants`), its
+        description beside the unit the number counts and `time: instant`,
+        whatever the source says: `ns` for the raw count, the epoch unit's
+        name for epoch time.
+    """
+    column_doc = _resolve_value_doc(doc, table, column_name, output_type)
+    render = table.counted_instants.get(column_name)
+    if render is None:
+        return column_doc
+    return replace(
+        column_doc or ColumnDoc(description=None, unit=None, origin="forge"),
+        unit=EPOCH_UNITS.get(render, "ns"),
+        time="instant",
+    )
+
+
+def _resolve_value_doc(
+    doc: "Documentation", table: "TableReport", column_name: str, output_type: str
+) -> "ColumnDoc | None":
+    """One output column's documentation, before a counted instant's unit.
 
     Args:
         doc: The emit's documentation view.
@@ -506,6 +538,11 @@ def resolve_column_doc(
     return replace(column_doc, description=override, origin="author")
 
 
+def is_epoch_doc(column_doc: "ColumnDoc") -> bool:
+    """Whether a resolved doc is that of a column in epoch time."""
+    return column_doc.time == "instant" and column_doc.unit != "ns"
+
+
 def is_raw_time(
     doc: "Documentation", table: "TableReport", column_name: str, output_type: str
 ) -> bool:
@@ -521,11 +558,14 @@ def is_raw_time(
         output_type: The column's materialized DuckDB type text.
 
     Returns:
-        True for an integer column that bounds the table's rows, carries a
-        structural instant (an interval's end included) or carries a property
-        marked an instant as its nanoseconds; False for every
+        False for epoch time, which counts from 1970, and True for the raw
+        count, both by election; else True for an integer column that bounds the table's
+        rows, carries a structural instant (an interval's end included) or carries a
+        property marked an instant as its nanoseconds; False for every
         other column, a calendar key (`yyyymmdd`) among them.
     """
+    if column_name in table.counted_instants:
+        return not is_epoch(table.counted_instants[column_name])
     if output_type.upper() not in _INTEGER_DUCKDB_TYPES:
         return False
     if column_name in (table.shape.start, table.shape.end):

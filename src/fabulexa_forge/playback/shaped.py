@@ -68,7 +68,10 @@ from fabulexa_forge.exporters.dimensional.engine import (
     build_query_specs,
     build_tape_query_specs,
 )
-from fabulexa_forge.exporters.dimensional.validation import resolve_table
+from fabulexa_forge.exporters.dimensional.validation import (
+    check_instant_formats,
+    resolve_table,
+)
 from fabulexa_forge.exporters.dimensional.windowing import window_delivery_class
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.horizon import WindowDelivery
@@ -440,10 +443,11 @@ def _open_dimensional(
 ) -> tuple[ShapedTableDecl, ...]:
     """Run the dimensional mode's full config validation and derive `tables()`.
 
-    Resolves every table declaration exactly as `build_query_specs`' full-export
-    loop does (`resolve_table`) — the same always-on business rules, in the
-    same declaration order, with no windowed-only gate — so any config
-    `ExportError` (including the reserved-name and slice_only-column-read
+    Refuses the marked instants the config ships without a format, all at once
+    (`check_instant_formats`), then resolves every table declaration exactly as
+    `build_query_specs`' full-export loop does (`resolve_table`) — the same always-on
+    business rules, in the same declaration order, with no windowed-only gate — so any
+    config `ExportError` (including the reserved-name and slice_only-column-read
     refusals, and the election gates) passes through unchanged. A table a
     marked bundle omits (its `key` loses a column) is left out of `tables()`,
     as `window()` and `state()` never deliver it. Each remaining decl's
@@ -470,6 +474,7 @@ def _open_dimensional(
         SidecarStructureError: A name is absent and the bundle's
             forge_corruption member is malformed.
     """
+    check_instant_formats(config.tables, sidecar, anchor)
     decls: list[ShapedTableDecl] = []
     for table_decl in config.tables:
         resolution = resolve_table(

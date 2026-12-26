@@ -863,6 +863,10 @@ INSTANT_DENOTED_TYPE: "dict[str, str]" = {
     "time": "TIME",
     "timestamp": "TIMESTAMP",
     "timestamptz": "TIMESTAMPTZ",
+    "epoch_seconds": "BIGINT",
+    "epoch_milliseconds": "BIGINT",
+    "epoch_microseconds": "BIGINT",
+    "nanoseconds_from_start": "BIGINT",
 }
 """An `instant` election's denoted DuckDB type per elected rendering — the
 same vocabulary `render_anchor_temporal_expr` dispatches on (`TemporalRender`)."""
@@ -973,14 +977,16 @@ def pinned_temporal_text_sql(
 
     Args:
         typed_expr: A DATE / TIME / TIMESTAMP / TIMESTAMPTZ-typed SQL
-            expression.
-        denoted_type: Which of the four `typed_expr` carries.
+            expression, or a BIGINT one under a counted rendering.
+        denoted_type: Which of the five `typed_expr` carries.
         zone: The anchor's IANA zone key — required (and used) only for
             `'TIMESTAMPTZ'`; `date_parse` never denotes it.
 
     Returns:
         A VARCHAR SQL expression, the pinned text form.
     """
+    if denoted_type == "BIGINT":
+        return f"CAST({typed_expr} AS VARCHAR)"
     if denoted_type == "DATE":
         return _pinned_date_text_sql(typed_expr)
     if denoted_type == "TIME":

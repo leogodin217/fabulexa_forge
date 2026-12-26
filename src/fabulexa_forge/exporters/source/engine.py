@@ -65,6 +65,7 @@ from fabulexa_forge.exporters.history_notice import (
     report_uncastable_history_values,
 )
 from fabulexa_forge.exporters.horizon import WindowDelivery
+from fabulexa_forge.exporters.instant_formats import counted_instants
 from fabulexa_forge.exporters.json_keys import (
     JsonKeysRead,
     emit_unseen_json_keys,
@@ -172,6 +173,7 @@ def _compile_table_spec(
         `kind_values` stays empty — neither table shape carries a
         kind-name-as-value column. `shape` is the unit's (`source_shape`).
     """
+    columns = dict(unit.columns)
     if isinstance(unit, SourceStateTablePlan):
         sql = build_state_render_sql(
             sidecar, fork_path, unit, anchor, cell_sites=cell_sites
@@ -190,6 +192,9 @@ def _compile_table_spec(
         author_descriptions=unit.author_descriptions,
         author_table_description=unit.description,
         references=references,
+        counted_instants=counted_instants(
+            (columns[source], election) for source, election in unit.render
+        ),
     )
 
 
@@ -262,6 +267,9 @@ def build_source_query_specs(
                 provenance=plan.events.provenance,
                 kind_values=plan.events.kind_values,
                 references=references[plan.events.name],
+                counted_instants=counted_instants(
+                    [("occurred_at", plan.events.render)]
+                ),
             )
         )
     return tuple(specs)

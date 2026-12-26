@@ -596,7 +596,7 @@ may elect for itself: its own `render`, keyed by audited bare name as its
 membership source), takes the typed forms a table's does, checked by the same
 rules with the same messages. It is how a log exported without its kind's
 tables reads as those tables would. A property with no election anywhere
-renders raw codec text: an instant is nanoseconds since the tape began. The
+renders raw codec text; for a column the sidecar marks an instant that is refused. The
 log applies each
 rendering authority to the folds' codec strings cast back to their declared
 source types, at the same site key election renders reference entries; the
@@ -629,26 +629,25 @@ asserts the raw form, as it always has, so a log may not elect what a table
 beside it shows raw. A table that leaves the property out (`columns`,
 `ignore`) is no party.
 
-**An instant left raw draws a notice.** When the sidecar declares a property an
-instant and no election renders it, the plan emits one
-`instant-written-as-nanoseconds` notice ([`notices.md`](notices.md)). A property
-the declared tables publish gets one line for all of them and the log together,
-whether or not there is a log: `table '<t>' column '<c>': prop__<p> is an instant
-and no render elects it, so it ships as raw nanoseconds since the tape began, in
-the changes entries of events '<log>' too; add render: {prop__<p>: {instant:
-timestamp}} to table '<t>'`. The tables must elect it, since a source's election
-beside a silent table is refused, and one setting then mends both. A property the log
-alone shows gets one per source: `events '<log>', events source #<n> (kind
-'<kind>'): property '<p>' is an instant and no render elects it, so its changes
-entries are raw nanoseconds since the tape began; add render: {<p>: {instant:
-timestamp}} to the source`. A membership's element field is named the same way, its
-kind as `<kind>.<property>` and its table key as `elem__<f>`. The sidecar declares an instant with `time: instant` on the column, or,
-in an emit older than that mark, only by `engine_written: lifecycle_entered` (a
-lifecycle's `prop__entered__<L>`, audited where a scenario tracks it; such an emit draws
-the log's line alone). A column with
-`unit: ns` and no `time` draws nothing: it may be a length of time. Nor does one marked
-`time: duration`. A marked column a corrupt run retyped is left out, since an `instant`
-election takes a BIGINT alone.
+**An instant without a format is refused.** When the sidecar marks a published or audited
+property `time: instant` and no election renders it, the plan refuses the config
+(`InstantFormatMissing`, [`date-formats.md`](date-formats.md) § The rule), every
+such property of every table and of the log in one message, before the agreement rule above is asked. A property the
+declared tables publish gets one line for all of them and the log together: `table '<t>'
+column '<c>', in the changes entries of events '<log>' too: add prop__<p>: {instant:
+epoch_seconds} to the render of table '<t>'`. The tables must elect it, since a source's
+election beside a silent table is refused, and one setting then mends both; where another
+table or a source has a format already, the line names that one. A property the log alone
+shows gets a line per source: `… to the render of events source #<n> (kind '<kind>')`. A
+membership's element field is named the same way, its kind as `<kind>.<property>` and its
+table key as `elem__<f>`.
+
+An emit older than the mark declares one instant, by `engine_written: lifecycle_entered` (a
+lifecycle's `prop__entered__<L>`, audited where a scenario tracks it): left raw in a log it
+draws an `instant-written-as-nanoseconds` notice ([`notices.md`](notices.md)) and nothing is
+refused. A column with `unit: ns` and no `time` is never asked for a format: it may be a
+length of time. Nor is a marked column a corrupt run retyped, since an `instant` election
+takes a BIGINT alone.
 
 **Identity semantics.** `(item_type, item_id)` names the **audited item** — the
 polymorphic-reference idiom: the record for a records source, the owner's
@@ -1429,7 +1428,7 @@ untouched. The required `title` is proposed from the emit's scenario name
 | No such kind | The `events` stub is emitted fully commented out, under a comment noting the emit's auditable history is lifecycle-only; uncommenting opts in |
 | Every kind | One `keys` entry per the key-election `init` contract ([`key-election.md`](key-election.md) § `init` proposals) |
 | A proposed name equal to an earlier active proposal's | The later one emitted commented-out under a comment naming the collision: an engine kind whose short name equals a type's (its table, and its `versions` source as a commented alternative), or the `versions` stub beside an active table named `versions` |
-| A proposed kind or collection with columns marked `time` (`slice_only` ones left out) | A `render:` on its table entry, in sidecar column order: each `instant` elected `{instant: timestamp}`, each `duration` a commented `{duration: minutes}` line that says how to choose the unit; with no instant the `render:` line is commented too. A column without the mark gets no line |
+| A proposed kind or collection with columns marked `time` (`slice_only` ones left out) | A `render:` on its table entry, in sidecar column order: each `instant` elected `{instant: epoch_seconds}` under a comment naming the other formats, each `duration` a commented `{duration: minutes}` line that says how to choose the unit; with no instant the `render:` line is commented too. A column without the mark gets no line |
 | `slice_only` columns | Never proposed; one `slice-only-column-omitted` notice each |
 | An active kind's non-`slice_only` reference property `prop__<p>` whose every target kind (`references`, or a non-empty `references_kinds`) gets no active state table — reachable only when a collision comments an engine kind's table | The kind's state table carries `ignore:` listing `prop__<p>` (plus `ref_kind__<p>` for an any-kind reference), and its active `versions` source carries `ignore:` listing `<p>`, sidecar column order across such properties; each `ignore:` line is preceded, per property, by a comment naming the property, its target kind(s), that their table is proposed commented out, and that the entry is deleted when that table is uncommented. A reference with at least one shipped target is kept (§ Boundaries' restricted extract); commented-out entries get no `ignore:` |
 
@@ -1637,7 +1636,8 @@ for a `tables` entry, `events source #<n>` (1-based, declaration order) for an
 | Reserved-name check (`exporters/reserved_names.py`, raised as `ExportError`) | No output table name collides with bookkeeping names / suffixes; no output column named `last_mutation_sim_time` (§ Presentation-name posture) — checked at plan build over all output names, so a full export and a later `--next` on the same target agree | — |
 | `ElectionKindUnknown` / `ElectionPresentationUndeclared` | Resolved once per export, before the plan: every `keys` entry names a records kind, and a `presentation_id` election names a kind carrying a `presentation_keys` claim (§ Identity and key election) | Per [`key-election.md`](key-election.md) |
 | `reference-unrenderable` (notice) | A typed reference column — state, junction owner or member, a membership source's `item_id` — renders `NULL` for an id no step of the translated order resolves; one notice per (table, column) with the count, per compile, after the elected-key check and before any data; `changes` never draws it (§ Identity and key election) | Through the [notice channel](notices.md): the table, column, count, surface, target kinds and the remedy; never changes output or exit status |
-| `instant-written-as-nanoseconds` (notice) | A published or audited property the sidecar declares an instant renders through some election (§ The event log — an instant left raw draws a notice); one notice per property over the tables that publish it and the log, else per (source, property), at plan time | Through the [notice channel](notices.md): the tables and columns, or the log, the source and the kind; the property and the `render` entry to add, on the publishing tables or on the source |
+| `InstantFormatMissing` | Every published or audited property the sidecar marks an instant renders through some election (§ The event log — an instant without a format is refused); one refusal over every table and the log | `"<n> dates have no format, and would ship as bare counts of nanoseconds. Name one of …"`, then a line per property: its tables and columns, or the log, and the `render` entry to add |
+| `instant-written-as-nanoseconds` (notice) | On an emit without the `time` mark, an audited `lifecycle_entered` property renders through some election; one notice per (source, property), at plan time | Through the [notice channel](notices.md): the log, the source and the kind; the property and the `render` entry to add |
 | `elected-key-duplicate` (notice) | Before any write, every rendered `(kind, non-record_id surface)` identity relation is a bijection on `record_id` with no `NULL` value (§ Identity and key election); a failure is reported, never refused | Through the [notice channel](notices.md): the kind, the surface, the four counts, the rendering tables and columns |
 | `json-key-unseen` (notice) | Each key a table's `json_keys` election names is in some value of its column in the whole emit; one notice per (table, column, key) that is not, over the selected tables, after the compile and before any data, whatever the window. The log adds one per election no declared table makes — a source's own `render` — named for the log; an election a table makes is that table's notice alone | [`json-keys.md`](json-keys.md) § A named key no value has |
 | `column-absent-from-corrupted-bundle` (notice, marked bundle only) | A `columns`, `ignore`, `rename`, `descriptions`, `render`, `where` or `state` name of a table, or an `only`, `ignore`, `rename`, `render`, `where` or `state` name of an events source, that the bundle's table lacks; on a marked bundle the name is dropped with its site's result (§ Over a corrupted bundle) in place of the resolution error an unmarked bundle raises for it (`SourceColumnUnresolved` for a `columns`, `ignore` or `rename` name); a table `ignore` name's result is "omitted from the output", like `columns` | Through the [notice channel](notices.md): the bundle table, the column, the site label and the result |

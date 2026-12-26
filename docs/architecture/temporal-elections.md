@@ -42,7 +42,10 @@ points.
 ### The election vocabulary
 
 One shared value set for instant renderings, used verbatim at every attach
-point:
+point. Beside the four below it holds epoch time (`epoch_seconds`,
+`epoch_milliseconds`, `epoch_microseconds`) and the raw count
+(`nanoseconds_from_start`), whole numbers that [`date-formats.md`](date-formats.md) defines, with
+the rule that a date the sidecar marks must name one of the eight:
 
 | Election | Output type | Value |
 |---|---|---|
@@ -70,7 +73,8 @@ election, and the output type is derived from the directives it carries:
 | Site | Election | Anchor resolves | Anchor is `None` |
 |---|---|---|---|
 | Any instant site | `timestamp` (default, not explicitly elected) | wallclock `TIMESTAMP` | Per-mode behavior: raw `BIGINT` ns (dimensional, base); error (source, whose anchor-required posture is independent of elections) |
-| Any instant site | any explicit election (including explicit `as: timestamp`) | the elected rendering | Load-time error — an elected rendering never falls back to raw integers. Without a declared calendar the offset is uninterpretable, and a silent raw-integer column under an elected `date` name would be a fallback the faithful-reshaping principle forbids |
+| Any instant site | `nanoseconds_from_start` | the raw `BIGINT` ns | the same: it reads no anchor |
+| Any instant site | any other explicit election (including explicit `as: timestamp`) | the elected rendering | Load-time error — an elected rendering never falls back to raw integers. Without a declared calendar the offset is uninterpretable, and a silent raw-integer column under an elected `date` name would be a fallback the faithful-reshaping principle forbids |
 | elapsed | `interval` | `INTERVAL` | `INTERVAL` — durations are physical deltas; no anchor is involved |
 | declared parse | — | the format's denoted type | the format's denoted type — the string was anchored upstream when minted; parsing reads no `sim_time` |
 
@@ -95,7 +99,8 @@ already can; no new anomaly class exists.
 
 ### Precision
 
-Contract precision is ns; every rendered temporal value truncates to µs
+Contract precision is ns; epoch time rounds down to its unit and the raw count
+keeps every ns; every other rendered temporal value truncates to µs
 (`timestamp`, `time`, `timestamptz`, `interval` alike). `date` truncation is
 the day itself. Sub-µs significance is unspecified by the contract; µs is
 forge's uniform presentation choice — electable coarser per export through
@@ -122,6 +127,7 @@ that renders through the anchor coarsens together, with no per-mode wiring:
 |---|---|
 | Instant elections (`timestamp`, `time`, `timestamptz`), every attach point | The local wall clock truncates to the grain (`date_trunc` wrapped by the one shared renderer; the session-zone pin makes the `timestamptz` truncation the same local-wall-clock rule) |
 | `date` | Unaffected — day grain already contains second/minute |
+| Epoch time | Counts the truncated instant, as `timestamptz` shows it; `nanoseconds_from_start` is unaffected |
 | `scd_window` bounds | Truncate like any instant; same-grain versions can collapse to `valid_from = valid_to`, exactly the date election's documented posture — raw-ns bounds and version order are unaffected |
 | Streaming `ts` (and playback/mixer `ts`/`_ts`) | `render_ts` truncates the same local wall clock, so the Python-side rendering agrees with the SQL renderers; the full-ns `event_sim_time` key still rides every event |
 | `interval` (elapsed) | Unaffected — a duration is a physical delta, not a clock reading |
@@ -260,6 +266,7 @@ elections ([`value-rendering-elections.md`](value-rendering-elections.md)
 | Mode | Surface | Attach | Detail |
 |---|---|---|---|
 | dimensional | `derived: timestamp` | `as: <election>` on the spec; default `timestamp` | [`dimensional.md`](dimensional.md) § Timestamp source and the runtime anchor |
+| dimensional | `lookup` | `as: <election>` on the clause; absent, the value as it is | [`dimensional.md`](dimensional.md) § Timestamp source and the runtime anchor |
 | dimensional | `derived: scd_window` | object form `{bound, as}`; the bare-literal shorthand means default rendering | [`dimensional.md`](dimensional.md) § Timestamp source and the runtime anchor |
 | dimensional | `derived: elapsed` | exactly one of `unit` (numeric) / `as: interval` | [`dimensional.md`](dimensional.md) § Derived columns |
 | dimensional | `derived: date_parse` | `{from, format}` | [`dimensional.md`](dimensional.md) § Derived columns |
@@ -295,7 +302,7 @@ by construction ([`date-dimension.md`](date-dimension.md)).
 
 ### An instant on a stream
 
-JSON has no temporal type, so a stream carries an instant as a
+JSON has no temporal type, so a stream carries a date or a time as a
 string, in the one form its `ts` has: Python's `isoformat`. It is the same value the table
 modes render, in another spelling, and an `instant` election, the record's creation instant
 and a declared temporal column all take it:
@@ -307,6 +314,7 @@ and a declared temporal column all take it:
 | `timestamptz` | `2026-01-05T08:00:00+00:00` | [`writers.md`](writers.md) § Pinned text forms |
 | `date` | `2026-01-05` | `2026-01-05` |
 | `time` | `08:00:00` | [`writers.md`](writers.md) § Pinned text forms |
+| epoch time, the raw count | a JSON integer: `1767600000` | `1767600000` |
 
 The meaning does not move: a `timestamp` is the anchor's wall clock and has no offset, though
 the `ts` beside it has one. An event of a stream with `created_sim_time: raised_at` and
@@ -348,7 +356,8 @@ the `ts` beside it has one. An event of a stream with `created_sim_time: raised_
    dimensional `date_ref` mode) reuses the expression rather than re-spelling
    it. Neither renderer is duplicated per
    mode, and no consumer re-derives a denoted type.
-6. **An elected rendering never falls back to a raw integer.** Absence of an
+6. **An elected rendering never falls back to a raw integer.** (The raw count is
+   one by name.) Absence of an
    anchor under an explicit election is a load-time error, not a silent raw
    ns column (§ Anchor requirement).
 
@@ -444,8 +453,8 @@ byte-identically for the same election.
   parse deliberately reads no anchor. Non-VARCHAR sources are outside the
   family too — reinterpreting a numeric column is a cast, not a parse.
 - **No `init` proposals but a marked instant's.** Where the sidecar marks a payload
-  column `time: instant`, `init` proposes its `timestamp`
-  ([`value-rendering-elections.md`](value-rendering-elections.md) § Rationale). No
+  column `time: instant`, `init` proposes its format, by mode
+  ([`date-formats.md`](date-formats.md) § What `init` proposes). No
   engine proposes a structural column's election or a declared parse.
 - **No corrupter change.** `schema_drift.retype_to` remains the only
   type-breaking surface and is unrelated to elections

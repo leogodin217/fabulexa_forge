@@ -264,6 +264,7 @@ def test_zero_hop_self_lookup_history_interval_emits_reference_path_subquery(
         anchor_alias="_grain",
         source_grain="history_interval",
         sidecar=sidecar,
+        anchor=None,
     )
 
     alias = _deriv_alias("customer_name")
@@ -321,6 +322,7 @@ def test_zero_hop_self_lookup_membership_grain_enriches_owner(tmp_path: Path) ->
         anchor_alias="_grain",
         source_grain="membership",
         sidecar=sidecar,
+        anchor=None,
     )
 
     alias = _deriv_alias("owner_tier")
@@ -355,6 +357,7 @@ def test_cross_kind_single_hop_lookup_records_grain_composed_subquery(
         anchor_alias="_grain",
         source_grain="records",
         sidecar=sidecar,
+        anchor=None,
     )
 
     alias = _deriv_alias("owner_name")
@@ -395,6 +398,7 @@ def test_cross_kind_multi_hop_lookup_non_records_grain_full_chain_in_subquery(
         anchor_alias="_grain",
         source_grain="history_interval",
         sidecar=sidecar,
+        anchor=None,
     )
 
     alias = _deriv_alias("owner_name")
@@ -436,6 +440,7 @@ def test_multi_hop_with_path_hint_matches_autopathfind(tmp_path: Path) -> None:
         anchor_alias="_grain",
         source_grain="records",
         sidecar=sidecar,
+        anchor=None,
     )
     expr_hint, joins_hint = build_lookup_expr(
         col_decl=col_hint,
@@ -444,6 +449,7 @@ def test_multi_hop_with_path_hint_matches_autopathfind(tmp_path: Path) -> None:
         anchor_alias="_grain",
         source_grain="records",
         sidecar=sidecar,
+        anchor=None,
     )
 
     assert expr_auto == expr_hint
@@ -471,6 +477,7 @@ def test_two_lookup_columns_non_colliding_aliases(tmp_path: Path) -> None:
         anchor_alias="_grain",
         source_grain="history_interval",
         sidecar=sidecar,
+        anchor=None,
     )
     _, joins_tier = build_lookup_expr(
         col_decl=col_tier,
@@ -479,6 +486,7 @@ def test_two_lookup_columns_non_colliding_aliases(tmp_path: Path) -> None:
         anchor_alias="_grain",
         source_grain="history_interval",
         sidecar=sidecar,
+        anchor=None,
     )
 
     alias_name = _deriv_alias("customer_name")
@@ -555,6 +563,7 @@ def test_build_lookup_expr_raises_on_unresolvable_path(tmp_path: Path) -> None:
             anchor_alias="_grain",
             source_grain="records",
             sidecar=sidecar,
+            anchor=None,
         )
 
 
@@ -594,6 +603,7 @@ def test_build_lookup_expr_raises_on_ambiguous_path(tmp_path: Path) -> None:
             anchor_alias="_grain",
             source_grain="records",
             sidecar=sidecar,
+            anchor=None,
         )
 
 

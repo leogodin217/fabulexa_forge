@@ -407,7 +407,8 @@ Each mode reads the same emit and writes a different target shape.
   ones; `fk`, `correlation`, `ordinal`, and `elapsed` are refused there.
 - ✓ **`init`** — generate a commented candidate config from the sidecar; `--mode`
   selects the target (`dimensional`, the default, `source`, or `streaming`). In every mode a
-  column the sidecar marks a moment (`time: instant`) is proposed as a time, and one it
+  column the sidecar marks a moment (`time: instant`) is proposed in a date format (a
+  `timestamp`; `epoch_seconds` for source), the others in a comment, and one it
   marks a length (`time: duration`) offered commented, for the author to name the unit.
   Dimensional
   proposes **from the registries**: one stub per type in name order (`dim_<T>` or
@@ -546,7 +547,9 @@ Each mode reads the same emit and writes a different target shape.
   sim-time ns. See [`architecture/anchor.md`](architecture/anchor.md).
 - ✓ **Temporal rendering elections** — author-electable output types on the render
   sites that already compute temporal values: an instant renders as `date` / `time`
-  / `timestamptz` in place of the default `timestamp` (dimensional `derived:
+  / `timestamptz`, as epoch time (`epoch_seconds` / `_milliseconds` /
+  `_microseconds`) or as the raw count (`nanoseconds_from_start`) in place of the
+  default `timestamp` (dimensional `derived:
   timestamp` / `scd_window`; source's declared-table and event-log `render` maps;
   base's per-table render declarations), an elapsed delta renders as `interval` in
   place of the divided numeric, and a declared VARCHAR source column parses under
@@ -555,8 +558,11 @@ Each mode reads the same emit and writes a different target shape.
   directives the author wrote, with no second type knob. One shared election
   vocabulary through the one renderer every wallclock mode shares; an explicit
   election requires a resolved anchor, while a parse never reads one. The reader's session-zone pin and pinned
-  CSV text forms make zone-bearing output machine-independent. See
-  [`architecture/temporal-elections.md`](architecture/temporal-elections.md).
+  CSV text forms make zone-bearing output machine-independent. A date the sidecar marks
+  (`time: instant`) must name its format: an export that leaves one out is refused before
+  anything is written, every such column at once. See
+  [`architecture/temporal-elections.md`](architecture/temporal-elections.md) and
+  [`architecture/date-formats.md`](architecture/date-formats.md).
 - ✓ **Temporal grain election** — `rebase.grain` (`second` / `minute`) truncates
   every rendered temporal value to a realistic operational clock resolution;
   absent, the default µs rendering is byte-identical. Config-wide by design (a
@@ -579,8 +585,8 @@ Each mode reads the same emit and writes a different target shape.
   overflow/NaN error, except in a stream of a corrupted bundle, which sends the text; pinned
   CSV text form); `instant` declares a payload
   BIGINT a sim-instant and renders it through the temporal vocabulary and the
-  anchor (one the sidecar marks a moment and no election renders draws a notice with
-  the line to add, in source, dimensional and streams but not base); `duration` publishes a length of time held in nanoseconds as whole
+  anchor (one the sidecar marks a moment must have such an election, or the export is
+  refused; a bare base export alone ships it raw); `duration` publishes a length of time held in nanoseconds as whole
   `days`, `hours` or `minutes`, and `bool_parse` a text of two values (`"yes"` / `"no"`)
   as BOOLEAN, both in source, dimensional and streams but not base, both refusing a value
   they cannot publish on a clean bundle and rendering it NULL with a notice (its own text in a

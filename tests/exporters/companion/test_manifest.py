@@ -74,6 +74,7 @@ def _two_table_report(*, row_count: int | None) -> ExportReport:
                 references={},
                 window_bounds={},
                 computed_docs={},
+                counted_instants={},
             ),
             TableReport(
                 name="visits",
@@ -92,6 +93,7 @@ def _two_table_report(*, row_count: int | None) -> ExportReport:
                 references={},
                 window_bounds={},
                 computed_docs={},
+                counted_instants={},
             ),
         )
     )
@@ -560,6 +562,7 @@ def test_override_on_computed_column_with_no_provenance_renders_description_only
                         references={},
                         window_bounds={},
                         computed_docs={},
+                        counted_instants={},
                     ),
                 )
             ),
@@ -606,6 +609,7 @@ def test_table_spanning_multiple_source_tables_forwards_no_description(
                     references={},
                     window_bounds={},
                     computed_docs={},
+                    counted_instants={},
                 ),
             )
         )

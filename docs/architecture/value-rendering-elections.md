@@ -69,7 +69,7 @@ addressable by its source name). Map values are:
 
 | Value shape | Meaning |
 |---|---|
-| bare scalar (`date`, `time`, `timestamp`, `timestamptz`) | Temporal election on a structural instant column ([`temporal-elections.md`](temporal-elections.md)) |
+| bare scalar (a format of [`date-formats.md`](date-formats.md): `date`, `epoch_seconds`, …) | Temporal election on a structural instant column ([`temporal-elections.md`](temporal-elections.md)) |
 | `{date_parse: "<format>"}` | The declared parse ([`temporal-elections.md`](temporal-elections.md) § The declared parse) |
 | `{instant: <temporal election>}` | Payload sim-instant declaration + rendering |
 | `{decimal: [p, s]}` | Numeric precision rendering |
@@ -154,7 +154,7 @@ family's contract:
 | Condition | Result |
 |---|---|
 | Election present, anchor resolves | The elected rendering via the shared wallclock renderer — identical semantics to a structural instant (DST posture, µs precision or the anchor's elected grain, tzdata qualifier) |
-| Election present, anchor is `None` | Load/plan-time error — an elected rendering never falls back to raw integers (the explicit-election posture; source's global anchor requirement subsumes this for source) |
+| Election present, anchor is `None` | `nanoseconds_from_start` renders the raw count; for every other form a load/plan-time error — an elected rendering never falls back to raw integers (the explicit-election posture; source's global anchor requirement subsumes this for source) |
 | Source value is `NULL` | `NULL` of the elected type |
 | Source column's declared type is not BIGINT | Plan-time error — the assertion is checkable only against an integer sim-offset column |
 
@@ -553,7 +553,8 @@ capability, not transformation: no read the reader serves changes. The
 folds call the comparison function only where a mode hands them kept keys.
 
 **`init` proposes what the sidecar's `time` says, and nothing else.** A column
-marked `instant` is proposed as a `timestamp`, active. One marked `duration` is
+marked `instant` is proposed active, in the mode's own format
+([`date-formats.md`](date-formats.md)). One marked `duration` is
 proposed commented, for the author to give the unit: the sidecar does not say
 which unit its values are whole numbers of, `duration` is exact, and an active
 unit that does not fit would stop the unedited proposal. `init` could read the
@@ -562,9 +563,11 @@ scenario may hold a value that does not, so the unit is a claim only the author
 can make. A column without the mark gets neither, and no engine can know that a
 DOUBLE is a percentage: the other elections remain author-added edits.
 
-**The mark proposes; it does not decide.** An export renders nothing on the
-mark's word alone: an unelected column is the raw number, as before the mark
-existed, so no published dataset changes shape because its emit gained a mark.
+**The mark asks; it does not decide.** An export renders nothing on the mark's
+word alone: a column marked `instant` with no election is refused, naming the
+line to add, and never turned into a date nobody chose ([`date-formats.md`](date-formats.md) §
+The rule). One marked `duration` ships as its nanoseconds: a usable number,
+where no unit may fit every value.
 
 ## Boundaries
 
