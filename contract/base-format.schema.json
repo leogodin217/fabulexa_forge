@@ -529,6 +529,14 @@
           "minLength": 1,
           "description": "Unit of measure of the property's or element field's value (author- or engine-declared), forwarded verbatim from the source emit. Present on a documented records-category prop__<name> column or membership elem__<name> column (never on a reference column). Omitted on every other column."
         },
+        "time": {
+          "type": "string",
+          "enum": [
+            "instant",
+            "duration"
+          ],
+          "description": "What the whole number of nanoseconds in this column measures, forwarded verbatim from the source emit: \"instant\" is a moment, counted from the start of the run (negative before it); \"duration\" is a length of time. On a prop__<name> or elem__<name> column whose unit is \"ns\". Omitted, never null, when nothing says which; a reader infers neither from its absence."
+        },
         "min": {
           "type": "number",
           "description": "Inclusive numeric floor declared on the property at the schema surface. Present on a records-category prop__<name> column iff the source schema declares a floor. Omitted when unbounded on this side or for any non-numeric / non-prop__<name> column."
@@ -659,6 +667,23 @@
                 }
               ]
             }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "time"
+            ]
+          },
+          "then": {
+            "properties": {
+              "unit": {
+                "const": "ns"
+              }
+            },
+            "required": [
+              "unit"
+            ]
           }
         },
         {

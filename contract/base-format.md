@@ -639,7 +639,8 @@ Every object's keys are written in sorted order, at every level; arrays keep the
 | `tables[].columns[].required` | boolean | optional | `true` when every record of the kind carries a value from the instant it is made and ever after. Absent means that kind-wide guarantee does not hold. See § Column value declarations. |
 | `tables[].columns[].may_be_emptied` | boolean | optional | `true` when the run may empty the property after it was filled: a `history` row of the property after a series' first may hold NULL. Absent means none does. See § Emptied values. |
 | `tables[].columns[].description` | string | optional | Business meaning of the property or element field this column renders (author- or engine-declared), forwarded verbatim from the source emit. Present only when the property/field is documented with a non-empty description; omitted entirely otherwise. See § Author-declared column documentation. |
-| `tables[].columns[].unit` | string | optional | Unit of measure of the value (`"rides"`, `"GBP"`, `"minutes"`), author- or engine-declared, forwarded verbatim from the source emit. Present only when documented with a non-empty unit; omitted entirely otherwise. See § Author-declared column documentation. |
+| `tables[].columns[].unit` | string | optional | Unit of measure of the value (`"rides"`, `"GBP"`, `"minutes"`), author- or engine-declared, forwarded verbatim from the source emit. `"ns"` on every column with `time`; a property or context field its author marks declares no unit of its own. Otherwise present only when documented with a non-empty unit, and omitted entirely when not. See § Author-declared column documentation. |
+| `tables[].columns[].time` | enum | optional | `"instant"` or `"duration"`: the column holds a moment or a length of time, in whole nanoseconds. On a `prop__<name>` or `elem__<name>` column, always beside `unit: "ns"`. Omitted when nothing says which; absence says neither. See § Author-declared column documentation. |
 | `row_census` | object | optional | Row counts describing the rows of the file this sidecar sits in, keyed by `fork_path` — one key, matching the single `branches[]` entry. Keys sorted lexicographically at every nesting level. Advisory: no conformance check ranges over its contents. See § The `row_census` block. |
 | `tables[].rows` | integer | yes | Row count of the table. |
 
@@ -1027,31 +1028,59 @@ self-describing per JSON; the sidecar does not declare per-key types.
 Only value columns of records-category tables may carry the attribute, and it is
 mutually exclusive with `references` on the same column.
 
-### Author-declared column documentation (`description`, `unit`)
+### Author-declared column documentation (`description`, `unit`, `time`)
 
-Two optional per-column strings carrying what a property means: business
-meaning and unit of measure, declared by an author on a property of a type
-under `records:` (a `made_by` entry's link description for its link column)
-or by the engine for the properties it writes. Neither is derivable from the
-schema or the rows; both forward verbatim from the source emit's columns onto
+Three optional per-column strings carrying what a property means: business
+meaning, unit of measure and the sort of time, declared by an author on a property of a type
+under `records:` (a `made_by` entry's link description for its link column),
+or on a service property of a timetable, or by the engine for the properties it writes. None is derivable from the
+schema or the rows; all forward verbatim from the source emit's columns onto
 the corresponding column.
 
 | Attribute | Meaning | Declarable on |
 |---|---|---|
 | `description` | What the property means in the scenario's business domain | Every property |
 | `unit` | Unit of measure of the value (`"rides"`, `"GBP"`, `"minutes"`) | Value-typed properties only; a record reference has no unit |
+| `time` | Whether the value is a moment or a length of time: `"instant"` or `"duration"` | Whole-number properties only |
 
 `unit` is the soft complement to `min` / `max`: the bounds say the value runs 0–10,
 the unit says they are rides rather than pounds. Neither substitutes for the other.
 
+**`time` says what a whole number of nanoseconds measures.** A mark implies the
+unit: a column with `time` has `unit: "ns"`, the author's and the engine's alike,
+and the JSON Schema refuses one without it (C1).
+
+| Value | The column holds |
+|---|---|
+| `"instant"` | A moment on the run's clock: nanoseconds since sim time 0, the scale of `created_sim_time`, negative before the start. Added to `runtime.start_datetime` it is a wall-clock moment |
+| `"duration"` | A length of time in nanoseconds, never a moment |
+
+A `history.value` of a marked property is the same number as text. **Absence of
+`time` says nothing**: the author may not have said, or the emit may be older than
+the attribute. A reader must not take an unmarked column with `unit: "ns"` for a
+length of time, nor for a moment. The structural columns that hold sim times
+(`sim_time`, `created_sim_time`, `joined_sim_time` and the others) carry no
+`time`: this contract defines them by name.
+
+This producer marks every `prop__` and `elem__` column its engine writes that
+holds a time, with the unit `ns`; a queue's `prop__shared__<p>` column has the mark
+and the unit of the property it copies, if that has a mark. An older emit does not
+mark them, so a reader may not lean on absence for an engine column either.
+
+The producer writes `time` on `BIGINT` columns only. No conformance check holds
+that: a tool that retypes a column on purpose keeps its `time` and its `unit`, as it
+keeps its `description`.
+
 **One meaning per column.** Each `(kind, property)` has one declaration, so the
-producer holds exactly one `description` and one `unit` per column. Author and
-engine documentation never target the same `(kind, property)` — an author
-declares no property on an engine kind, and an engine-written property of a
-type is the engine's.
+producer holds exactly one `description`, one `unit` and one `time` per column. Author and
+engine documentation never target the same `(kind, property)`: the only
+properties an author declares on an engine kind are a timetable's service
+properties on `engine__service`, whose one text is the author's `description` or,
+without one, the producer's; and an engine-written property of a type is the
+engine's.
 
 **Element-field columns.** A collection-struct property's element fields carry
-the same two attributes on the corresponding membership table columns
+the same three attributes on the corresponding membership table columns
 (`elem__<name>`, or a reference field's `member__<f>__kind` / `member__<f>__id`
 pair), forwarded verbatim.
 
