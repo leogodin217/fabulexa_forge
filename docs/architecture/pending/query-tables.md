@@ -51,12 +51,15 @@ query_tables:
   descriptions and links. In a range the line adds that the query read the whole tables, not
   only the period's rows; in a CSV export, how to read `""` as an empty text (below).
 - In the manifest: the same, with the query as written and the tables it reads.
+- The key stands where a declared table's does, in the config that the manifest embeds. The
+  DuckDB file gets no `PRIMARY KEY` from it: a repeated key on a corrupted bundle has to be
+  written.
 - The query from the config, run on the published tables, gives the published table. Three
   limits, which the author documentation names:
   - The last digits of a sum or average of `DOUBLE` values depend on the order of adding, so
     they can differ in the learner's session (retail: `6.466809939215131` in the table,
     `6.4668099392152065` by hand). `compare` is exact and calls that a difference. An author
-    avoids it with `round(…)` or a `DECIMAL`; the recipe says so.
+    avoids it with `round(…)` or a cast to `DECIMAL` in the query; the recipe says so.
   - A range, or one folder of a CSV drip, holds only the period's rows of some tables. The
     same query over them gives less (retail, one day: 504 visits for 30,045).
   - Months and days of a `TIMESTAMPTZ` follow the reader's time zone. Warehouse times are plain
@@ -150,14 +153,14 @@ Every refusal names the query table and comes before anything is written.
 - It does not parse, or is not one `SELECT`.
 - It reads something that is no finished table of this export: the raw bundle, a file, a
   schema-qualified name, a system table. The rule is a list of what may stand in `FROM`:
-  finished tables, the query's own `WITH` names, subqueries, joins, `VALUES`, `PIVOT` with
-  its values listed, and functions that make rows from their arguments alone.
+  finished tables, the query's own `WITH` names, subqueries, joins, `VALUES`, `UNPIVOT`,
+  `PIVOT` with its values listed, and functions that make rows from their arguments alone.
 - Queries read each other in a circle; the message names the circle.
 - **It would give another answer another time:** a function that DuckDB marks as changing
   (`random()`, `now()`), the clock words, the clock functions that it marks wrongly
   (`current_localtime()`, `current_localtimestamp()`, `age(x)`), and sampling. DuckDB marks its
   117 macros not at all, `nullif` and `split_part` among them: a macro is allowed unless what it
-  stands for is refused (`pg_postmaster_start_time`, or `json_group_array` without an order).
+  stands for is refused (`json_group_array` without an order).
 - **It takes rows by position with no order:** `LIMIT`, `OFFSET` or `DISTINCT ON` without
   `ORDER BY`; `first`, `last`, `any_value`, lists and joined texts without `ORDER BY` inside;
   `row_number`, `ntile`, `lag`, `lead`, `first_value`, `last_value`, `nth_value` or a frame
@@ -188,6 +191,10 @@ first day that divides by zero (retail: "checkouts that bought, per month", from
 portion 31). That portion is not written, the earlier ones stand, and the mended query starts a
 new drip, as every changed config does. The recipe divides by `nullif(…, 0)`.
 
+The same holds for a link from a supplement's rows, which are there from the first day, into a
+dimension that still grows (saas-billing: four companies, the last arriving on day 1,093). The
+query joins the dimension, or the link is not declared.
+
 **Ties are not looked for** (owner). One thread and a fixed input order make forge write the
 same table each time; the documentation tells authors to end an `ORDER BY` with a unique column.
 
@@ -204,8 +211,8 @@ product views where the clean one has 48,689.
   take (`sum` of a text). So does every query that reads it. It depends on no row, so it is the
   same in all portions and in playback's list of tables. A `descriptions` or `references` entry
   that points nowhere is dropped with a notice, as such entries are today.
-- **What a row shows is refused**, as on a clean bundle and as a damaged value in a declared
-  column is today. Leaving the table out would leave yesterday's standing in a drip. The message
+- **What a row shows is refused**, as on a clean bundle and as a damaged date or decimal
+  in a declared column is today. Leaving the table out would leave yesterday's standing in a drip. The message
   points to `TRY(…)`, which also catches a damaged JSON text; `TRY_CAST` does not (tried).
 
 ## What must always hold
@@ -225,6 +232,7 @@ as nothing. Today both are nothing. This holds in all modes, and for an empty `B
 the same fault. Two consequences:
 
 - In a CSV of one column a missing value is now an empty line; today it is `""`.
+  DuckDB reads it (tried); a reader that skips empty lines loses the row.
 - DuckDB's `read_csv` reads `""` as `NULL` unless told `allow_quoted_nulls = false` (tried).
   The author documentation says so, and the README of a CSV export that has a query table, since
   its reader is told to run the query. Other READMEs do not: of the eleven example bundles one
@@ -268,7 +276,8 @@ These are small: 3 and 4 product sites, no change to what an author writes.
   query counts and the descriptions do not.
 - `CLAUDE.md`: Principle 1 and the fourth exception in Principle 3 as the page words them;
   "three" in the invariant "Faithful reshaping" and the other places that count or list the
-  exceptions; "query table" in the vocabulary.
+  exceptions; "query table" in the vocabulary. Under "DO NOT" stands that a supplement's cells
+  are never "derived from": a query table may.
 
 A recipe lands with the feature: a query table, a second one on top of it, a link, and an
 `ORDER BY` that ends in a unique column.
@@ -303,11 +312,13 @@ A recipe lands with the feature: a query table, a second one on top of it, a lin
    rely on that; each would have to ask which kind it holds. The two proposed features find the
    key, links, descriptions and query in one block.
    *Would change my mind:* a declared table that must reference a query table.
-5. **Links are declared and counted.** Lost: calling a link `partial` because its target selects
-   rows. No reference of a warehouse is marked so today, and the README would say "not every
-   value has a row there" of links where every value has. Lost too: guessing them from column names (invents), and
-   marking a broken link `partial` from the data (on a corrupted bundle the README would give
-   the defect away, and an entry would change from day to day).
+5. **Links are declared and counted.** Lost: calling a link `partial` because its target
+   selects rows. No reference of a warehouse is marked so today, and the README would say
+   "not every value has a row there" of links where every value has. Lost too: only a notice
+   for a broken link on a clean bundle. The manifest would promise a loader a join that does
+   not hold, which no reference of a clean export does today. Lost too: guessing them from
+   column names (invents), and marking a broken link `partial` from the data (on a corrupted
+   bundle the README would give the defect away, and an entry would change from day to day).
 6. **The text is checked when the config loads**, by DuckDB's own parser. Lost: checking at
    compile, which would find a typo only after the bundle is read, and patterns over the
    text, which mistake a word in a comment or a string for SQL.
