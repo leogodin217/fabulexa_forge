@@ -168,8 +168,9 @@ def _register_csv_table(conn: "_duckdb.DuckDBPyConnection", path: "Path") -> Csv
     Raises:
         CompareInputError: The file has no header row.
     """
-    text = path.read_text(encoding="utf-8")
-    rows = _tokenize_csv(text)
+    # newline="": a line end inside a quoted field is part of the value.
+    with path.open(encoding="utf-8", newline="") as file:
+        rows = _tokenize_csv(file.read())
     if not rows:
         raise CompareInputError(f"CSV file has no header row: {path}")
     header = [cell if cell is not None else "" for cell in rows[0]]
@@ -184,7 +185,8 @@ def _tokenize_csv(text: str) -> list[list[str | None]]:
     Distinguishes an unquoted empty field (`None`, i.e. NULL) from a quoted
     empty field (`""`, i.e. the empty string) — the one place CSV must
     retain what DuckDB storage distinguishes natively. Handles doubled-quote
-    escaping and embedded delimiters/newlines within quoted fields.
+    escaping and embedded delimiters/newlines within quoted fields, kept as
+    they are. A row ends at `\\r\\n`, `\\n` or a lone `\\r`.
 
     Args:
         text: The full CSV file content.
@@ -225,10 +227,10 @@ def _tokenize_csv(text: str) -> list[list[str | None]]:
             quoted = False
             i += 1
             continue
-        if ch == "\r":
+        if ch == "\r" and text[i + 1 : i + 2] == "\n":
             i += 1
             continue
-        if ch == "\n":
+        if ch in "\r\n":
             row.append("".join(buf) if (quoted or buf) else None)
             rows.append(row)
             row = []

@@ -91,6 +91,8 @@ def test_blob_export_equals_its_csv_export(tmp_path: Path) -> None:
     [
         "SELECT * FROM (VALUES (0, '', ''::BLOB), (1, NULL, NULL), (2, 'x', 'z'::BLOB))"
         " AS t(k, a_text, a_blob)",
+        "SELECT * FROM (VALUES ('a' || chr(13) || 'b'), (chr(13) || chr(10)),"
+        " (chr(10)), (chr(13)), ('a' || chr(13) || chr(10) || 'b')) AS t(a_text)",
         "SELECT * FROM (VALUES (''), (NULL), ('x'), (NULL)) AS t(a_text)",
         "SELECT * FROM (VALUES (INTERVAL '109 days 09:52:07.299783'), (NULL),"
         " (INTERVAL '-3 days -1 hours'), (INTERVAL '1 day' - INTERVAL '1 second'),"
@@ -99,12 +101,19 @@ def test_blob_export_equals_its_csv_export(tmp_path: Path) -> None:
         "SELECT sum(v) AS total FROM (VALUES (9223372036854775807::BIGINT),"
         " (9223372036854775807::BIGINT)) AS t(v)",
     ],
-    ids=["empty-values", "one-column", "lengths", "sums", "sum-past-bigint"],
+    ids=[
+        "empty-values",
+        "line-ends",
+        "one-column",
+        "lengths",
+        "sums",
+        "sum-past-bigint",
+    ],
 )
 def test_csv_and_duckdb_exports_of_one_table_are_equal(
     tmp_path: Path, select: str
 ) -> None:
-    """Empty texts and BLOBs, a missing value alone in its row, lengths with
+    """Empty texts and BLOBs, line ends inside a text, a missing value alone in its row, lengths with
     days or months and a sum (HUGEINT): neither format loses a value."""
     expected, csv_dir = tmp_path / "expected.duckdb", tmp_path / "csv"
     csv_dir.mkdir()
