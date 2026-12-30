@@ -3,17 +3,15 @@
 Verifies, per rendered type (string, integer, boolean, date, TIMESTAMPTZ at
 µs) and for the types left to the Python path (floats, decimals, naive
 timestamps, a TIMESTAMPTZ in a zone with transitions, dates and wall clocks
-outside four-digit years): the rendered rows are byte-equal to `csv.writer`
-over `_format_column` — NULL, quoting of `,` `"` `\\r` `\\n`, a lone empty
-field, DST offsets, pre-1970 instants, a mixed batch and batches read from
+outside four-digit years, blobs, intervals): the rendered rows are byte-equal
+to `_reference` over `_format_column` — NULL, the empty text, quoting of `,`
+`"` `\\r` `\\n`, a lone field, DST offsets, pre-1970 instants, a mixed batch and batches read from
 DuckDB in several session zones.
 """
 
 from __future__ import annotations
 
-import csv
 import datetime as dt
-import io
 from decimal import Decimal
 
 import duckdb
@@ -37,7 +35,7 @@ _TRICKY_TEXTS = (
     '"',
     ",",
 )
-"""Every case `csv.writer`'s QUOTE_MINIMAL decides on, and some it ignores."""
+"""Every text that is quoted, and some that look as if they might be."""
 
 _ZONES = (
     "UTC",
@@ -66,11 +64,25 @@ _INSTANTS_US = (
 sides of the 2024 EU spring-forward, and 2100."""
 
 
+def _reference_field(value: object) -> str:
+    """One field: None is nothing, the empty text is `""`, a text holding `,`,
+    `"`, `\\r` or `\\n` is quoted with its `"` doubled, any other is bare."""
+    if value is None:
+        return ""
+    text = str(value)
+    if text == "" or any(char in text for char in ',"\r\n'):
+        return '"' + text.replace('"', '""') + '"'
+    return text
+
+
 def _reference(batch: pa.RecordBatch) -> str:
-    """The batch as `csv.writer` writes `_format_column`'s values."""
-    buf = io.StringIO()
-    csv.writer(buf).writerows(zip(*(_format_column(c) for c in batch.columns)))
-    return buf.getvalue()
+    """`_format_column`'s values as CSV rows, each ended by `\\r\\n`.
+
+    Not `csv.writer`: it writes None and the empty text alike, and `""` for a
+    row of one None.
+    """
+    rows = zip(*(_format_column(c) for c in batch.columns), strict=True)
+    return "".join(",".join(map(_reference_field, row)) + "\r\n" for row in rows)
 
 
 def _batch(*columns: pa.Array) -> pa.RecordBatch:
@@ -109,8 +121,8 @@ def _assert_parity(batch: pa.RecordBatch) -> None:
     ],
 )
 def test_each_arrow_type_alone_and_beside_another(column: pa.Array) -> None:
-    """A rendered type alone in its row (a lone empty field quoted) and beside
-    a second column (an empty field bare)."""
+    """A rendered type alone in its row (a lone NULL is an empty line) and
+    beside a second column."""
     _assert_parity(_batch(column))
     _assert_parity(_batch(column, pa.array(range(len(column)))))
 
@@ -133,18 +145,35 @@ def test_timestamptz_in_each_zone(zone: str) -> None:
         pa.array([-62_000_000_000_000_000, 0], pa.timestamp("us", "UTC")),
         pa.array([0, None], pa.timestamp("ms", "UTC")),
         pa.array([[1, 2], None]),
+        pa.array(["", None, "a,b"]).dictionary_encode(),
+        pa.array([b"", None, b"\xab\x00"]),
+        pa.array(
+            [(0, 0, 3_600_000_000_000), None, (1, -2, -1000)],
+            pa.month_day_nano_interval(),
+        ),
     ],
-    ids=["float", "decimal", "timestamp", "date-year-5", "tz-year-5", "tz-ms", "list"],
+    ids=[
+        "float",
+        "decimal",
+        "timestamp",
+        "date-year-5",
+        "tz-year-5",
+        "tz-ms",
+        "list",
+        "enum",
+        "blob",
+        "interval",
+    ],
 )
 def test_python_path_columns_match(column: pa.Array) -> None:
-    """A column left to the Python path renders as it does today, alone and
-    beside an Arrow-rendered column."""
+    """A column left to the Python path, alone and beside an Arrow-rendered
+    column."""
     _assert_parity(_batch(column))
     _assert_parity(_batch(pa.array(["x,y"] * len(column)), column))
 
 
 def test_all_null_columns_and_empty_rows() -> None:
-    """Rows of NULLs only: one column quotes the empty field, two do not."""
+    """Rows of NULLs only: an empty line for one column, `,` for two."""
     nulls = pa.array([None, None], pa.string())
     _assert_parity(_batch(nulls))
     _assert_parity(_batch(nulls, pa.array([None, None], pa.int64())))
@@ -154,7 +183,7 @@ def test_all_null_columns_and_empty_rows() -> None:
 @pytest.mark.parametrize("zone", ["UTC", "America/New_York", "Etc/GMT-14"])
 def test_batches_read_from_duckdb(zone: str) -> None:
     """Every column of a DuckDB result, read as the writer reads it, renders
-    as `csv.writer` over `_format_column` renders it."""
+    as the reference over `_format_column` renders it."""
     with duckdb.connect(":memory:") as conn:
         conn.execute(f"SET TimeZone = '{zone}'")
         reader = conn.execute(

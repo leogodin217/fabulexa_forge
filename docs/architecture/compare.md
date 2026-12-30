@@ -233,14 +233,10 @@ Python-side. A cast failure (non-NULL text that fails its family's pinned
 cast) is a **value discrepancy** carrying the raw text, never a crash. An
 unquoted empty field reads as NULL; a quoted empty string (`""`) reads as the
 empty string — the one place CSV must distinguish what DuckDB storage
-distinguishes natively. A known boundary follows: forge's own CSV writer
-serializes NULL and the empty string identically (an unquoted empty field), so
-a forge CSV render of a table whose text cells include genuine empty strings
-reads back as NULL and will not compare equal to the DuckDB render of the same
-config. The DuckDB render is the reference form; the empty-string/NULL
-distinction on a CSV actual side is representable only by producers that quote
-empty strings. An empty `BLOB` is an unquoted empty field too, so a table that holds one
-does not compare equal to its DuckDB render either. For the blob family, CSV text is the same lowercase-hex form as
+distinguishes natively. Forge's own CSV writer makes the same distinction, for an
+empty `BLOB` as well, so the CSV and the DuckDB render of one config compare equal;
+a producer that leaves empty strings unquoted has written NULLs. In a table of one
+column an empty line is a row holding NULL. For the blob family, CSV text is the same lowercase-hex form as
 the canonical encoding — the cast is a hex-decode, not DuckDB's native
 text→`BLOB` cast (which would take the text as literal bytes); text that fails
 to hex-decode (odd length, non-hex characters) is a cast failure under the

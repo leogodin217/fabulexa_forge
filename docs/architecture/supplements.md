@@ -116,8 +116,8 @@ parse (`supplement_types_known`): `BIGINT` / `INTEGER` / `SMALLINT` / `TINYINT`,
 (1 ≤ p ≤ 38, 0 ≤ s ≤ p) — matched case-insensitively with surrounding whitespace
 ignored, and written into the relation in that canonical spelling
 (`canonical_supplement_type`, the one authority the compile and the fingerprint
-both read). These are exactly the canonical families `compare` classifies whose
-every value the writers serialize under a specified text form — the pinned forms
+both read). Each belongs to a canonical family `compare` classifies, and the writers
+serialize its every value under a specified text form — the pinned forms
 for `DATE` / `TIME` / `TIMESTAMPTZ` / `DECIMAL` ([`writers.md`](writers.md)
 § Pinned text forms), the writers' default forms for the rest — so no output
 column can carry a type the manifest transcription, the pinned forms, or

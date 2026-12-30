@@ -1266,7 +1266,7 @@ an empty cell from that instant, never as "no change":
 | type 1 dimension, or a fact's own column | empty when the record ends empty |
 | fact key `fk: {via: reference}` through the column | empty for every fact of a record that ends empty, earlier facts too: the key is read from the record as it stands at the tape's end |
 | history fact, `fk: {via: value}` | a row with an empty key for the gap; `where: {value: {not_in: [null]}}` leaves it out, and the rows before and after keep their own ends |
-| any table, written as CSV | an empty field, the same as an empty text |
+| any table, written as CSV | nothing between the commas; an empty text is `""` |
 
 The queries below run on this config over the pathway recipe world
 ([`../recipes/README.md`](../recipes/README.md) § The pathway world), where Cara

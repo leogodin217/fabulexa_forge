@@ -86,6 +86,53 @@ def test_blob_export_equals_its_csv_export(tmp_path: Path) -> None:
     assert table.rows.extra == (("0", "ab017a"),)
 
 
+@pytest.mark.parametrize(
+    "select",
+    [
+        "SELECT * FROM (VALUES (0, '', ''::BLOB), (1, NULL, NULL), (2, 'x', 'z'::BLOB))"
+        " AS t(k, a_text, a_blob)",
+        "SELECT * FROM (VALUES (''), (NULL), ('x'), (NULL)) AS t(a_text)",
+        "SELECT * FROM (VALUES (INTERVAL '109 days 09:52:07.299783'), (NULL),"
+        " (INTERVAL '-3 days -1 hours'), (INTERVAL '1 day' - INTERVAL '1 second'),"
+        " (INTERVAL '14 months 2 days'), (INTERVAL '30 hours')) AS t(a_length)",
+        "SELECT k % 2 AS k, sum(k) AS total FROM range(5) AS r(k) GROUP BY 1",
+        "SELECT sum(v) AS total FROM (VALUES (9223372036854775807::BIGINT),"
+        " (9223372036854775807::BIGINT)) AS t(v)",
+    ],
+    ids=["empty-values", "one-column", "lengths", "sums", "sum-past-bigint"],
+)
+def test_csv_and_duckdb_exports_of_one_table_are_equal(
+    tmp_path: Path, select: str
+) -> None:
+    """Empty texts and BLOBs, a missing value alone in its row, lengths with
+    days or months and a sum (HUGEINT): neither format loses a value."""
+    expected, csv_dir = tmp_path / "expected.duckdb", tmp_path / "csv"
+    csv_dir.mkdir()
+    with open_emit(build_test_emit(tmp_path)) as emit:
+        write_duckdb(emit, {"t": (select,)}, expected, {})
+        written = write_csv(emit, "t", (select,), csv_dir)
+    result = compare_datasets(expected, csv_dir)
+    assert result.equal, result
+    assert result.tables[0].actual_rows == written.row_count
+
+
+def test_a_csv_length_counts_a_day_as_24_hours(tmp_path: Path) -> None:
+    """`1 day 02:00:00` equals 26 hours; another day more is found."""
+    expected = build_duckdb(
+        tmp_path / "e.duckdb", ["CREATE TABLE t AS SELECT INTERVAL '26 hours' AS v"]
+    )
+    csv_dir = tmp_path / "csv"
+    csv_dir.mkdir()
+    with open_emit(build_test_emit(tmp_path)) as emit:
+        write_csv(emit, "t", ("SELECT INTERVAL '1 day 2 hours' AS v",), csv_dir)
+        assert compare_datasets(expected, csv_dir).equal
+        write_csv(emit, "t", ("SELECT INTERVAL '2 days 2 hours' AS v",), csv_dir)
+    (table,) = compare_datasets(expected, csv_dir).tables
+    assert table.rows is not None
+    assert table.rows.missing == (("26:00:00.000000",),)
+    assert table.rows.extra == (("50:00:00.000000",),)
+
+
 def test_typed_export_equals_a_text_copy(tmp_path: Path) -> None:
     """Either side may hold the text; an integer type stays an integer."""
     columns = [c for c in SCALAR_COLUMNS if not is_integer_type(c.sql_type)]

@@ -79,11 +79,12 @@ an integer, a boolean (`True` / `False`), a `DATE` and a µs `TIMESTAMPTZ` in a
 fixed-offset zone, the last two only where every value of the column in the batch has a
 four-digit year (1000 to 9999). Every other column — any other type, a zone with
 transitions, a year outside that range — renders through the Python path, value by value
-in the pinned forms below. Either way the bytes are those `csv.writer` (minimal quoting,
-`,` between fields, `\r\n` after each row) writes over the Python forms: a field holding
-`,`, `"`, `\r` or `\n` is quoted with its `"` doubled, a NULL is the empty field, and a
-row of one empty field is `""`. The Arrow rendering is a speed path, never a second text
-form ([`tests/writers/test_csv_rendering_parity.py`](../../tests/writers/test_csv_rendering_parity.py)).
+in the pinned forms below. Either way the bytes are the same: the Arrow rendering is a
+speed path, never a second text form. Fields stand between `,`, `\r\n` ends each row, and a
+field holding `,`, `"`, `\r` or `\n` is quoted with its `"` doubled. An empty text or `BLOB`
+is `""` and a NULL is nothing, so a reader can tell them apart; in a table of one column a
+NULL is an empty line. `csv.writer` can write neither, so the parity test states the format
+itself ([`tests/writers/test_csv_rendering_parity.py`](../../tests/writers/test_csv_rendering_parity.py)).
 
 ### Pinned text forms
 
@@ -106,7 +107,7 @@ nested types:
 | `TIMESTAMPTZ` | native — the exact instant; a consumer's own session displays it in its own zone, the type's real-world behavior | `YYYY-MM-DD HH:MM:SS.ffffff±HH:MM` — the local wall clock in the anchor zone, carrying that instant's UTC offset, fixed six-digit µs field |
 | `INTERVAL` | native | without days or months, as every `elapsed` column is: the signed µs delta as `[-]H:MM:SS.ffffff` — unbounded hours, fixed six-digit µs field. With days or months: DuckDB's own text (`109 days 09:52:07.299783`), since a month has no fixed number of hours. Both cast back to the value |
 | `DECIMAL(p, s)` | native | the plain scale-digit decimal string — sign included, exactly `s` fraction digits (`s = 0` renders the bare integer text with no decimal point), no exponent |
-| `BLOB` | native | lowercase hex, two digits per byte, no prefix: the form [`compare`](compare.md) reads |
+| `BLOB` | native | lowercase hex, two digits per byte, no prefix: the form [`compare`](compare.md) reads. An empty one is `""` |
 | a list, struct, map or fixed-size array | native | DuckDB's own text of the whole cell (`[1, 2]`, `{'a': 1}`), an instant inside it in the export's zone. It casts back to the declared type, which the manifest states. The pinned forms above do not apply inside it |
 
 A column of a type Arrow cannot hold (`UUID`, `HUGEINT`, `BIT`, `TIME WITH TIME ZONE`, …) is

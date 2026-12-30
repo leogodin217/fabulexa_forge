@@ -4,8 +4,8 @@ Streams a QuerySpec's ordered parts to a CSV file in a directory, a DuckDB
 record batch at a time (`Emit.query_typed_batches`), each batch written to the
 file as it is rendered. A batch's columns of the common types render in Arrow
 (`_rows_text`); every other column renders through the pinned per-type Python
-forms (`_format_column`); the bytes are those `csv.writer` writes over
-`_format_column` for every column.
+forms (`_format_column`), to the same bytes. An empty text is `""` and a NULL
+is nothing, so a reader can tell them apart.
 """
 
 from __future__ import annotations
@@ -32,9 +32,10 @@ _ROWS_PER_CHUNK = 65_536
 """Rows fetched from DuckDB and rendered at a time, bounding what one batch
 holds (its Arrow rows and their rendered text)."""
 
-_CSV_QUOTED = '[,"\\r\\n]'
-"""The characters for which `csv.writer` (QUOTE_MINIMAL, `,`, `"`, `\\r\\n`)
-quotes a field, as a regular expression."""
+_CSV_QUOTED = '^$|[,"\\r\\n]'
+"""The texts written in quotes, as a regular expression: the empty text, which
+a NULL's empty field would otherwise equal, and one holding `,`, `"`, `\\r` or
+`\\n`."""
 
 _EPOCH = _datetime.date(1970, 1, 1)
 _FIRST_ARROW_DAY = (_datetime.date(1000, 1, 1) - _EPOCH).days
@@ -99,12 +100,12 @@ def write_csv(
 
 
 def _rows_text(batch: "pa.RecordBatch") -> str:
-    """A non-empty batch's rows as `csv.writer` writes them over
-    `_format_column` (QUOTE_MINIMAL, `,` between fields, `\\r\\n` after each
-    row), rendered in Arrow.
+    """A non-empty batch's rows as CSV text: `,` between fields, `\\r\\n`
+    after each row.
 
-    A field holding `,`, `"`, `\\r` or `\\n` is quoted, its `"` doubled; a
-    NULL is the empty field; a row of one empty field is `""`.
+    An empty text and a field holding `,`, `"`, `\\r` or `\\n` are quoted, a
+    `"` inside doubled; a NULL is nothing, so a row of one NULL is an empty
+    line.
 
     Args:
         batch: A record batch of at least one row and one column.
@@ -117,17 +118,13 @@ def _rows_text(batch: "pa.RecordBatch") -> str:
     pc = _compute()
 
     fields = [_quoted(_column_texts(column)) for column in batch.columns]
-    if len(fields) == 1:
-        (only,) = fields
-        lines = pc.if_else(pc.equal(only, ""), '""', only)
-    else:
-        lines = pc.binary_join_element_wise(*fields, ",")
+    lines = pc.binary_join_element_wise(*fields, ",")
     rows = pa.ListArray.from_arrays(pa.array([0, len(lines)], pa.int32()), lines)
     return cast(str, pc.binary_join(rows, "\r\n")[0].as_py()) + "\r\n"
 
 
 def _quoted(texts: "pa.Array") -> "pa.Array":
-    """Each text as its CSV field (`_rows_text`'s quoting); a NULL is empty."""
+    """Each text as its CSV field (`_rows_text`'s quoting); a NULL is nothing."""
     pc = _compute()
 
     escaped = pc.replace_substring(texts, '"', '""')
@@ -137,8 +134,8 @@ def _quoted(texts: "pa.Array") -> "pa.Array":
 
 
 def _column_texts(column: "pa.Array") -> "pa.Array":
-    """One column's texts as `csv.writer` renders `_format_column`'s values,
-    NULL for NULL.
+    """One column's texts, the same as `_format_column`'s values as text, NULL
+    for NULL.
 
     String, integer and boolean columns, a date column and a TIMESTAMPTZ (µs)
     column in a fixed-offset zone render in Arrow when every date or local wall
@@ -218,8 +215,8 @@ def _in_arrow_years(values: "pa.Array", shift: int, per_day: int) -> bool:
 
 
 def _python_texts(column: "pa.Array") -> "pa.Array":
-    """`_format_column`'s values as the texts `csv.writer` writes for them
-    (`str` of each, a float's being its `repr`), NULL for None."""
+    """`_format_column`'s values as text (`str` of each, a float's being its
+    `repr`), NULL for None."""
     import pyarrow as pa
 
     return pa.array(
@@ -320,7 +317,7 @@ def _format_interval(value: "pa.MonthDayNano") -> str:
 
     Returns:
         The signed microsecond delta as `[-]H:MM:SS.ffffff` — unbounded
-        hours, fixed six-digit microsecond field, no calendar components.
+        hours, fixed six-digit microsecond field.
     """
     sign = "-" if value.nanoseconds < 0 else ""
     total_us = abs(value.nanoseconds) // 1000

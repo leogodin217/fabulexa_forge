@@ -1,0 +1,40 @@
+# CSV tells an empty text from a missing value: what a consumer reads
+
+For whoever reads forge's CSV exports. All modes write the new forms. DuckDB exports, READMEs
+and manifests do not change, and no config has to.
+
+| The value | The CSV now holds | Was |
+|---|---|---|
+| an empty text, an empty `BLOB` | `""` | nothing |
+| a missing value (NULL) | nothing, as before | nothing |
+| a missing value in a table of one column | an empty line | `""` |
+| a length of time (`INTERVAL`) with days or months | `109 days 09:52:07.299783`, DuckDB's text | `9:52:07.299783`: the days were lost |
+| a length without them | `33:00:00.000000`, as before | the same |
+
+An empty text inside a list or a struct stays as DuckDB writes it: `['']`.
+
+## Reading the difference
+
+Many readers take `""` and nothing for the same unless told otherwise:
+
+```sql
+SELECT * FROM read_csv('diagnostic_tests.csv', allow_quoted_nulls = false);
+```
+
+- DuckDB's `read_csv` gives NULL for both without `allow_quoted_nulls = false`. A query that
+  read the old files that way gives the same answer over the new ones.
+- Python's `csv.reader` gives `''` for both by default.
+- In a table of one column an empty line is a row. DuckDB reads it as one; Python's
+  `csv.DictReader` skips it, and so does any reader that drops blank lines.
+- Cast a length with `CAST(x AS INTERVAL)`: DuckDB reads both forms.
+
+## What moved
+
+Of the example datasets only nhs: `main_specialty_code` is an empty text in 8 of the 12 rows of
+`diagnostic_tests.csv` (source, base) and `dim_diagnostic_test.csv` (warehouse). A check that pins
+those files' bytes sees the change. No example has a length with days or a table of one column.
+
+`fabulexa-forge compare` now finds a CSV and a DuckDB export of the same tables equal where they
+hold empty texts or `BLOB`s. A file from an older forge still reads as NULL there.
+
+A supplement's own CSV file is read as before: `""` in it is a missing value.
