@@ -645,6 +645,25 @@ def test_write_csv_concatenates_parts_in_order(tmp_path: Path) -> None:
     assert rows == [["record_id"], ["e002"], ["e001"]]
 
 
+def test_write_csv_one_column_over_parts_and_batches(tmp_path: Path) -> None:
+    """One column over an empty part between two others and more rows than are
+    rendered at a time: no line of a missing value is lost at an edge, the last
+    row's included."""
+    part = (
+        "SELECT CASE i % 3 WHEN 0 THEN NULL WHEN 1 THEN '' ELSE 'x' END AS v"
+        " FROM range({}) AS r(i) ORDER BY i"
+    )
+    with open_emit(build_test_emit(tmp_path)) as emit:
+        written = write_csv(
+            emit, "t", (part.format(70_000), part.format(0), part.format(1)), tmp_path
+        )
+
+    first = '\r\n""\r\nx\r\n' * 23_333 + "\r\n"
+    text = (tmp_path / "t.csv").read_bytes().decode()
+    assert text == "v\r\n" + first + "\r\n"
+    assert written.row_count == 70_001
+
+
 def test_write_csv_streams_batches_to_the_same_bytes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -105,7 +105,7 @@ nested types:
 | `DATE` | native | `YYYY-MM-DD` |
 | `TIME` | native | `HH:MM:SS.ffffff` — fixed six-digit µs field |
 | `TIMESTAMPTZ` | native — the exact instant; a consumer's own session displays it in its own zone, the type's real-world behavior | `YYYY-MM-DD HH:MM:SS.ffffff±HH:MM` — the local wall clock in the anchor zone, carrying that instant's UTC offset, fixed six-digit µs field |
-| `INTERVAL` | native | without days or months, as every `elapsed` column is: the signed µs delta as `[-]H:MM:SS.ffffff` — unbounded hours, fixed six-digit µs field. With days or months: DuckDB's own text (`109 days 09:52:07.299783`), since a month has no fixed number of hours. Both cast back to the value |
+| `INTERVAL` | native | without days or months, as every `elapsed` column is: the signed µs delta as `[-]H:MM:SS.ffffff` — unbounded hours, fixed six-digit µs field. With days or months: DuckDB's own text (`109 days 09:52:07.299783`), since a month has no fixed number of hours. Both cast back to the value the DuckDB file holds; a very long one is wrong in both files (below) |
 | `DECIMAL(p, s)` | native | the plain scale-digit decimal string — sign included, exactly `s` fraction digits (`s = 0` renders the bare integer text with no decimal point), no exponent |
 | `BLOB` | native | lowercase hex, two digits per byte, no prefix: the form [`compare`](compare.md) reads. An empty one is `""` |
 | a list, struct, map or fixed-size array | native | DuckDB's own text of the whole cell (`[1, 2]`, `{'a': 1}`), an instant inside it in the export's zone. It casts back to the declared type, which the manifest states. The pinned forms above do not apply inside it |
@@ -115,6 +115,13 @@ its DuckDB text. A value no Python value equals (a `TIMESTAMP_NS` between two mi
 `infinity`, the time 24:00:00) is its DuckDB text too. The text comes from
 [`_arrow_cells.duckdb_texts`](../../src/fabulexa_forge/_arrow_cells.py), which asks DuckDB
 for it: a Python `repr` of a list or of bytes is a notation no reader of a CSV can cast back.
+
+**Limit: a length of more than 2,562,047 hours (292 years) in hours alone.** Arrow, which
+carries every value to both writers, holds the time part of an `INTERVAL` in 64-bit
+nanoseconds. A larger one becomes another number, in the DuckDB file as in the CSV, without a
+word: 96,000,000 hours are written as `-1357815:56:40.481480`. Days and months are kept apart
+and have no such limit, so the difference of two timestamps never meets it; the sum of many
+lengths may. Give such a sum as a number of hours or seconds.
 
 The default `TIMESTAMP` and `DOUBLE` forms are the writers' default
 serialization — an unelected column carries no pinned form. The elected

@@ -23,10 +23,14 @@ SELECT * FROM read_csv('diagnostic_tests.csv', allow_quoted_nulls = false);
 
 - DuckDB's `read_csv` gives NULL for both without `allow_quoted_nulls = false`. A query that
   read the old files that way gives the same answer over the new ones.
-- Python's `csv.reader` gives `''` for both by default.
+- Python's `csv.reader` gives `''` for both by default; in a table of one column a missing
+  value is `[]`, a row without a field, so `row[0]` fails.
 - In a table of one column an empty line is a row. DuckDB reads it as one; Python's
   `csv.DictReader` skips it, and so does any reader that drops blank lines.
 - Cast a length with `CAST(x AS INTERVAL)`: DuckDB reads both forms.
+- A length of more than 2,562,047 hours (292 years) without days or months is a wrong number,
+  in a DuckDB export too, as it was before. The sum of many lengths can reach that: publish it
+  as a number of hours or seconds.
 
 ## What moved
 
@@ -35,6 +39,7 @@ Of the example datasets only nhs: `main_specialty_code` is an empty text in 8 of
 those files' bytes sees the change. No example has a length with days or a table of one column.
 
 `fabulexa-forge compare` now finds a CSV and a DuckDB export of the same tables equal where they
-hold empty texts or `BLOB`s. A file from an older forge still reads as NULL there.
+hold empty texts or `BLOB`s. It also reads a line end inside a quoted text as it is; it took
+`\r\n` and `\r` for `\n`. A file from an older forge still reads as NULL there.
 
 A supplement's own CSV file is read as before: `""` in it is a missing value.
