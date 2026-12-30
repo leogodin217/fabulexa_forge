@@ -65,7 +65,7 @@ def test_no_supplements_returns_empty_tuple(tmp_path: "Path") -> None:
 
 def test_file_supplement_resolves(tmp_path: "Path") -> None:
     """path is config_dir / file resolved; sha256 matches; rows in file
-    order; empty field -> None (quoted "" too)."""
+    order; a quoted "" is the empty text."""
     csv_bytes = 'code,label\nUS,United States\nCA,""\n'.encode()
     (tmp_path / "region_code.csv").write_bytes(csv_bytes)
     config = ExportConfig.model_validate(_dimensional_config([_region_supplement()]))
@@ -74,7 +74,7 @@ def test_file_supplement_resolves(tmp_path: "Path") -> None:
 
     assert resolved.path == (tmp_path / "region_code.csv").resolve()
     assert resolved.sha256 == hashlib.sha256(csv_bytes).hexdigest()
-    assert resolved.rows == (("US", "United States"), ("CA", None))
+    assert resolved.rows == (("US", "United States"), ("CA", ""))
 
 
 def test_file_supplement_empty_field_is_none(tmp_path: "Path") -> None:
@@ -85,6 +85,98 @@ def test_file_supplement_empty_field_is_none(tmp_path: "Path") -> None:
     (resolved,) = load_supplements(config, tmp_path)
 
     assert resolved.rows == (("US", None),)
+
+
+@pytest.mark.parametrize("line_end", ["\n", "\r\n"])
+@pytest.mark.parametrize("position", [0, 1, 2])
+@pytest.mark.parametrize(
+    ("field", "cell"),
+    [
+        ("", None),
+        ('""', ""),
+        (" ", " "),
+        ('" "', " "),
+        ("   ", "   "),
+        ('""""', '"'),
+        ('","","', ',",'),
+        ("NULL", "NULL"),
+    ],
+)
+def test_file_field_is_what_stands_between_the_commas(
+    tmp_path: "Path", field: str, cell: str | None, position: int, line_end: str
+) -> None:
+    """Nothing is missing, `""` is the empty text, spaces are themselves, in
+    every position. Would catch a missing value read as an empty text, the other
+    way round, a trimmed cell, and a `""` found inside a longer quoted text."""
+    columns = {"a": "VARCHAR", "b": "VARCHAR", "c": "VARCHAR"}
+    fields, cells = ["x", "y", "z"], ["x", "y", "z"]
+    fields[position], cells[position] = field, cell  # type: ignore[call-overload]
+    text = line_end.join(["a,b,c", ",".join(fields), "x,y,z"])
+    (tmp_path / "region_code.csv").write_bytes(text.encode())
+    decl = _region_supplement(columns=columns)
+    config = ExportConfig.model_validate(_dimensional_config([decl]))
+
+    (resolved,) = load_supplements(config, tmp_path)
+
+    assert resolved.rows == (tuple(cells), ("x", "y", "z"))
+
+
+@pytest.mark.parametrize("line_end", ["\n", "\r\n"])
+@pytest.mark.parametrize(
+    ("lines", "rows"),
+    [
+        (["code", "US", ""], (("US",),)),
+        (["code", "US", "", "CA", ""], (("US",), (None,), ("CA",))),
+        (["code", "US", "", ""], (("US",), (None,))),
+        (["code", "", '""', " ", ""], ((None,), ("",), (" ",))),
+    ],
+)
+def test_empty_line_of_a_one_column_file_is_a_missing_value(
+    tmp_path: "Path", lines: list[str], rows: tuple[object, ...], line_end: str
+) -> None:
+    """An empty line is a row whose one cell is missing, the last one too, as
+    forge writes it; the line end that closes the last row adds none."""
+    (tmp_path / "region_code.csv").write_bytes(line_end.join(lines).encode())
+    decl = _region_supplement(columns={"code": "VARCHAR"})
+    config = ExportConfig.model_validate(_dimensional_config([decl]))
+
+    (resolved,) = load_supplements(config, tmp_path)
+
+    assert resolved.rows == rows
+
+
+def test_empty_line_in_a_file_of_several_columns_raises(tmp_path: "Path") -> None:
+    """With more than one column an empty line is a ragged row, at the end too."""
+    (tmp_path / "region_code.csv").write_text("code,label\nUS,x\n\n", encoding="utf-8")
+    config = ExportConfig.model_validate(_dimensional_config([_region_supplement()]))
+
+    with pytest.raises(
+        SupplementFileInvalid, match="data row 2 has 0 fields, header has 2"
+    ):
+        load_supplements(config, tmp_path)
+
+
+def test_file_and_inline_rows_with_the_same_cells_are_equal(tmp_path: "Path") -> None:
+    """Both sources can say missing, empty and spaces, and say it alike."""
+    (tmp_path / "region_code.csv").write_text(
+        'code,label\nUS,\nCA,""\n"  ",a b\n', encoding="utf-8"
+    )
+    inline = _region_supplement(
+        name="inline",
+        file=None,
+        rows=[
+            {"code": "US", "label": None},
+            {"code": "CA", "label": ""},
+            {"code": "  ", "label": "a b"},
+        ],
+    )
+    config = ExportConfig.model_validate(
+        _dimensional_config([_region_supplement(), inline])
+    )
+
+    from_file, from_rows = load_supplements(config, tmp_path)
+
+    assert from_file.rows == from_rows.rows
 
 
 def test_file_supplement_quoted_newline_preserved(tmp_path: "Path") -> None:
@@ -132,7 +224,7 @@ def test_zero_byte_file_is_header_mismatch_at_position_one(tmp_path: "Path") -> 
 
 @pytest.mark.parametrize(
     "header",
-    ["label,code", "codee,label", "code,label,extra", "code"],
+    ["label,code", "codee,label", "code,label,extra", "code", 'code,""', "code,"],
 )
 def test_header_mismatch_variants_raise(tmp_path: "Path", header: str) -> None:
     """A header column re-ordered / renamed / extra / missing raises,

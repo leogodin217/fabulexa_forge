@@ -130,6 +130,62 @@ def _happy_config_and_supplements(
 
 
 # ---------------------------------------------------------------------------
+# What forge writes, a supplement reads
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [
+            {"a": "", "b": None, "c": "x"},
+            {"a": None, "b": "", "c": None},
+            {"a": " ", "b": "   ", "c": ""},
+            {"a": 'say "hi"', "b": '"', "c": ',"",'},
+            {"a": "one\ntwo", "b": "one\r\ntwo", "c": "one\rtwo"},
+            {"a": None, "b": None, "c": None},
+        ],
+        [{"a": None}, {"a": ""}, {"a": " "}, {"a": "x"}, {"a": None}],
+    ],
+    ids=["several columns", "one column"],
+)
+def test_a_csv_that_forge_wrote_comes_back_the_same(
+    spanning_dir: Path, tmp_path: Path, rows: list[dict[str, str | None]]
+) -> None:
+    """A table exported as CSV and read as a supplement is the same table, and
+    DuckDB reads the file the same way. Would catch a writer and a reader that
+    disagree on an empty text, a missing value or a space."""
+    columns = dict.fromkeys(rows[0], "VARCHAR")
+    cells = [tuple(row.values()) for row in rows]
+    first = _make_config([SupplementDecl(name="t", columns=columns, rows=rows)])
+    out = tmp_path / "out"
+    with open_emit(spanning_dir) as emit:
+        export_dimensional(
+            emit,
+            first,
+            out,
+            "csv",
+            None,
+            discard_notice_sink,
+            None,
+            load_supplements(first, None),
+        )
+
+    again = _make_config([SupplementDecl(name="t", columns=columns, file="t.csv")])
+    (resolved,) = load_supplements(again, out)
+    assert list(resolved.rows) == cells
+    with duckdb.connect() as conn:
+        assert (
+            conn.execute(
+                "SELECT * FROM read_csv(?, header = true, all_varchar = true,"
+                " delim = ',', quote = '\"', allow_quoted_nulls = false)",
+                [str(out / "t.csv")],
+            ).fetchall()
+            == cells
+        )
+
+
+# ---------------------------------------------------------------------------
 # Full export: table order, TableReport.supplement, row counts
 # ---------------------------------------------------------------------------
 
