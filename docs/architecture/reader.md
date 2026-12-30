@@ -586,7 +586,8 @@ failed). The CSV writer reads every part through it ([`writers.md`](writers.md))
 emit's own connection: temporary tables, each built from its recipe the first time a
 statement reads it, so later statements read the table rather than re-derive the recipe
 (a horizon's truncated tables, [`derivations.md`](derivations.md) § The truncated-tape
-surface; a range-guarded part, [`date-dimension.md`](date-dimension.md)). The caller
+surface; a range-guarded part, [`date-dimension.md`](date-dimension.md); a warehouse
+table asked for whole, [`dimensional.md`](dimensional.md) § Surface). The caller
 registers them first (`Emit.register_staged`; a spec carries its own, `QuerySpec.staged`),
 and `query`, `probe`, `query_typed` and `query_typed_batches` run under the connection's
 `StagingStore`, which builds what a statement reads and refuses, before it runs, a
@@ -595,9 +596,15 @@ horizons; a registration evicts beyond them, and an evicted horizon's tables and
 registrations are forgotten. A **single-read** relation is dropped once the first
 statement that consumes it completes — on `query_typed_batches`, when the block exits.
 `Emit.probe` is `query` without consuming: it builds a single-read relation and keeps
-it for the statement that reads it. So what the store holds is bounded by the held
-horizons, never by the number of asks or windows. No staging changes what a statement
-returns. `query_batches` reads on its own cursor, which cannot see the temporary
+it for the statement that reads it. A relation with neither a horizon nor a single
+read is the same at every moment (a calendar or a supplement asked for whole): it is
+built once and kept until the emit closes. So what the store holds is bounded by the
+held horizons, never by the number of asks or windows. A relation may ask to be built
+on **one thread** (`one_thread`), for a statement whose answer depends on the order of
+adding; the connection gets its own thread count back however the build ends. Pinning
+the session zone drops what is built, since a text without an offset may have been
+read in the old zone; the next read builds it again. No staging changes what a
+statement returns. `query_batches` reads on its own cursor, which cannot see the temporary
 tables, and refuses a statement that names one.
 
 `Emit.query_batches(sql, parameters, batch_rows)` is the **batched** surface: the rows
