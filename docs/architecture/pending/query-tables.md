@@ -93,9 +93,10 @@ wording, "in every file format of the warehouse export", stands.
 
 ### Where it lives
 
-One module beside the calendar and the supplements owns the idea: reading a query's text,
-ordering, evaluating, checking. It knows compiled tables by name and nothing of grains, windows
-or tapes. The dimensional compile learns one new thing: to hand out, for the tables asked for,
+Two modules own the idea. One reads a query's text and orders the queries; the config calls it
+at load and may not import from `exporters`, so it stands beside `predicate_values.py`. The
+other, beside the calendar and the supplements, evaluates and checks. It knows compiled tables
+by name and nothing of grains, windows or tapes. The dimensional compile learns one new thing: to hand out, for the tables asked for,
 the whole state at the horizon beside what it delivers. Staging learns that a relation may
 have to be built on one thread. Writers learn nothing of queries.
 
@@ -157,7 +158,8 @@ Every refusal names the query table and comes before anything is written.
   `PIVOT` with its values listed, and functions that make rows from their arguments alone.
 - Queries read each other in a circle; the message names the circle.
 - **It would give another answer another time:** a function that DuckDB marks as changing
-  (`random()`, `now()`), the clock words, the clock functions that it marks wrongly
+  (`random()`, `now()`), the clock words (always when bare, since DuckDB reads `current_date` as
+  a column if there is one, else as the clock; `table.current_date` is the column), the clock functions that it marks wrongly
   (`current_localtime()`, `current_localtimestamp()`, `age(x)`), and sampling. DuckDB marks its
   117 macros not at all, `nullif` and `split_part` among them: a macro is allowed unless what it
   stands for is refused (`json_group_array` without an order).
@@ -259,7 +261,8 @@ Three steps of their own. The first two keep every output to the byte.
    playback's `state` and `window`; opening a playback lists the same parts a fifth time. Query tables would be a fourth part in all four, with
    order and staging to get right each time. Afterwards the four ask one place, which
    gets a moment or a window and a selection. The four entry points keep their signatures, so
-   their tests stay.
+   their tests stay but for four lines of `test_guard_staged.py`, which replace the guard where
+   it is called today.
 3. **The CSV forms above.** Moves the bytes of CSV exports that hold an empty text, a
    length with days, or a missing value in a table of one column, and nothing else.
 

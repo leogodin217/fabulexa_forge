@@ -1,0 +1,297 @@
+# Warehouse tables made by a query: the steps
+
+- **What is built:** the owner's page, `~/.claude/handoffs/warehouse-queries/page.md`. It is agreed.
+- **How:** [`docs/architecture/pending/query-tables.md`](../../architecture/pending/query-tables.md), called "the design" here.
+- **How we work:** [`docs/HOW-WE-WORK.md`](../../HOW-WE-WORK.md).
+- Older work on this feature lies in other folders, branches and notes, and perhaps in another running session. Do not use it and do not look for it.
+
+| Step | What | Needs | State | Commit |
+|---|---|---|---|---|
+| 1 | One place turns a compiled table into its report | – | open | |
+| 2 | One place puts a warehouse together | 1 | open | |
+| 3 | CSV: empty texts, and lengths with days | – | open | |
+| 4 | The config takes query tables and refuses what their text shows | – | open | |
+| 5 | README and manifest can describe a query table | 1 | open | |
+| 6 | The compile hands out whole tables beside what it delivers | 2 | open | |
+| 7 | Query tables in an export: whole, in portions, as a range | 3, 4, 5, 6 | open | |
+| 8 | Query tables in playback | 7 | open | |
+| 9 | Query tables on a corrupted bundle | 8 | open | |
+| 10 | `CLAUDE.md`, the author documentation, the lists of features | 7 | open | |
+
+**Side by side:** first 1, 3 and 4; then 2 and 5; then 6; then 7; then 8 followed by 9, with 10 beside them. No two that run together change the same source or test file. Of the documents, `dimensional.md` is changed by 2 and 3 and `incremental.md` by 2 and 4, in passages far apart. Each gets a worktree `~/projects/worktrees/warehouse-queries-step-<n>` and `uv sync`. Nothing is generated again after a merge.
+
+**Between 4 and 9** the branch is halfway: the config takes a query table that the export (until 7) or playback (until 8) leaves out, and a corrupted bundle gets the refusals of a clean one (until 9). The branch lands whole, so nobody meets this. No step adds a temporary refusal for it.
+
+## What the design missed
+
+Found while planning. 1 and 2 are mended in the design as well, with the four lines of a test that do change in step 2.
+
+1. **A clock word looks like a column.** `current_date`, `current_time`, `current_timestamp`, `localtime` and `localtimestamp` reach DuckDB's syntax tree as column names, and DuckDB reads the column if there is one, else the clock (tried). On a corrupted bundle that lost such a column a query would silently read today's date. So the bare word is always refused, and the message says to write `table.current_date` if the column is meant. `today` without parentheses is an ordinary column. (Step 4)
+2. **The text is read where the config is loaded**, and `config` may not import from `exporters`. So there are two modules, not one: reading the text beside `predicate_values.py`, evaluating beside the calendar and the supplements. (Steps 4, 7)
+3. **`RESET threads` gives the machine's number, not forge's** (tried: 32 instead of 4). The number is read before and put back. (Step 6)
+4. **A calendar or a supplement has the same SQL at every moment**, and staging names a table by its SQL and leaves a name it knows as it is. Stored for one moment, it would vanish with that moment while the next one needs it. (Step 6)
+5. **DuckDB's message quotes the line it stumbled on**, which would be forge's own `WITH` in front of the query. The author must see only their own text. (Step 7)
+6. **A link between columns of different types** can fail in DuckDB on a value (`'x'` against a number). The README already tells the reader of such a link to "compare as text"; forge counts it the same way. (Step 7)
+
+## For every step
+
+**Has anything moved?** [`outputs.py`](outputs.py) runs every example config with the checkout it is started in: full export, three portions and a range, as CSV and as DuckDB, and playback at three moments. What `main` gives lies ready in `~/.claude/handoffs/warehouse-queries/main-outputs/` (`outputs.tsv`, and `cost.tsv` with seconds and peak memory). It was made on 2026-12-30: 134 runs, 3,978 outputs, 10 minutes, 2.1 GB of exports. Two runs give the same list (tried on two examples). Four lines read `drained`: the bundle of parent-child has only one portion.
+
+```bash
+~/.claude/handoffs/control2/gate --exclusive uv run python docs/sprints/query-tables/outputs.py \
+    --bundles ~/projects/fabulexa_forge/docs/examples --out <a new folder>
+diff ~/.claude/handoffs/warehouse-queries/main-outputs/outputs.tsv <a new folder>/outputs.tsv
+```
+
+With `retail ride-sharing-marketplace` behind it, it runs those two alone, without the gate. "Nothing moves" below means that this `diff` is empty for all examples; in steps 2, 3, 6 and 7 the builder runs all of them, elsewhere the two are enough. The bundles are read, never written.
+
+The recipes, the other shipped configs, are run by `tests/recipes`. No dataset pack changes.
+
+**Tests:** each step names its own. They run with `~/.claude/handoffs/control2/gate uv run pytest -n 6 -q …`. **Heavy**, so one at a time on this machine: the tests of 2, 6, 7 and 8, and every run over all examples. Light: 1, 3, 4, 5, 10. The whole suite runs once, at the very end.
+
+**Measuring** (7 and 8): against `main`, on the same machine with nothing else running. More than half again in time or memory is mended before the step ends.
+
+---
+
+## Step 1. One place turns a compiled table into its report
+
+**Afterwards** a new fact about a table has one place in the product and one in the tests. The design's "Before the feature", 1.
+
+**New**
+- A function in `exporters/query_spec.py`: compiled table and what was written → its report. Used by the full export (`write_query_specs`, twice today) and the driver (`_build_windowed_report`).
+- A builder of reports in `tests/_support`, used by the 16 hand-built ones in 6 files under `tests/exporters/companion`.
+
+**Cases**
+- Keys are in the report of a DuckDB export and never of a CSV. Would catch: a CSV manifest that claims a primary key.
+- The row count is empty in a windowed report and set in a full one. Would catch: a portion's count sold as the table's.
+- `partial` is set in a range only.
+
+These hold today; look for the test of each and add the one that is missing.
+
+**Moves** nothing. **Files:** `exporters/query_spec.py`, `incremental/driver.py`, `tests/exporters/companion/*`, `tests/_support/`; what speaks of two or more report-assembly sites: the docstrings of `query_spec.py` and `driver.py`, `docs/architecture/companion-artifacts.md` (68, 74), `documentation-channel.md` (337, 465).
+**Tests:** `tests/exporters/companion tests/exporters/test_query_spec.py tests/exporters/test_companion_integration.py tests/incremental/test_companion_artifacts.py tests/incremental/test_driver.py`
+
+## Step 2. One place puts a warehouse together
+
+**Afterwards** "declared tables, calendar, supplements, range guard" is spelled out once and asked by all four: full export, window, and playback's `state` and `window`; opening a playback takes its list from there too. The design's "Before the feature", 2.
+
+**New**
+- One module in `exporters/dimensional`: a moment or a window, and a selection → the warehouse's compiled tables in order, guarded. Used by `export_dimensional`, `export_window` (dimensional only) and `ShapedPlayback`. Source and base keep their own path.
+
+**Cases**
+- The four entry points keep their signatures, and their tests stay as they are but for `tests/exporters/dimensional/test_guard_staged.py`, which replaces `stage_guarded_specs` where it is called today (4 lines): they follow the call.
+- Refusals keep their order: a source file that would be overwritten, an unknown table in the overlay, and only then a date outside the calendar. Would catch: an author who is told of the second mistake first, after a long run.
+- Playback reads a supplement's file and checks its cells once, at open, never per ask. Would catch: a file changed or deleted after opening that alters an answer.
+- An ask for the calendar or a supplement alone opens no moment and gives no notice.
+- An ask for some tables compiles only those.
+
+**Moves** nothing. **Files:** the new module, `exporters/dimensional/engine.py`, `incremental/driver.py`, `playback/shaped.py`, `test_guard_staged.py`; what `docs/architecture/dimensional.md`, `incremental.md` and `playback.md` say about who calls whom. Not `query_spec.py`: step 5 changes it at the same time.
+**Tests (heavy):** `tests/exporters/dimensional tests/exporters/test_date_dimension.py tests/exporters/test_supplements_compile.py tests/exporters/test_companion_integration.py tests/incremental tests/playback/test_shaped_*.py tests/test_notices.py`
+
+## Step 3. CSV: empty texts, and lengths with days
+
+**Afterwards** every CSV that forge writes shows an empty text or an empty `BLOB` as `""` and a missing value as nothing, and a length keeps its days and months. The design's "Empty text in CSV".
+
+**New:** nothing with a name of its own; the change is in `writers/csv.py`.
+
+**Cases**
+- Empty text, empty `BLOB` and missing value beside each other, by the fast path and by the Python path, in a table of several columns and of one. In a table of one column a missing value is an empty line. Would catch: a fast path that differs from the slow one.
+- An empty text inside a list or a struct keeps DuckDB's text.
+- `109 days 09:52:07.299783`, a negative one and one with months are written as DuckDB's text and cast back to the same value; a length without days or months keeps its form. Would catch: `9:52:07` for 109 days.
+- *From the design's list:* `compare` on the new forms: an empty line, an interval with days, `HUGEINT`. A CSV and a DuckDB export of the same tables are equal. For an interval, `compare` counts a day as 24 hours, as it does today.
+- `csv.writer` cannot write these forms, so `test_csv_rendering_parity.py` gets a reference of its own that states them in full.
+- What `main` states as a limit, that the two exports of a table with empty texts differ, is now a test that they are equal.
+
+**Moves** one table of one example: `main_specialty_code`, 8 empty texts in 12 rows, in nhs's `diagnostic_tests.csv` (source and base) and `dim_diagnostic_test.csv` (dimensional). In `outputs.tsv` that is 15 lines: per mode the full export, three portions and the range. No example has a length with days or a table of one column (counted in all exports). Nothing in DuckDB files, READMEs or manifests.
+**Files:** `writers/csv.py`, `tests/writers/test_csv.py`, `test_csv_rendering_parity.py`, `tests/compare/`; and these texts, untrue afterwards: `docs/architecture/writers.md` (lines 80-107), `compare.md` (232-241), `supplements.md` (394, the reason why `INTERVAL` is not declarable: the refusal stays, the reason changes), `dimensional.md` (1269), `source.md` (1126), `.claude/skills/export-config/SKILL.md` (846), `docs/migrations/json-keys-and-csv-cells.md` (50); a page in `docs/migrations/` that tells a consumer what changed and that `read_csv` needs `allow_quoted_nulls = false`. That a supplement's own file reads `""` as missing stays (a finding, the owner's to decide).
+**Tests:** `tests/writers tests/compare tests/test_cli_compare.py tests/exporters/test_bool_parse.py tests/recipes/test_page_queries.py`; then all examples.
+
+## Step 4. The config takes query tables and refuses what their text shows
+
+**Afterwards** an author can write `query_tables`, and every mistake that the text alone shows is refused when the config loads, with the table's name. The design's "What an author writes", "From the text, at load", decisions 4 and 6.
+
+**New**
+- A module at the package's root, beside `predicate_values.py`: a query's text → the finished tables it reads, whether it ends in an order of its own, or the refusal; several queries → their order, or the circle. Used by the config, and by step 7.
+- `QueryTableDecl` in `config/models.py` (`name`, `key`, `query`; optional `description`, `descriptions`, `references`) and `ExportConfig.query_tables`. Used by authors.
+- The fingerprint leaves `description` and `descriptions` out; key, links and query count.
+
+**Cases**
+- The page's example loads. Every rule of the design's "From the text, at load" has a config that is refused and, beside it, the nearest one that is allowed (`row_number() OVER (ORDER BY x)`, `string_agg(x ORDER BY x)`, `LIMIT` after `ORDER BY`).
+- The two tests that hold the lists of functions, as the design describes them; `nullif`, `split_part`, `date_trunc`, `round`, `coalesce` are among the allowed. Would catch: an ordinary query refused, or a DuckDB release that adds a clock function.
+- The list of what may stand in `FROM` holds for what the tree calls a `SELECT` and is none: `DESCRIBE t`, `SUMMARIZE t`, `FROM 'file.csv'`, `read_csv(…)`, `main.history`, `history`.
+- Two statements in one text are refused. A `PIVOT` without listed values gives the message of the design, not DuckDB's "Only SELECT statements can be serialized to json".
+- A circle of one, of two and of three; the message names it in order.
+- The list may not be empty, a key may not be empty, a column stands once in a key, `references` has the form `table.column`; only in `mode: dimensional`. As `supplements` does each of these.
+
+*From the design's list*
+
+| Case | Answer |
+|---|---|
+| A `WITH` name equal to a finished table that it reads | It reads the finished table; `WITH RECURSIVE` reads itself. Step 7 runs one |
+| Other upper or lower case than the config's | The same table, as in DuckDB. Hence two names that differ only in case are the same name, and a query table may not have one that is taken |
+| A comment or a semicolon at the end | Allowed, `; -- done` as well. What is handed on can stand inside brackets |
+| An input column called `today` or `current_date` | See "What the design missed", 1 |
+| DuckDB's macros that call the clock | Refused, like what they stand for |
+| A query that reads no table | Allowed: fixed rows, for which the author answers |
+| `ORDER BY` at the end of a `WITH`, a `UNION` or a subquery | Only the outermost counts, for the order of the rows and for `LIMIT` beside it. A `UNION`'s own is the outermost |
+| Its name against tables, supplements, `dim_date` | Refused, each named, as for supplements. (Bookkeeping names and overlay: step 7) |
+
+**Moves:** every manifest gains the line `"query_tables": null` in the config it embeds (`outputs.py` leaves that line out, a test holds it), and every drip in progress halts with the usual message. Nothing else.
+**Files:** the new module and its tests, `config/models.py`, `incremental/fingerprint.py`, `tests/config/`, `tests/incremental/test_fingerprint.py`; `docs/architecture/incremental.md`, the list of what the fingerprint leaves out.
+**Tests:** `tests/config tests/incremental/test_fingerprint.py tests/test_errors.py tests/exporters/companion/test_manifest.py` and the new ones
+
+## Step 5. README and manifest can describe a query table
+
+**Afterwards** a report that says "made by this query from these tables" is described in full. The design's "What a learner gets", decision 7.
+
+**New**
+- A form `query_table` in `TableForm`, with its label and its paragraph under "How to read these tables". Used by the README.
+- What a compiled table and its report carry for it: the query as written and the tables it reads. Used by the README, the manifest and step 7.
+- `tables[].query` in the manifest (the query, and the tables it reads), on query tables only, so the format version stays 7.
+
+**Cases** (on hand-built reports, as the tests of the calendar and the supplements do)
+- The README has the label, the author's description, one line that names the source tables and says that the query is in the manifest, and the columns with types, descriptions and links. The query itself is not in it. Would catch: an exercise that prints its answer.
+- In a range the line adds that the query read the whole tables. In a full export and a portion it does not.
+- In a CSV export with a query table the README says how to read `""`; not in DuckDB, not without a query table.
+- A query that reads no table: the line says nothing of sources.
+- A column without a description stays without one: nothing is taken over from the table it was counted from.
+- The manifest of an export without a query table has no key `query`.
+- The wording passes `test_wording.py`.
+
+**Moves** nothing. **Files:** `exporters/query_spec.py`, `exporters/companion/` (`reading_guide.py`, `readme.py`, `manifest.py`), a first small `exporters/query_tables.py` if the new class stands there, as `CalendarSource` and `SupplementSource` stand in theirs; `tests/exporters/companion/`; `docs/architecture/companion-artifacts.md` (the table of forms, line 278, and the manifest's keys).
+**Tests:** `tests/exporters/companion tests/exporters/test_consumer_readme.py tests/exporters/test_companion_integration.py`
+
+## Step 6. The compile hands out whole tables beside what it delivers
+
+**Afterwards** the one place of step 2 can be asked for some tables *whole*, as they stand at the moment exported, stored once, while it delivers what it delivers today, whole or as a day's changes, out of the same stored rows. The design's "How it works" 2, "Where it lives". Without such an ask nothing is stored that is not stored today.
+
+**New**
+- The dimensional compile takes the names wanted whole. Used by step 7 and, until then, by its tests.
+- A stored relation can say that it is built on one thread. Used by step 7.
+
+**Cases**
+- For each of the modes of growth (a table replaced, one with new and changed rows, one with new rows only), at several windows: the whole table equals playback's `state` at that moment, and what is delivered equals what `main` delivers. Would catch: a query that sees one day of a fact.
+- Each input's own query runs once per export, window or ask. `test_guard_staged.py` shows how to count statements.
+- An empty first window: typed, no rows.
+- What is stored goes when its moment goes: after 20 asks at 20 moments the connection holds no more than after 2.
+
+*From the design's list*
+
+| Case | Answer |
+|---|---|
+| An input in several parts (`journey`) | One stored table, the parts in order |
+| An input that the range guard has stored already | Read by the guard, the query and the writer, compiled once. In a window the guard looks at the day's changes and the query at the whole, so the changes are taken from the stored whole |
+| A calendar or supplement stored for one moment and read at the next | Right at both; see "What the design missed", 4 |
+| A failing query gives the connection its threads back | Also on interruption; see "What the design missed", 3 |
+
+**Moves** nothing. **Files:** `exporters/dimensional/engine.py`, step 2's module, `exporters/date_dimension.py`, `reader/staging.py`, `reader/emit.py`; tests beside them; `docs/architecture/reader.md` on staged relations.
+**Tests (heavy):** `tests/reader/test_staged_relations.py tests/reader/test_query_typed_batches.py tests/exporters/dimensional tests/exporters/test_date_dimension.py tests/incremental tests/playback/test_shaped_*.py`; then all examples.
+
+## Step 7. Query tables in an export: whole, in portions, as a range
+
+**Afterwards** an author's query tables are in the warehouse, in DuckDB and in CSV, right at every moment exported, and a mistake is refused before the first file is written. The design's "How it works" 3 to 5, "Daily portions", "From the columns", "From the rows", "What must always hold" 1 to 5. On a clean bundle; step 9 does the corrupted one.
+
+**New**
+- `exporters/query_tables.py`: compiled inputs and declarations → the compiled query tables, delivered as `snapshot`, after the supplements, in config order. Used by step 2's module.
+- One refusal class in `errors.py` for what columns and rows show.
+- The recipe `examples/recipes/query-tables/`: a query table, a second on top of it, a link, an `ORDER BY` that ends in a unique column, a cast sum; with its row in `docs/recipes/README.md`. `test_recipes.py` runs it, `test_determinism.py` runs it twice, and `test_horizon_acceptance.py` compares it day by day with an export that ends on that day. It is the first thing to build.
+
+**The page's "It is good when", word for word**, each as a test on a small world and by hand on a real bundle. The numbers are those of the design's own runs; a query written a little differently may give others, and then the check is the rule, not the number:
+1. "somebody builds `fact_session` from the example, and it says the same in a full export and at the end of daily portions" – by hand: retail, the page's query, 32,184 visits.
+2. "somebody builds revenue per customer and month from orders and returns, and the average per region from that" – by hand: Cascade, 5,764 and 120 rows. The test's world holds a customer with a return and no order in a month.
+3. "a learner runs the query from the config on the published tables and gets the published table" – by hand: retail, from the DuckDB file and from the CSV files, with nothing but the config and the README.
+
+**Cases**
+- On the way, after each of several portions, a query table equals its query over the whole tables of that moment; in a range too, where the file holds only the period's rows (retail, one day: 30,045 visits against 504). Would catch: a query over what is delivered.
+- Rows that leave: "carts left open in the last 7 days" ended with 272 rows on retail in the design's run, and with 5,377 by difference and key. The small world has such a query as well.
+- **Left untried so far: a CSV drip of something other than retail.** The marketplace of ride-sharing, 31 daily portions as CSV with two query tables: the newest folder equals the full export.
+- **Left untried so far: the link check.** A link that holds; one value without a row is refused and counted; a missing value is none; a supplement whose rows name customers who arrive later is refused in the first portion and passes in the full export.
+- The key: repeated values are refused with their number; `keys` stays empty, so the DuckDB file gets no `PRIMARY KEY`.
+- The order of the rows: the author's where the query ends in one, else by key. A top 10 stands in its own order. Two exports give the same bytes in CSV.
+- An entry in `key`, `descriptions` or `references` that names a column, a table or a target column that does not exist: refused before a query runs. Would catch: a mistyped link that is counted as broken.
+- A result column without a name, with a name declared columns may not have, or twice; a column that does not exist, with DuckDB's suggestion. The message shows the author's text and its line numbers, nothing of forge's.
+- A value that fails: refused with the table's name; at a portion, that portion is not written, the earlier ones stand and the cursor too.
+- A warehouse table called `history`, read by a query: the bundle's own is untouched for whatever reads it afterwards.
+- Every refusal leaves no file and no table behind, in both formats.
+- Without `query_tables`: `outputs.py` over all examples, nothing moves.
+
+*From the design's list*
+
+| Case | Answer |
+|---|---|
+| An empty first portion: typed, no rows, and a sum over nothing | The table is there with its types; a sum over nothing is one row, missing |
+| A link between columns of different types; to `dim_date.date_key` | Counted as text when the types differ, as the README tells the reader. The link to the calendar is counted like any other; the range guard does not look at query tables |
+| A link into a table that a range delivers in part | Counted against the whole table, marked `partial` |
+| A key with a missing value in it | Missing equals missing: two such rows repeat the key |
+| Bookkeeping table names; overlay slots | Refused as for supplements; a slot `table: fact_session` is filled |
+
+**Left untried so far: time and memory against `main`.** Retail with the four query tables of the design, full export and 35 monthly portions, tables compiled once. The prototype, which compiled twice, took 2.1 s against 1.2 s, and 57.2 s against 47.9 s.
+
+**Moves** nothing but by a query table. **Files:** those above, step 2's module; `docs/architecture/incremental.md` (the table of delivery classes, 169-180) and `dimensional.md` (77-96), which list the parts of a warehouse.
+**Tests (heavy):** the new ones, `tests/exporters/dimensional tests/exporters/companion tests/incremental tests/recipes tests/test_cli_export.py`
+
+## Step 8. Query tables in playback
+
+**Afterwards** `tables()`, `state` and `window` give query tables, as `snapshot`, after the supplements. The design's formats table, "What must always hold" 1 and 6. **Untried so far.**
+
+**New:** nothing with a name of its own.
+
+**Cases**
+- `state` at several moments equals the query over the other tables of the same answer, and the last one equals the full export. `window` gives the table as it stands at the window's end, whole. On the recipe, and by hand on retail at the design's four moments.
+- An ask for one table, for several and for all gives the same answer for each. A query table on top of another, alone. Asks at many moments, back and forth.
+- A `HUGEINT` sum arrives as text, a cast one as a number.
+- A refusal from the rows is a `PlaybackRefused` and spoils nothing for the next ask.
+
+*From the design's list*
+
+| Case | Answer |
+|---|---|
+| An ask for a query table alone | Its inputs are built, not delivered. A repeated key of an input delivered by `upsert` does not refuse it, for that check is about delivering. The inputs' own notices are given: they speak of values in the answer |
+| Whether playback can check columns at open without reading data | It can (tried for the second half): DuckDB describes each input's compiled query without running it, and then the query over empty tables of those types, with all its messages. The guard on links between declared tables does read data and must not run at open. If describing an input does read data, say so: then the first ask refuses, and step 9 has to be cut anew |
+
+**Measure** with `tools/qa/asks_cost.py`: retail, `state` and `window`, every table, against `main`; and a query table alone.
+**Moves** nothing without a query table. **Files:** `playback/shaped.py`, step 2's module, `exporters/query_tables.py`; `docs/architecture/playback.md` (580-602, 667-678, 734).
+**Tests (heavy):** `tests/playback/test_shaped_*.py tests/playback/test_refusal.py tests/exporters/dimensional/test_guard_staged.py` and the new ones
+
+## Step 9. Query tables on a corrupted bundle
+
+**Afterwards** the queries read the damaged tables, and an export fails only where it fails today. The design's "On a corrupted bundle".
+
+**New:** three notices, with codes: a repeated key, a broken link, a table left out. Used by the CLI and by playback's caller.
+
+**Cases**
+- Retail, corrupted with its own config: `fact_session` shows 48,782 product views, 48,689 on the clean bundle.
+- A repeated key and a broken link: the table is written, one notice each with the number; README and manifest are the same as on the clean bundle but for the row counts. Would catch: a README that gives the defect away.
+- A table lost, a column lost, a column turned into text under a `sum`: the query table is left out with DuckDB's message, and so is each that reads it. The same tables are missing in every portion, in a range and in playback's list. Would catch: yesterday's table left standing.
+- A `descriptions` or `references` entry that points nowhere is dropped with a notice.
+- A damaged value is refused; the message names `TRY(…)`, and with it the export passes, also for a broken JSON text.
+- An overlay slot for a table that is left out: as for a declared table that a corrupted bundle loses. The builder looks how that is today.
+- Daily portions of the corrupted marketplace end at the full export.
+- *From the design's list:* the order among rows with a repeated key: by key, then by all other columns, so that it is the same every time.
+
+**Moves** nothing without a query table. **Files:** `exporters/query_tables.py`, step 2's module, `playback/shaped.py`, tests; `docs/architecture/notices.md`, `docs/migrations/corrupted-bundle-exports.md` if it lists what is left out.
+**Tests:** the new ones, `tests/test_notices.py tests/test_cli_corrupted_bundle.py tests/exporters/dimensional/test_corrupted_bundle.py tests/incremental/test_corrupted_drip.py tests/playback/test_shaped_corrupted_bundle.py`
+
+## Step 10. `CLAUDE.md`, the author documentation, the lists of features
+
+**Afterwards** an author can write a query table from forge's own documentation, and no text of forge denies that there are any. The design's "What moves", last two paragraphs, and the limits it leaves to "the author documentation". It waits for 7, since the examples in it have to run; what 8 and 9 do stands in the design.
+
+- **`CLAUDE.md`**, in the page's words: Principle 1 becomes "**Everything about a dataset is in its config.** Its tables, names and formats are described there, and most things can be configured. The code knows no dataset: no `if nhs:`, no `if retail:`." Principle 3 gets the fourth named exception, tables made by a query: the author answers for what the query says, fixed texts such as "left at checkout" included, and the manifest shows the query. Then "three" in Principle 3 and in the invariant "Faithful reshaping"; "Integrity preserved"; "query table" in the vocabulary; "DO NOT", where a supplement's cells are never "derived from": a query table may.
+- **`docs/recipes/README.md`**, a section on query tables beside the index: what may stand in `FROM`; what is refused and what to write instead (`min(name)` for `any_value(name)`, `table.current_date`); end an `ORDER BY` with a unique column, for forge does not look for ties; `round` or `DECIMAL` for averages; divide by `nullif(…, 0)`; cast sums to `BIGINT`; a query can pass the full export and fail on one day (dividing by zero, a link from a supplement into a table that still grows); `TRY(…)` on a corrupted bundle; forge does not see a sum that counts twice; a long daily drip as CSV repeats the table in each folder.
+- **For who runs the query again:** the three limits of the design, and `allow_quoted_nulls = false` for CSV.
+- **`.claude/skills/export-config/SKILL.md`**: the list of top-level blocks (130), what an output value may trace to (1675), and when to reach for a query table.
+- **Lists that would leave it out:** `docs/CAPABILITIES.md`, `docs/architecture/README.md` (status, `ExportConfig`), `docs/architecture/date-dimension.md` (20 and 485: "three named exceptions"), `docs/architecture/references.md` (216).
+- The design's own status line: built. Moving it into the permanent documents is not part of this.
+
+**Cases:** every example in the new section is run by a test, those that are refused included. `grep -rn "three named\|Exactly three" CLAUDE.md docs .claude` finds nothing about these exceptions but in `docs/sprints`.
+**Moves** nothing. **Files:** the texts above and one test under `tests/recipes`.
+**Tests:** `tests/recipes/test_recipe_index.py tests/recipes/test_page_queries.py` and the new one
+
+---
+
+## Not part of this
+- Moving the design into the permanent documents; taking query tables up in a dataset.
+- What the page leaves out: protection from counting twice, queries over the raw bundle, source, stream and base exports.
+- `""` in a supplement's own file (`~/.claude/handoffs/warehouse-queries/findings.md`, 2).
+
+Findings go into `~/.claude/handoffs/warehouse-queries/findings.md`.
