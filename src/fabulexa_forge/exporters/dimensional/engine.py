@@ -1,4 +1,4 @@
-"""Dimensional export engine: QuerySpec, build_query_specs, export_dimensional.
+"""Dimensional compile engine: QuerySpec, build_query_specs.
 
 Compiles each table declaration into a deterministic QuerySpec by:
 1. Enforcing the SingleBranch guard.
@@ -38,20 +38,15 @@ from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
-    from pathlib import Path
 
     from fabulexa_forge.anchor import EffectiveAnchor, TemporalRender
     from fabulexa_forge.config.models import (
         ColumnDecl,
-        ExportConfig,
         SourceDecl,
         TableDecl,
     )
     from fabulexa_forge.derivations import TruncatedTape
-    from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
     from fabulexa_forge.exporters.election import Election
-    from fabulexa_forge.exporters.query_spec import ExportReport
-    from fabulexa_forge.exporters.supplements import ResolvedSupplement
     from fabulexa_forge.incremental.windows import Window
     from fabulexa_forge.notices import Notice, NoticeSink
     from fabulexa_forge.reader.emit import Emit
@@ -69,15 +64,6 @@ from fabulexa_forge.derivations.unreadable_history import typed_tracked_columns
 from fabulexa_forge.exporters.base_relations import (
     apply_base_relations,
     wrap_site_counts,
-)
-from fabulexa_forge.exporters.companion import (
-    validate_overlay_tables,
-    write_companion_artifacts,
-)
-from fabulexa_forge.exporters.date_dimension import (
-    check_date_refs_in_range,
-    compile_date_dimension_spec,
-    stage_guarded_specs,
 )
 from fabulexa_forge.exporters.dimensional.columns import (
     HISTORY_TEXT_COLUMN,
@@ -133,11 +119,6 @@ from fabulexa_forge.exporters.history_notice import (
 from fabulexa_forge.exporters.horizon import compose_window_delta_sql
 from fabulexa_forge.exporters.instant_formats import counted_instants
 from fabulexa_forge.exporters.json_keys import emit_unseen_json_keys
-from fabulexa_forge.exporters.output_target import (
-    fresh_output_target,
-    full_export_files,
-    refuse_existing_outputs,
-)
 from fabulexa_forge.exporters.partial_elections import (
     UnpublishableSite,
     on_unpublishable,
@@ -148,17 +129,12 @@ from fabulexa_forge.exporters.partial_elections import (
 from fabulexa_forge.exporters.query_spec import (
     QuerySpec,
     with_staged_reads,
-    write_query_specs,
 )
 from fabulexa_forge.exporters.selection_spine import matching_no_row_sql
-from fabulexa_forge.exporters.supplements import (
-    check_supplement_sources_not_outputs,
-    compile_supplement_specs,
-)
 from fabulexa_forge.notices import record_notice
 from fabulexa_forge.reader.documentation import ColumnDoc
 
-__all__ = ["QuerySpec", "build_query_specs", "export_dimensional"]
+__all__ = ["QuerySpec", "build_query_specs"]
 
 
 def _guard_fk_columns(
@@ -814,7 +790,7 @@ def build_query_specs(
             the pre-parameter surface. Must be None under a window. Either
             way the full-export compile reconciles its SCD-2 closing versions
             at the sidecar's branch `slice_at` (the one-shot's tape's end); a
-            tier-2 `state(T)` compiles through `build_tape_query_specs`,
+            tier-2 `state(T)` compiles through `build_state_query_specs`,
             which reconciles at its tape's `tape_end`.
         election: The resolved election, or None to resolve the all-default
             election internally (every kind elects record_id — the
@@ -872,7 +848,7 @@ def build_query_specs(
         return _build_windowed_query_specs(
             emit, config, anchor, window, notice_sink, resolved_election, tables
         )
-    return _build_full_query_specs(
+    compiled = _compile_tables(
         emit,
         config,
         anchor,
@@ -884,32 +860,30 @@ def build_query_specs(
         resolved_election,
         tables,
     )
+    _report_sites(emit, fork_path, compiled, notice_sink)
+    return [table.spec for table in compiled]
 
 
-def build_tape_query_specs(
+def build_state_query_specs(
     emit: "Emit",
     config: DimensionalConfig,
     anchor: "EffectiveAnchor | None",
-    tape: "TruncatedTape",
+    at_sim_time: int,
     notice_sink: "NoticeSink",
     *,
     election: "Election",
     tables: "Collection[str] | None",
 ) -> list[QuerySpec]:
-    """The full-export compile over an opened truncated tape (tier-2 `state(T)`).
+    """The tables as if the emit's slice ended at T (tier-2 `state(T)`).
 
-    `build_query_specs`' full-export compile (window None) against the tape's
-    sidecar view (`emit.with_sidecar(tape.sidecar)`), every base read
-    resolved through `tape.base_relations`, its SCD-2 closing versions
-    reconciled at `tape.tape_end` — the tape's end at or past `slice_at`,
-    None below it (sprint decision 5: no closing version in an earlier
-    state), never a bound read from the presented sidecar.
+    One horizon's compile (`_compile_horizon`), the one a window runs at its
+    end, its sites reported. No windowed rule runs.
 
     Args:
         emit: The open physical emit.
         config: The validated dimensional config.
         anchor: The resolved EffectiveAnchor, or None.
-        tape: The truncated tape at T (`open_truncated_tape`).
+        at_sim_time: The inclusive position T (ns).
         notice_sink: Receiver for plan notices.
         election: The resolved election.
         tables: The declared names to compile, or None for every table.
@@ -923,21 +897,11 @@ def build_tape_query_specs(
         ExportError: As `build_query_specs`' full-export compile.
     """
     _assert_tables_declared(config, tables)
-    return [
-        with_staged_reads(spec, tape.staged)
-        for spec in _build_full_query_specs(
-            emit.with_sidecar(tape.sidecar),
-            config,
-            anchor,
-            notice_sink,
-            tape.base_relations,
-            require_single_branch(tape.sidecar),
-            tape.tape_end,
-            _reconstructed_at(tape),
-            election,
-            tables,
-        )
-    ]
+    compiled = _compile_horizon(
+        emit, config, anchor, at_sim_time, notice_sink, election, tables
+    )
+    _report_sites(emit, require_single_branch(emit.sidecar), compiled, notice_sink)
+    return [table.spec for table in compiled]
 
 
 def _reconstructed_at(tape: "TruncatedTape") -> int | None:
@@ -955,53 +919,6 @@ def _assert_tables_declared(
         assert declared.issuperset(tables), (
             f"tables selects undeclared name(s): {sorted(set(tables) - declared)}"
         )
-
-
-def _build_full_query_specs(
-    emit: "Emit",
-    config: DimensionalConfig,
-    anchor: "EffectiveAnchor | None",
-    notice_sink: "NoticeSink",
-    base_relations: "Mapping[str, str] | None",
-    fork_path: str,
-    reconcile_at: int | None,
-    reconstructed_at: int | None,
-    election: "Election",
-    tables: "Collection[str] | None",
-) -> list[QuerySpec]:
-    """The full-export compile's specs, its notices reported (`_compile_tables`,
-    then `_report_sites`).
-
-    Args:
-        emit: The open emit (or its truncated view).
-        config: The validated dimensional config.
-        anchor: The resolved EffectiveAnchor, or None.
-        notice_sink: Receiver for plan notices.
-        base_relations: Physical base-table name -> replacing relation, or None.
-        fork_path: The sole branch.
-        reconcile_at: The tape's end SCD-2 closing versions reconcile at, or
-            None for none.
-        reconstructed_at: As `_compile_tables`.
-        election: The resolved election.
-        tables: The declared names to compile, or None for every table.
-
-    Returns:
-        One QuerySpec per compiled table, declaration order.
-    """
-    compiled = _compile_tables(
-        emit,
-        config,
-        anchor,
-        notice_sink,
-        base_relations,
-        fork_path,
-        reconcile_at,
-        reconstructed_at,
-        election,
-        tables,
-    )
-    _report_sites(emit, fork_path, compiled, notice_sink)
-    return [table.spec for table in compiled]
 
 
 def _report_sites(
@@ -1377,134 +1294,3 @@ def _build_windowed_query_specs(
             )
         )
     return specs
-
-
-def export_dimensional(
-    emit: "Emit",
-    config: "ExportConfig",
-    out: "Path",
-    fmt: Literal["csv", "duckdb"],
-    anchor: "EffectiveAnchor | None",
-    notice_sink: "NoticeSink",
-    overlay: "ReadmeOverlay | None",
-    supplements: "Sequence[ResolvedSupplement]",
-) -> "ExportReport":
-    """Run the dimensional exporter and write the star schema.
-
-    Resolves the election from `config.keys` and builds the QuerySpecs
-    (threading notice_sink and the resolved election to the compile). After
-    the plan compile and before any write, in order:
-    1. Compiles the generated calendar (`compile_date_dimension_spec(config
-       .date_dimension, write_mode='create')`) when `config.date_dimension`
-       is present, else no calendar spec.
-    2. Compiles the supplement specs (`compile_supplement_specs(...,
-       write_mode='create')`).
-    3. Runs `check_supplement_sources_not_outputs` over every file this
-       invocation writes — plan names + the calendar's name + supplement
-       names, so `dim_date.csv` joins the source-is-output list — (an empty
-       removed-directory set — a full export removes nothing).
-    4. Validates `overlay`'s `table:` slots against the same union when
-       `overlay` is present — so `table: dim_date` is a valid slot.
-    5. Stages every guarded part (`stage_guarded_specs`) and runs
-       `check_date_refs_in_range(emit, specs, config.date_dimension)` over
-       them as the last pre-write gate, when `config.date_dimension` is
-       present: the writers read the staged rows, so each fact query runs
-       once.
-    The calendar spec is appended after the declared tables and before the
-    supplement specs, so `write_query_specs` writes declared tables, then
-    `dim_date`, then supplements — all three flow through the same write
-    dispatch and companion write. Dispatches by `fmt` to the matching writer,
-    handing it the open `emit` (the writer materializes each spec through
-    `Emit.query_typed`), then writes the companion README + manifest and
-    returns the report. The target follows the one rule of
-    `exporters.output_target`: checked before the compile and again with every
-    table name, written whole or not at all.
-
-    Args:
-        emit: The open emit.
-        config: The validated export config (mode='dimensional').
-        out: The output target — interpreted by `fmt`: a **directory** that
-            receives one `<table>.csv` per declared table (`fmt='csv'`), or the
-            **`.duckdb` file path** to create or add to (`fmt='duckdb'`). The
-            two writers' output shapes (one file per table vs. one file holding
-            every table) are the reason `out` is a directory for CSV and a file
-            for DuckDB.
-        fmt: Output format. The CLI constrains the raw `--fmt` string to
-            `{'csv','duckdb'}` before this is reached (see `cmd_export`).
-        anchor: The resolved EffectiveAnchor, or None for raw sim_time integers.
-        notice_sink: Receiver for plan notices.
-        overlay: The parsed README overlay, or None.
-        supplements: The resolved supplements, empty when the config
-            declares none.
-
-    Returns:
-        The invocation's `ExportReport`: one `TableReport` per declared table
-        (but a table a marked bundle omits, `resolve_table`), then `dim_date`
-        when `config.date_dimension` is present, then one per supplement, in
-        declaration order (`0` row count for a table whose grain resolved to
-        no rows; such a table is still emitted — empty
-        typed DuckDB table or header-only CSV — never dropped). Both writers
-        obey this rule identically.
-
-    Raises:
-        OutputTargetExists: Under csv a file, under duckdb a table, that this
-            export writes already exists.
-        ExportError: Branch guard or a business rule fails; a supplement
-            name collides with a reserved bookkeeping table name.
-        TemporalRenderRequiresAnchor: A supplement TIMESTAMPTZ column with
-            no resolved anchor.
-        SupplementValueInvalid: A supplement cell does not cast to its
-            declared type.
-        SupplementSourceIsOutput: A file supplement's resolved source is a
-            file this invocation writes; the target rule refuses first a source
-            at the `.duckdb` path (ExportRuntimeError) or at a CSV companion
-            path (OutputTargetExists).
-        ReadmeOverlayUnknownTable: `overlay` names a table the compiled plan
-            does not produce.
-        DateRefOutOfRange: A `date_ref` value lies outside the declared
-            `date_dimension` range.
-        ExportRuntimeError: `out` exists and is not a DuckDB file
-            (fmt='duckdb'), a writer fails, or the companion artifacts fail
-            to write.
-        TemporalClassUnavailableError: Non-conformant temporal pair.
-    """
-    assert config.dimensional is not None
-    refuse_existing_outputs(out, (), config.mode, fmt)
-    election = resolve_election(emit.sidecar, config.keys)
-    specs = build_query_specs(
-        emit,
-        config.dimensional,
-        anchor,
-        None,
-        notice_sink,
-        base_relations=None,
-        election=election,
-        tables=None,
-    )
-    calendar_specs = (
-        [compile_date_dimension_spec(config.date_dimension, write_mode="create")]
-        if config.date_dimension is not None
-        else []
-    )
-    supplement_specs = compile_supplement_specs(
-        emit, supplements, anchor, write_mode="create"
-    )
-    all_names = (
-        [spec.table_name for spec in specs]
-        + [spec.table_name for spec in calendar_specs]
-        + [spec.table_name for spec in supplement_specs]
-    )
-    check_supplement_sources_not_outputs(
-        supplements, full_export_files(out, all_names, config.mode, fmt), ()
-    )
-    if overlay is not None:
-        validate_overlay_tables(overlay, all_names)
-    if config.date_dimension is not None:
-        specs = stage_guarded_specs(specs)
-        check_date_refs_in_range(emit, specs, config.date_dimension)
-    with fresh_output_target(out, all_names, config.mode, fmt):
-        report = write_query_specs(
-            emit, [*specs, *calendar_specs, *supplement_specs], out, fmt
-        )
-        write_companion_artifacts(emit, config, fmt, anchor, report, overlay, out, None)
-    return report

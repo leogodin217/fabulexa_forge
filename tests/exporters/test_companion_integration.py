@@ -51,7 +51,7 @@ from fabulexa_forge.errors import ReadmeOverlayUnknownTable
 from fabulexa_forge.exporters.base.engine import export_base
 from fabulexa_forge.exporters.companion.artifacts import companion_artifact_paths
 from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
-from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.exporters.source.engine import export_source
 from fabulexa_forge.incremental.driver import export_incremental_next, export_window
 from fabulexa_forge.incremental.windows import Window

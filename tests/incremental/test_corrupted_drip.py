@@ -75,7 +75,7 @@ from exporters._corrupted_bundles import (
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import ExportConfig, IncrementalConfig
 from fabulexa_forge.exporters.base.engine import export_base
-from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.exporters.source.engine import export_source
 from fabulexa_forge.incremental.driver import export_incremental_next
 from fabulexa_forge.incremental.windows import Window

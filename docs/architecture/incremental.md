@@ -61,6 +61,7 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
 | [`config/models.py`](../../src/fabulexa_forge/config/models.py) | `IncrementalConfig` — the cross-mode `incremental` cadence block (sibling of `mode` and `rebase`) and its parse-time validator |
 | [`exporters/query_spec.py`](../../src/fabulexa_forge/exporters/query_spec.py) | `QuerySpec` (`write_mode` / `upsert_key`) and `write_query_specs` — the mode-neutral compiled-table shape and full-export write dispatch every mode's windowed compile produces and this driver consumes |
 | [`exporters/dimensional/engine.py`](../../src/fabulexa_forge/exporters/dimensional/engine.py) | `build_query_specs(…, window)` — the dimensional horizon compile: the full-export compile over the truncated tape at each of the window's two horizons, composed per delivery class |
+| [`exporters/dimensional/warehouse.py`](../../src/fabulexa_forge/exporters/dimensional/warehouse.py) | `Warehouse.window` — the dimensional tables of a window, the calendar and the supplements after them, behind the range guard |
 | [`exporters/dimensional/windowing.py`](../../src/fabulexa_forge/exporters/dimensional/windowing.py) | `window_delivery_class` (the static per-table delivery class) and `check_key_columns_stable` (`KeyColumnsStable`, the always-on key rule `resolve_table` runs — [`dimensional.md`](dimensional.md) § Validation Rules), both over the one horizon-invariance reading `_channel_variance`; `resolve_upsert_delivery` (one window's delivery of an `upsert` table: `upsert`, the marked-bundle `snapshot` fallback with its `window-key-duplicate` notice, or `WindowKeyDuplicate`); `compose_window_delta_sql` |
 | [`derivations/truncated_tape.py`](../../src/fabulexa_forge/derivations/truncated_tape.py) | `open_truncated_tape` / `TruncatedTape` — the emit presented as a producer slice at a horizon ([`derivations.md`](derivations.md) § The truncated-tape surface) |
 | [`exporters/source/engine.py`](../../src/fabulexa_forge/exporters/source/engine.py) | `build_windowed_source_query_specs` — the source horizon compile (the plan and full-export renders over the truncated tape at the window's end horizon; `state` / `junction` snapshot, the event log narrowed to the window's events and appended), `source_window_delivery` |
@@ -81,10 +82,11 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
   plus an `out/.fabulexa-forge-cursor.json` sidecar. An explicit range writes a standalone
   artifact with no bookkeeping tables.
 - **Wraps the pure range export.** The driver computes a window and calls the
-  active mode's windowed compile (`build_query_specs` or `build_windowed_source_query_specs`)
-  + the windowed write path; it adds no new read surface. The dimensional
-  windowed compile is the mode's own full-export compile run over the truncated
-  tape (§ Horizon windowing) — the mode never sees a window.
+  active mode's windowed compile (`Warehouse.window`, over `build_query_specs`, or
+  `build_windowed_source_query_specs`) + the windowed write path; it adds no new
+  read surface. The dimensional windowed compile is the mode's own full-export
+  compile run over the truncated tape (§ Horizon windowing) — the mode never sees a
+  window.
 - **Anchor, consumed.** Calendar windows resolve through the single `EffectiveAnchor`
   the invocation already resolves (see [`anchor.md`](anchor.md)); the driver adds no
   second origin/zone precedence chain.
@@ -170,15 +172,14 @@ A supplement table ([`supplements.md`](supplements.md)) is `snapshot` in every
 emitting window — DuckDB replace, CSV the whole file in each drop — by
 construction: no horizon is taken to build it, so it is horizon-invariant and
 present whole from window 0, regardless of which rows it may name have arrived.
-The windowed compile passes `write_mode='replace'` to `compile_supplement_specs`
-and appends the supplement specs after the declared tables; an empty window and
-an explicit range deliver it whole like any snapshot table.
+`Warehouse.window` puts the supplement specs after the declared tables with
+`write_mode='replace'`; an empty window and an explicit range deliver it whole like
+any snapshot table.
 
 The generated calendar `dim_date` ([`date-dimension.md`](date-dimension.md)) is
-likewise `snapshot` in every emitting window: `compile_date_dimension_spec` is
-called with `write_mode='replace'` and its spec appended after the declared
-tables and before the supplements. Horizon-invariant by construction — it reads
-no emit table — so an empty window and an explicit range deliver it whole. A
+likewise `snapshot` in every emitting window: `Warehouse.window` puts its spec,
+`write_mode='replace'`, after the declared tables and before the supplements.
+Horizon-invariant by construction — it reads no emit table — so an empty window and an explicit range deliver it whole. A
 `date_ref` column's value channel is its input's under the one variance
 reading below — its source column's for the instant and parse shapes, its
 bound's for the bound shape — so a `date_ref` over a source that can change,

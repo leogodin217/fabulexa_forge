@@ -1249,7 +1249,7 @@ def test_next_csv_rename_failure_raises_no_drop_no_cursor(
 
 def test_duckdb_drip_equals_full_export(tmp_path: Path) -> None:
     """After draining, dim_entity in warehouse equals full-export warehouse (type-1 dim)."""
-    from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+    from fabulexa_forge.exporters.dimensional.export import export_dimensional
 
     emit_dir = _build_emit(tmp_path)
     config = _simple_config()
@@ -1313,7 +1313,7 @@ def test_csv_drip_equals_full_export(tmp_path: Path) -> None:
     """All CSV drops multiset-equal the full export for a type-1 dim (replace)."""
     import csv
 
-    from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+    from fabulexa_forge.exporters.dimensional.export import export_dimensional
 
     emit_dir = _build_emit(tmp_path)
     config = _simple_config()

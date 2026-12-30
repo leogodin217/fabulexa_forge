@@ -30,16 +30,14 @@ from fabulexa_forge.config.loader import load_export_config
 from fabulexa_forge.config.models import DateDimensionConfig, IncrementalConfig
 from fabulexa_forge.errors import DateRefOutOfRange
 from fabulexa_forge.exporters.date_dimension import stage_guarded_specs
-from fabulexa_forge.exporters.dimensional import engine
+from fabulexa_forge.exporters.dimensional import warehouse
 from fabulexa_forge.exporters.dimensional.engine import (
     build_query_specs,
-    export_dimensional,
 )
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.exporters.query_spec import query_spec_arrow
-from fabulexa_forge.incremental import driver
 from fabulexa_forge.incremental.driver import export_window
 from fabulexa_forge.incremental.windows import Window, parse_range
-from fabulexa_forge.playback import shaped
 from fabulexa_forge.playback.refusal import PlaybackRefused
 from fabulexa_forge.playback.shaped import open_shaped_playback
 from fabulexa_forge.reader import staging
@@ -289,7 +287,7 @@ def _export(
 ) -> None:
     """A full export of the recipe, staged through `record`."""
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(engine, "stage_guarded_specs", record.stage)
+        patch.setattr(warehouse, "stage_guarded_specs", record.stage)
         with open_emit(emit_dir) as emit:
             export_dimensional(
                 emit,
@@ -312,7 +310,7 @@ def _unstaged_export(
 ) -> None:
     """The same full export with the guarded parts left unstaged."""
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(engine, "stage_guarded_specs", _identity)
+        patch.setattr(warehouse, "stage_guarded_specs", _identity)
         with open_emit(emit_dir) as emit:
             export_dimensional(
                 emit,
@@ -376,7 +374,7 @@ def _range_export(
 ) -> None:
     """An explicit-range csv window of the recipe, staged by `stage`."""
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(driver, "stage_guarded_specs", stage)
+        patch.setattr(warehouse, "stage_guarded_specs", stage)
         with open_emit(emit_dir) as emit:
             anchor = _anchor_for(emit)
             export_window(
@@ -422,7 +420,7 @@ def test_shaped_asks_answer_the_staged_rows(
     with open_emit(emit_dir) as emit:
         anchor = _anchor_for(emit)
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(shaped, "stage_guarded_specs", recorder.stage)
+            patch.setattr(warehouse, "stage_guarded_specs", recorder.stage)
             head = open_shaped_playback(emit, config, anchor, discard_notice_sink)
             windowed = {t.name: t.table for t in head.window(0, 3 * DAY)}
             state = {t.name: t.table for t in head.state(3 * DAY)}

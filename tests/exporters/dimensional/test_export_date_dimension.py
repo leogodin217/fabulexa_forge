@@ -37,7 +37,7 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.errors import DateRefOutOfRange, SupplementValueInvalid
 from fabulexa_forge.exporters.companion import companion_artifact_paths
 from fabulexa_forge.exporters.companion.overlay import load_readme_overlay
-from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.exporters.supplements import load_supplements
 from fabulexa_forge.reader.emit import open_emit
 

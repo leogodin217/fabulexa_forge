@@ -32,7 +32,7 @@ from fabulexa_forge.config.models import (
     TableDecl,
     TimestampSpec,
 )
-from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.reader.emit import open_emit
 
 # ---------------------------------------------------------------------------

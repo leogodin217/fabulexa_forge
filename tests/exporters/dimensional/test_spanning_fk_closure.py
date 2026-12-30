@@ -24,8 +24,8 @@ from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.derivations.truncated_tape import open_truncated_tape
 from fabulexa_forge.exporters.dimensional.engine import (
     build_query_specs,
-    export_dimensional,
 )
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.incremental.driver import export_window
 from fabulexa_forge.incremental.windows import Window

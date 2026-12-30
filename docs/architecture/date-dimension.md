@@ -219,7 +219,8 @@ statement, so the bounds come from the one key authority and never from a Python
 re-implementation of `yyyymmdd`. The same before-any-write, evaluate-then-refuse
 posture as the supplement cell probe and `WindowKeyDuplicate`.
 
-The probed relation is evaluated once. Every entry point first stages each
+The probed relation is evaluated once. The warehouse, which every entry point asks
+for its tables ([`dimensional.md`](dimensional.md) § Surface), first stages each
 part of a `date_ref`-bearing table (`stage_guarded_specs`): the part becomes a
 single-read staged relation the spec carries (`QuerySpec.staged`), registered by
 the same sites as every spec's. The guard reads it through `Emit.probe`, which

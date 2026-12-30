@@ -32,7 +32,7 @@ from pydantic import ValidationError
 
 from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.errors import ExportError
-from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.exporters.dimensional.fk import find_membership_table
 from fabulexa_forge.exporters.dimensional.validation import resolve_table
 from fabulexa_forge.reader.emit import open_emit
