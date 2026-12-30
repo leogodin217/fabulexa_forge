@@ -50,14 +50,15 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
 |---|---|
 | [`config/models.py`](../../src/fabulexa_forge/config/models.py) | The two-tier config grammar (`ExportConfig`, `DimensionalConfig`, `TableDecl`, `SourceDecl`, `ColumnDecl`, `FkClause`, `DerivedSpec`, …) and its parse-time validators |
 | [`config/loader.py`](../../src/fabulexa_forge/config/loader.py) | `load_export_config` — YAML → validated `ExportConfig` |
-| [`exporters/dimensional/engine.py`](../../src/fabulexa_forge/exporters/dimensional/engine.py) | `build_query_specs`, `export_dimensional`, `QuerySpec` — the compile + dispatch entry points. `build_query_specs` takes an optional `window` and a required `base_relations: Mapping[str, str] \| None` (the full-export and windowed callers pass `None`; the playback seam's tier-2 `state` passes a truncated-relation mapping — [`playback.md`](playback.md) § The compile indirection), and `QuerySpec` carries `write_mode` / `view_name` / `view_sql`, for the windowed compile path ([`incremental.md`](incremental.md)) |
+| [`exporters/dimensional/engine.py`](../../src/fabulexa_forge/exporters/dimensional/engine.py) | `build_query_specs`, `export_dimensional`, `QuerySpec` — the compile + dispatch entry points. `build_query_specs` takes an optional `window` and a required `base_relations: Mapping[str, str] \| None` (the full-export and windowed callers pass `None`; a dimensional `state(T)` compiles through `build_tape_query_specs`, over a truncated-relation mapping — [`playback.md`](playback.md) § The compile indirection), and `QuerySpec` carries `write_mode` / `view_name` / `view_sql`, for the windowed compile path ([`incremental.md`](incremental.md)) |
+| [`exporters/dimensional/warehouse.py`](../../src/fabulexa_forge/exporters/dimensional/warehouse.py) | `Warehouse` — the one place that puts a warehouse together: the declared tables, then `dim_date`, then the supplements, behind the range guard. `export_dimensional` asks it for the tape's end, `export_window` for a window, a shaped playback for a window or the state at T and, at open, for the list of tables |
 | [`exporters/dimensional/grains.py`](../../src/fabulexa_forge/exporters/dimensional/grains.py) | `build_grain_sql` and the per-grain SQL builders — composing the reader faithful-read, versioned-intervals and journey relations; a table's SQL is one or more ordered parts (§ Determinism and ordering) |
 | [`exporters/dimensional/journey.py`](../../src/fabulexa_forge/exporters/dimensional/journey.py) | The `journey` grain's surface — its lifecycles in registry order, its `where` checks, its relation per lifecycle, and the declared values of its `lifecycle` and `state` columns |
 | [`exporters/dimensional/scd.py`](../../src/fabulexa_forge/exporters/dimensional/scd.py) | `build_scd2_sql` — the SCD-2 wide reconstruction, composing the versioned-intervals derivation over `projected_tracked_props` and the reader records relation |
 | [`exporters/dimensional/fk.py`](../../src/fabulexa_forge/exporters/dimensional/fk.py) | `build_fk_expr` — the labeled-edge pathfind, composing the reference-path and membership-edge derivations; `build_value_fk_expr` / `value_fk_hops` — the `via: value` edge; `find_membership_table` (delegating to the reader's membership locator) / `check_member_kind_declared` — the static member-kind check |
 | [`exporters/dimensional/populations.py`](../../src/fabulexa_forge/exporters/dimensional/populations.py) | `fk_destination_population_sql` — the population an FK closes over; `state_selected_sql` / `owner_selected_sql` — the `state` and owner-key narrowings a grain and its population share; `resolve_fk_surface` — the edge's elected identity surface |
 | [`exporters/dimensional/columns.py`](../../src/fabulexa_forge/exporters/dimensional/columns.py) | `build_column_expr` — the seven column source modes; `render_date_ref_expr` — the `date_ref` mode over the bare temporal and declared-parse renderers |
-| [`exporters/date_dimension.py`](../../src/fabulexa_forge/exporters/date_dimension.py) | `compile_date_dimension_spec`, `stage_guarded_specs`, `check_date_refs_in_range` — the generated calendar and the range guard, read by this mode, the incremental driver, and the shaped playback head alike ([`date-dimension.md`](date-dimension.md)) |
+| [`exporters/date_dimension.py`](../../src/fabulexa_forge/exporters/date_dimension.py) | `compile_date_dimension_spec`, `stage_guarded_specs`, `check_date_refs_in_range` — the generated calendar and the range guard, called by `Warehouse` ([`date-dimension.md`](date-dimension.md)) |
 | [`exporters/dimensional/lookup.py`](../../src/fabulexa_forge/exporters/dimensional/lookup.py) | `build_lookup_expr`, `check_lookup_temporal_safety` — the `lookup` mode (composing the reference-path derivation, terminal `prop__<property>`) and its type-1 temporal-safety business rule |
 | [`exporters/dimensional/validation.py`](../../src/fabulexa_forge/exporters/dimensional/validation.py) | The business rules run against the sidecar before any SQL is emitted |
 | [`exporters/dimensional/windowing.py`](../../src/fabulexa_forge/exporters/dimensional/windowing.py) | The one horizon-variance reading `KeyColumnsStable` and the delivery classifier share |
@@ -76,19 +77,20 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
   CSV and a file for DuckDB.
 - **Supplements.** `export_dimensional` takes the resolved supplement set
   beside the overlay (`supplements: Sequence[ResolvedSupplement]`, empty when the
-  config declares none — [`supplements.md`](supplements.md)). After the plan
-  compile and before any write it compiles each supplement to a `QuerySpec`
-  (`compile_supplement_specs`, `write_mode='create'`), runs the source-is-output
-  gate over the invocation's planned output paths, and validates the overlay's
-  `table:` slots against the union of plan and supplement names. Supplement specs
-  are appended after the declared tables in declaration order and flow through
-  the same write dispatch and companion write. A supplement is not a kind: it is
+  config declares none — [`supplements.md`](supplements.md)) and hands it to the
+  warehouse, which compiles each supplement to a `QuerySpec`
+  (`compile_supplement_specs`) after the plan compile and appends the specs after
+  the declared tables in declaration order. They flow through the same write
+  dispatch and companion write. Before any write `export_dimensional` runs the
+  source-is-output gate over the invocation's planned output paths and validates
+  the overlay's `table:` slots against the union of plan and supplement names (the
+  `check_names` it gives the warehouse). A supplement is not a kind: it is
   neither an `fk` target nor a `lookup` source, takes no key election, and no
   `render:` / `derived:` election reaches it.
-- **Date dimension.** With `date_dimension` declared, `export_dimensional`
-  compiles the generated calendar to a `QuerySpec` after the plan compile
-  (`compile_date_dimension_spec`, `write_mode='create'`) and appends it after
-  the declared tables and before the supplement specs; the overlay's `table:`
+- **Date dimension.** With `date_dimension` declared, the warehouse compiles the
+  generated calendar to a `QuerySpec` after the plan compile
+  (`compile_date_dimension_spec`) and puts it after the declared tables and
+  before the supplement specs; the overlay's `table:`
   slots and the source-is-output gate read the union of plan, `dim_date`, and
   supplement names. The range guard (`check_date_refs_in_range`) is the last
   pre-write gate — after the plan compile, the calendar compile, the supplement

@@ -42,9 +42,10 @@ Two tiers with different layer heights under one package:
   `exporters.*` or `config`.
 - **Tier 2 (shaped)** — `open_shaped_playback` / `ShapedPlayback` /
   `ShapedTable`. Imports `config` (the shape envelope), the modes' pure
-  compile surfaces, the notice channel ([`notices.md`](notices.md)), the
-  derivations truncated-tape surface, and the reader's `Emit` (to compose the
-  truncated emit view). It sits above the modes. Its stream-shaped sibling —
+  compile surfaces (a dimensional shape's is `Warehouse`,
+  [`dimensional.md`](dimensional.md) § Surface, which opens the truncated tape
+  for `state(T)`), the notice channel ([`notices.md`](notices.md)), and the
+  reader's `Emit`. It sits above the modes. Its stream-shaped sibling —
   `open_stream_playback` / `StreamPlayback` / `resolve_stream_render` /
   `StreamRender` — sits at the same layer height and imports the streaming
   exporter's pure compile/render surfaces only; its contract is
@@ -543,7 +544,7 @@ the shape declares, each tagged with its **delivery class** (`snapshot` /
 declaration and knowable at open through `tables()` — never a refusal — so a
 caller provisions sinks before the first ask. For a dimensional shape the
 answer is the incremental driver's horizon compile, run through the same
-`build_query_specs` call ([`incremental.md`](incremental.md) § Horizon
+`Warehouse.window` call ([`incremental.md`](incremental.md) § Horizon
 windowing): per table, `state(T2 − 1)` whole for a `snapshot` declaration, else
 its delta against `state(T1 − 1)` reconciled by the declared key — so
 `window(T1, T2)` and `state(T2 − 1)` agree on every `snapshot` table, and
@@ -579,8 +580,8 @@ column whose typed rendering of an unresolvable reference reaches NULL
 
 **Supplement tables.** A dimensional shape's table set includes its supplements
 ([`supplements.md`](supplements.md)): `open_shaped_playback` resolves them from
-the config through `load_supplements`, against the directory the config was loaded
-from (`ExportConfig.config_dir`). The caller passes nothing for them. Each declared
+the config through `load_supplements`, once the config is validated, against the
+directory the config was loaded from (`ExportConfig.config_dir`). The caller passes nothing for them. Each declared
 file is read once, at open; the head never reads it again. A file that is missing or
 malformed refuses the open with the resolver's `ConfigError`, and so does a `file`
 on a config built in memory, which has no directory. `tables()` reports each with
@@ -589,9 +590,9 @@ member of the per-ask `tables` selection — the three gates range over the unio
 declared and supplement names. Static completeness holds for supplements outright: every
 supplement gate (the reserved-name gate, the `TIMESTAMPTZ` anchor rule, the
 cell probe) is a pure function of the declaration, the resolved rows, and the
-anchor, touches no emit table, and runs at open through
-`compile_supplement_specs`; open still reads no emit data, and no supplement
-ask ever refuses. A supplement's answer is horizon-invariant and never depends
+anchor, touches no emit table, and runs at open, once, through
+`compile_supplement_specs` (`Warehouse.delivery_classes`); open still reads no emit
+data, and no supplement ask ever refuses. A supplement's answer is horizon-invariant and never depends
 on the selection, so projection invariance holds for it trivially.
 
 **The calendar table.** With `date_dimension` declared, a dimensional shape's

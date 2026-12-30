@@ -74,11 +74,6 @@ from fabulexa_forge.exporters.companion import (
     validate_overlay_tables,
     write_companion_artifacts,
 )
-from fabulexa_forge.exporters.date_dimension import (
-    check_date_refs_in_range,
-    compile_date_dimension_spec,
-    stage_guarded_specs,
-)
 from fabulexa_forge.exporters.dimensional.columns import (
     HISTORY_TEXT_COLUMN,
     election_source,
@@ -151,10 +146,7 @@ from fabulexa_forge.exporters.query_spec import (
     write_query_specs,
 )
 from fabulexa_forge.exporters.selection_spine import matching_no_row_sql
-from fabulexa_forge.exporters.supplements import (
-    check_supplement_sources_not_outputs,
-    compile_supplement_specs,
-)
+from fabulexa_forge.exporters.supplements import check_supplement_sources_not_outputs
 from fabulexa_forge.notices import record_notice
 from fabulexa_forge.reader.documentation import ColumnDoc
 
@@ -1391,32 +1383,15 @@ def export_dimensional(
 ) -> "ExportReport":
     """Run the dimensional exporter and write the star schema.
 
-    Resolves the election from `config.keys` and builds the QuerySpecs
-    (threading notice_sink and the resolved election to the compile). After
-    the plan compile and before any write, in order:
-    1. Compiles the generated calendar (`compile_date_dimension_spec(config
-       .date_dimension, write_mode='create')`) when `config.date_dimension`
-       is present, else no calendar spec.
-    2. Compiles the supplement specs (`compile_supplement_specs(...,
-       write_mode='create')`).
-    3. Runs `check_supplement_sources_not_outputs` over every file this
-       invocation writes — plan names + the calendar's name + supplement
-       names, so `dim_date.csv` joins the source-is-output list — (an empty
-       removed-directory set — a full export removes nothing).
-    4. Validates `overlay`'s `table:` slots against the same union when
-       `overlay` is present — so `table: dim_date` is a valid slot.
-    5. Stages every guarded part (`stage_guarded_specs`) and runs
-       `check_date_refs_in_range(emit, specs, config.date_dimension)` over
-       them as the last pre-write gate, when `config.date_dimension` is
-       present: the writers read the staged rows, so each fact query runs
-       once.
-    The calendar spec is appended after the declared tables and before the
-    supplement specs, so `write_query_specs` writes declared tables, then
-    `dim_date`, then supplements — all three flow through the same write
-    dispatch and companion write. Dispatches by `fmt` to the matching writer,
-    handing it the open `emit` (the writer materializes each spec through
-    `Emit.query_typed`), then writes the companion README + manifest and
-    returns the report. The target follows the one rule of
+    Asks the warehouse for every table at the tape's end (`Warehouse.full`):
+    the declared tables, then `dim_date`, then the supplements. Two refusals
+    run over all their names before the range guard reads a row:
+    `check_supplement_sources_not_outputs` over every file this invocation
+    writes (a full export removes no directory), then the `overlay`'s `table:`
+    slots, so `table: dim_date` is a valid slot. Dispatches by `fmt` to the
+    matching writer, handing it the open `emit` (the writer materializes each
+    spec through `Emit.query_typed`), then writes the companion README +
+    manifest and returns the report. The target follows the one rule of
     `exporters.output_target`: checked before the compile and again with every
     table name, written whole or not at all.
 
@@ -1468,43 +1443,24 @@ def export_dimensional(
             to write.
         TemporalClassUnavailableError: Non-conformant temporal pair.
     """
-    assert config.dimensional is not None
+    # The warehouse compiles its declared tables through this module.
+    from fabulexa_forge.exporters.dimensional.warehouse import Warehouse
+
     refuse_existing_outputs(out, (), config.mode, fmt)
     election = resolve_election(emit.sidecar, config.keys)
-    specs = build_query_specs(
-        emit,
-        config.dimensional,
-        anchor,
-        None,
-        notice_sink,
-        base_relations=None,
-        election=election,
-        tables=None,
-    )
-    calendar_specs = (
-        [compile_date_dimension_spec(config.date_dimension, write_mode="create")]
-        if config.date_dimension is not None
-        else []
-    )
-    supplement_specs = compile_supplement_specs(
-        emit, supplements, anchor, write_mode="create"
-    )
-    all_names = (
-        [spec.table_name for spec in specs]
-        + [spec.table_name for spec in calendar_specs]
-        + [spec.table_name for spec in supplement_specs]
-    )
-    check_supplement_sources_not_outputs(
-        supplements, full_export_files(out, all_names, config.mode, fmt), ()
-    )
-    if overlay is not None:
-        validate_overlay_tables(overlay, all_names)
-    if config.date_dimension is not None:
-        specs = stage_guarded_specs(specs)
-        check_date_refs_in_range(emit, specs, config.date_dimension)
-    with fresh_output_target(out, all_names, config.mode, fmt):
-        report = write_query_specs(
-            emit, [*specs, *calendar_specs, *supplement_specs], out, fmt
+
+    def check_names(names: "Sequence[str]") -> None:
+        check_supplement_sources_not_outputs(
+            supplements, full_export_files(out, names, config.mode, fmt), ()
         )
+        if overlay is not None:
+            validate_overlay_tables(overlay, names)
+
+    specs = Warehouse(
+        emit, config, anchor, election, notice_sink, lambda: supplements
+    ).full(check_names)
+    names = [spec.table_name for spec in specs]
+    with fresh_output_target(out, names, config.mode, fmt):
+        report = write_query_specs(emit, specs, out, fmt)
         write_companion_artifacts(emit, config, fmt, anchor, report, overlay, out, None)
     return report
