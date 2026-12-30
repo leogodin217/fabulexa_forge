@@ -4,8 +4,8 @@ it, and the rules that pick them.
 Pure functions over the table reports, the anchor and the window's facts; no
 emit, no SQL. `companion/readme.py` places the results and renders what comes
 from the author, the emit and the dictionary. Text is chosen by what this
-export holds. Only the mode's opening sentences are the same for every export
-of a mode; after them, no form, column or delivery it lacks is mentioned.
+export holds. The mode's opening sentences may speak of what an export lacks;
+after them, no form, column or delivery it lacks is mentioned.
 
 A `{placeholder}` in a constant is filled with a code span, an instant, a
 number or another constant of this module.
@@ -18,10 +18,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Final, Literal
 
 from fabulexa_forge.anchor import EPOCH_UNITS, is_epoch, render_ts
-from fabulexa_forge.exporters.date_dimension import (
-    DATE_DIMENSION_KEY_COLUMN,
-    DATE_DIMENSION_TABLE_NAME,
-)
+from fabulexa_forge.exporters.date_dimension import DATE_DIMENSION_TABLE_NAME
 from fabulexa_forge.exporters.reserved_names import RESERVED_TABLE_NAMES
 
 if TYPE_CHECKING:
@@ -112,8 +109,7 @@ _TABLE_COUNT = "{count} tables, listed under [Tables](#tables)."
 _MODE_SENTENCES: Final[Mapping[Literal["dimensional", "source", "base"], str]] = {
     "dimensional": (
         "This is a star schema. Fact tables record what happened; dimension tables"
-        ' describe who, what and where. A column marked "joins" holds the key of the'
-        " table it names: join on the two being equal."
+        " describe who, what and where. {joins}"
     ),
     "source": (
         "These tables are laid out the way an application's own database keeps them:"
@@ -126,6 +122,18 @@ _MODE_SENTENCES: Final[Mapping[Literal["dimensional", "source", "base"], str]] =
         " answer worked out from another version of this data."
     ),
 }
+
+_JOINS_A_KEY = (
+    'A column marked "joins" holds the key of the table it names: join on the two'
+    " being equal."
+)
+_JOINS_ANY_COLUMN = (
+    'A column marked "joins" matches the column it names: join on the two being'
+    " equal. Where several rows there hold the same value, the join finds all of"
+    " them."
+)
+"""The same beside a query table's link, which may lead to any column, a key or
+not."""
 
 _FORM_PARAGRAPHS: Final[Mapping[TableForm, str]] = {
     "fact": (
@@ -173,19 +181,17 @@ _FORM_PARAGRAPHS: Final[Mapping[TableForm, str]] = {
         " record that had ended by then is still here; one that had not begun yet is"
         " not."
     ),
-    "calendar": (
-        "**The calendar** ({calendar}) holds one row per day. A column that joins it"
-        " {holds}."
-    ),
+    "calendar": "**The calendar** ({calendar}) holds one row per day.",
     "side_table": (
         "**Side tables** hold extra rows supplied with the data, such as a price"
         ' list. Their columns carry no "joins" mark, even where they match another'
         " table."
     ),
     "query_table": (
-        "**Query tables** hold the answer to a query, such as the number of orders"
-        " per customer. Where the query read other tables of this dataset, the"
-        " table's section names them."
+        "**Query tables** hold the answer to a query, such as several tables joined"
+        " into one, the latest row for each thing, or the number of orders per"
+        " customer. Where the query read other tables of this dataset, the table's"
+        " section names them."
     ),
 }
 """Each form's paragraph, in the order the README gives them."""
@@ -197,8 +203,7 @@ _PICK_ONE_VERSION = (
     "- the values at the time of the fact: keep the version that began at or before"
     " the fact's time ({start}) and had not ended by then."
 )
-_HOLDS_DAY_KEY = "holds the key of one day"
-_NAMES_DAY = "names one day"
+_JOINS_A_DAY = "A column that joins it holds the key of one day."
 _LOG_COUNTED = "Some dates in {changes} are whole numbers: {dates}."
 _LOG_COUNTED_DATE = "{name} of {item_type} counts {unit}"
 _LOG_BESIDE_CURRENT_RECORDS = "Current records show only the latest values."
@@ -434,20 +439,13 @@ def _change_log_paragraph(
     return " ".join(sentences)
 
 
-def _calendar_paragraph(tables: Sequence[TableReport]) -> str:
-    """The calendar's paragraph. A column that joins it holds its key, but a query
-    table's may hold the date itself; beside one that does, the sentence fits both."""
-    by_key = all(
-        reference.column == DATE_DIMENSION_KEY_COLUMN
-        for table in tables
-        for references in table.references.values()
-        for reference in references
-        if reference.table == DATE_DIMENSION_TABLE_NAME
+def _calendar_paragraph(joins_keys_only: bool) -> str:
+    """The calendar's paragraph, saying what a column that joins it holds only
+    where each such column holds its key."""
+    paragraph = _FORM_PARAGRAPHS["calendar"].format(
+        calendar=code_span(DATE_DIMENSION_TABLE_NAME)
     )
-    return _FORM_PARAGRAPHS["calendar"].format(
-        calendar=code_span(DATE_DIMENSION_TABLE_NAME),
-        holds=_HOLDS_DAY_KEY if by_key else _NAMES_DAY,
-    )
+    return f"{paragraph} {_JOINS_A_DAY}" if joins_keys_only else paragraph
 
 
 def _every_record_paragraphs(tables: Sequence[TableReport]) -> str:
@@ -463,6 +461,7 @@ def _form_paragraph(
     form: TableForm,
     tables: Sequence[TableReport],
     windowed: WindowedArtifactState | None,
+    joins_keys_only: bool,
 ) -> str:
     """What the section says of one present form."""
     if form == "dimension_history":
@@ -472,7 +471,7 @@ def _form_paragraph(
     if form == "every_record":
         return _every_record_paragraphs(tables)
     if form == "calendar":
-        return _calendar_paragraph(tables)
+        return _calendar_paragraph(joins_keys_only)
     return _FORM_PARAGRAPHS[form]
 
 
@@ -536,15 +535,21 @@ def how_to_read(
     Returns:
         The mode's sentence, one paragraph per form present, in the order of
         `_FORM_PARAGRAPHS`, then the closing notes that apply. The mode's
-        sentence is the same for every export of the mode, so it may speak of
-        fact tables or of a "joins" mark this export has none of. What follows
-        it names no form and no column the export does not hold, and on a
-        range it does not say that the change log shows how an item looked
-        earlier.
+        sentence may speak of fact tables or of a "joins" mark this export has
+        none of. It and the calendar's paragraph call what a column joins a key
+        only where no query table declares a link: such a link may lead to any
+        column. What follows the mode's sentence names no form and no column the
+        export does not hold, and on a range it does not say that the change log
+        shows how an item looked earlier.
     """
-    paragraphs = [_MODE_SENTENCES[mode]]
+    joins_keys_only = not any(
+        table.query is not None and table.references for table in tables
+    )
+    joins = _JOINS_A_KEY if joins_keys_only else _JOINS_ANY_COLUMN
+    paragraphs = [_MODE_SENTENCES[mode].format(joins=joins)]
     paragraphs.extend(
-        _form_paragraph(form, tables, windowed) for form in _present_forms(tables)
+        _form_paragraph(form, tables, windowed, joins_keys_only)
+        for form in _present_forms(tables)
     )
     epoch_times = any(
         is_epoch(render)

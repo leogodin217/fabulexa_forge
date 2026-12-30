@@ -50,9 +50,9 @@ _READ_ALL = (
 _WHOLE = "Holds every row, as it stood at the end of this period."
 _NEWEST_FOLDER = "Each folder holds this table whole: use the newest one."
 _PARAGRAPH = (
-    "**Query tables** hold the answer to a query, such as the number of orders per"
-    " customer. Where the query read other tables of this dataset, the table's section"
-    " names them."
+    "**Query tables** hold the answer to a query, such as several tables joined into"
+    " one, the latest row for each thing, or the number of orders per customer. Where"
+    " the query read other tables of this dataset, the table's section names them."
 )
 _EMPTY_TEXTS = (
     'In the CSV files `""` is an empty text, and an empty field is NULL. DuckDB reads'
@@ -239,60 +239,118 @@ def test_columns_have_type_link_and_the_authors_description_alone(
     ]
 
 
-def test_a_link_to_a_table_with_history_says_it_has_versions(emit_dir: Path) -> None:
-    """As a declared table's does: a join on the key alone meets each version."""
-    history = plain_table_report("dim_actor", _ACTORS.columns, "dimension_history")
+_STAR = (
+    "This is a star schema. Fact tables record what happened; dimension tables describe"
+    " who, what and where."
+)
+_JOINS_A_KEY = (
+    'A column marked "joins" holds the key of the table it names: join on the two being'
+    " equal."
+)
+_JOINS_ANY_COLUMN = (
+    'A column marked "joins" matches the column it names: join on the two being equal.'
+    " Where several rows there hold the same value, the join finds all of them."
+)
+_ONE_ROW_PER_DAY = "**The calendar** (`dim_date`) holds one row per day."
+_JOINS_A_DAY = "A column that joins it holds the key of one day."
+
+_CUSTOMERS = plain_table_report(
+    "dim_customer",
+    (("customer_id", "VARCHAR"), ("region", "VARCHAR")),
+    "dimension_history",
+)
+_STORES = plain_table_report(
+    "dim_store", (("store_key", "INTEGER"), ("region", "VARCHAR")), "dimension"
+)
+_DAYS = plain_table_report(
+    "dim_date",
+    (("date_key", "INTEGER"), ("date", "DATE"), ("month", "INTEGER")),
+    "calendar",
+)
+_ORDERS = replace(
+    plain_table_report("fact_order", (("store_key", "INTEGER"),), "fact"),
+    references={"store_key": (ColumnReference("dim_store", "store_key", None, False),)},
+)
+_REGIONS = replace(
+    plain_table_report("orders_by_region", (("value", "VARCHAR"),), "query_table"),
+    query=QuerySource(sql=_SQL, tables=("fact_order",)),
+)
+
+
+def _star_readme(emit_dir: Path, *query_tables: TableReport) -> str:
+    """The README of a small star, then `query_tables`."""
     with open_emit(emit_dir) as emit:
-        readme = render_readme(
+        return render_readme(
             titled_config("dimensional"),
             emit,
             "duckdb",
-            ExportReport(tables=(history, _CALENDAR, _SHIFTS)),
+            ExportReport(tables=(_ORDERS, _CUSTOMERS, _STORES, _DAYS, *query_tables)),
             None,
             None,
             None,
             _MANIFEST,
         )
 
-    assert column_lines(readme, "shifts_per_actor", "full_name") == [
-        "- `full_name` (VARCHAR, joins `dim_actor.full_name` (one row per version))"
+
+@pytest.mark.parametrize(
+    ("table", "column", "type_text", "mark"),
+    [
+        pytest.param("dim_store", "store_key", "INTEGER", "", id="key"),
+        pytest.param("dim_store", "region", "VARCHAR", "", id="shared-value"),
+        pytest.param("dim_date", "date_key", "INTEGER", "", id="calendar-key"),
+        pytest.param("dim_date", "date", "DATE", "", id="calendar-date"),
+        pytest.param("dim_date", "month", "INTEGER", "", id="calendar-month"),
+        pytest.param(
+            "dim_customer",
+            "customer_id",
+            "VARCHAR",
+            " (one row per version)",
+            id="history-id",
+        ),
+        pytest.param(
+            "dim_customer",
+            "region",
+            "VARCHAR",
+            " (one row per version)",
+            id="history-shared-value",
+        ),
+    ],
+)
+def test_a_link_is_described_as_any_column_may_be(
+    emit_dir: Path, table: str, column: str, type_text: str, mark: str
+) -> None:
+    """A query table may link to a column that several rows share. Read from the
+    top down to the column's line, no sentence says that the link leads to a key,
+    of a table or of a day; a table with history still says it has versions."""
+    linked = replace(
+        _REGIONS,
+        columns=(("value", type_text),),
+        references={"value": (ColumnReference(table, column, None, False),)},
+    )
+
+    readme = _star_readme(emit_dir, linked)
+
+    assert f"\n\n{_STAR} {_JOINS_ANY_COLUMN}\n\n" in readme
+    assert f"\n\n{_ONE_ROW_PER_DAY}\n\n" in readme
+    assert "holds the key" not in readme
+    assert column_lines(readme, "orders_by_region", "value") == [
+        f"- `value` ({type_text}, joins `{table}.{column}`{mark})"
     ]
 
 
 @pytest.mark.parametrize(
-    ("column", "sentence"),
-    [
-        ("date_key", "A column that joins it holds the key of one day."),
-        ("date", "A column that joins it names one day."),
-    ],
+    "query_tables",
+    [pytest.param((), id="no-query-table"), pytest.param((_REGIONS,), id="no-link")],
 )
-def test_the_calendars_paragraph_fits_what_joins_it(
-    emit_dir: Path, column: str, sentence: str
+def test_without_a_query_tables_link_a_join_leads_to_a_key(
+    emit_dir: Path, query_tables: tuple[TableReport, ...]
 ) -> None:
-    """A query table may link a date to the calendar's `date`: then no column is
-    said to hold the calendar's key."""
-    calendar = plain_table_report(
-        "dim_date", (("date_key", "INTEGER"), ("date", "DATE")), "calendar"
-    )
-    table = replace(
-        _SHIFTS,
-        references={"first_day": (ColumnReference("dim_date", column, None, False),)},
-    )
-    with open_emit(emit_dir) as emit:
-        readme = render_readme(
-            titled_config("dimensional"),
-            emit,
-            "duckdb",
-            ExportReport(tables=(calendar, table)),
-            None,
-            None,
-            None,
-            _MANIFEST,
-        )
+    """Every link of a declared table does, and a query table without one
+    changes nothing about it."""
+    readme = _star_readme(emit_dir, *query_tables)
 
-    assert (
-        f"**The calendar** (`dim_date`) holds one row per day. {sentence}\n" in readme
-    )
+    assert f"\n\n{_STAR} {_JOINS_A_KEY}\n\n" in readme
+    assert f"\n\n{_ONE_ROW_PER_DAY} {_JOINS_A_DAY}\n\n" in readme
 
 
 def test_a_calendar_link_keeps_the_authors_description(emit_dir: Path) -> None:

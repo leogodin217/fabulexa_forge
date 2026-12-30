@@ -304,15 +304,18 @@ the table's heading.
   `c5dfd3…`), where the author's description says which records the table holds in the
   domain's words. The change log keeps the line, described or not: its description rarely
   says which of its sources is short.
-- **The paragraphs.** Only the mode's opening sentences are the same for every export of the
-  mode, so they may speak of fact tables or of a "joins" mark that this export has none of.
-  After them, no form, column or delivery the export lacks is mentioned. The paragraph on
-  dimensions with history names the bounds of the first such table that delivers both. The
-  calendar's says that a column that joins it holds the key of one day, or, where a query table
-  links to another of its columns, that it names one day. The
-  change log's compares it with current records only when the export holds some, and says how
-  to look an item up at an earlier time except in a range, which holds only its own rows. Base's
-  paragraph on record numbers appears only when some table has a reference.
+- **The paragraphs.** The mode's opening sentences may speak of fact tables or of a "joins"
+  mark that this export has none of. After them, no form, column or delivery the export lacks
+  is mentioned. The paragraph on dimensions with history names the bounds of the first such
+  table that delivers both. The change log's compares it with current records only when the
+  export holds some, and says how to look an item up at an earlier time except in a range,
+  which holds only its own rows. Base's paragraph on record numbers appears only when some
+  table has a reference.
+- **What a "joins" mark leads to.** A declared table's link leads to its target's key, and the
+  opening says so, as does the calendar's paragraph. A query table's link may lead to any
+  column, unique or not, and nothing counts which. So where any query table declares a link, the
+  opening says instead that the column matches the one it names and that a join finds every row
+  with the value, and the calendar's paragraph says only that it holds one row per day.
 - **The closing notes** say how a `--next` CSV target's folders go together, which tables of a
   `--next` `.duckdb` file only record the deliveries, that a list of values or joins is what is
   possible and not what occurs, that a whole-number time counts nanoseconds, and, in a CSV
