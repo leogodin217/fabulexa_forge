@@ -307,6 +307,13 @@ drops a carried `ns` unit only when the output type has left the integer
 family, and a `yyyymmdd` key is `INTEGER`, so without this rule an
 author-described `date_ref` over `created_sim_time` would inherit `ns`.
 
+### Query tables
+
+A table made by an author's query has the author's descriptions and nothing else, of the table
+and of its columns. Nothing is taken over from the tables it reads, since a count of a column is
+not that column; nor does a link to `dim_date.date_key` get the pinned `date_ref` prose, which
+names the source of a declared key.
+
 ### Provenance carriage
 
 The inheritance rule is answered once, **at plan compile** — the one point

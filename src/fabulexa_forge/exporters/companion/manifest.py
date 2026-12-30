@@ -13,14 +13,15 @@ config's `title` at the top level and makes `columns[].references` a list of
 places the value may point, the documentation all resolved through
 `emit.sidecar.documentation()` via the report's carried provenance
 (`companion/dictionary.py`), the same resolution the README renders.
-Absent -> JSON `null` (the manifest's stable-field-set posture). Two fields
+Absent -> JSON `null` (the manifest's stable-field-set posture). Some fields
 are present only when used: `scenario_description_origin`
 (`"readme_overlay"`) appears when the overlay's `scenario` slot replaced or
 withheld the emit's narrative, and `columns[].time` (`"instant"` /
 `"duration"`) on a column that holds a marked time's nanoseconds or a moment as
 a whole number by election, so a manifest without the slot, or of an emit
 without marks, is unchanged. `columns[].since` stands beside it on a column in
-epoch time: the moment its `unit` counts from.
+epoch time: the moment its `unit` counts from. `tables[].query` stands on a table
+made by a query: the query, and the tables it reads.
 The version bumps only for an always-present key added, removed, or redefined;
 an optional present-when-used key does not bump it (companion-artifacts.md).
 """
@@ -53,6 +54,7 @@ if TYPE_CHECKING:
         TableKeys,
         TableReport,
     )
+    from fabulexa_forge.exporters.query_tables import QuerySource
     from fabulexa_forge.reader.documentation import Documentation
     from fabulexa_forge.reader.emit import Emit
 
@@ -244,11 +246,17 @@ def _calendar_json(table: "TableReport") -> dict[str, str] | None:
     }
 
 
+def _query_json(source: "QuerySource") -> dict[str, object]:
+    """The `tables[].query` value: the query as written, and the tables of the
+    export it reads, an empty list for none."""
+    return {"sql": source.sql, "tables": list(source.tables)}
+
+
 def _table_json(doc: "Documentation", table: "TableReport") -> dict[str, object]:
     """One `tables` entry: name, forwarded description, documented columns,
     declared keys, row count, supplement provenance, generated-calendar
     range. `supplement`, `primary_key`, `unique` are None on `dim_date` by
-    construction."""
+    construction. Only a query table's entry has the key `query`."""
     primary_key, unique = _keys_json(table.keys)
     return {
         "name": table.name,
@@ -262,6 +270,7 @@ def _table_json(doc: "Documentation", table: "TableReport") -> dict[str, object]
         "row_count": table.row_count,
         "supplement": _supplement_json(table),
         "calendar": _calendar_json(table),
+        **({} if table.query is None else {"query": _query_json(table.query)}),
     }
 
 
