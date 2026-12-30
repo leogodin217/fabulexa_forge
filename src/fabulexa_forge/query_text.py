@@ -269,18 +269,27 @@ def _is_ordered(node: Mapping[str, Any]) -> bool:
 
 
 def _order_rows(orders: list[Any]) -> bool:
-    """Whether an `ORDER BY` orders rows: one that names no column orders nothing."""
-    return any(_names_column(order["expression"]) for order in orders)
+    """Whether an `ORDER BY` orders rows: one by fixed values alone does not."""
+    return not all(_is_fixed(order["expression"]) for order in orders)
 
 
-def _names_column(part: Any) -> bool:
-    """Whether a column stands anywhere in a part of the tree."""
+def _is_fixed(part: Any) -> bool:
+    """Whether a part of the tree is certainly the same for every row: made of fixed
+    values, whatever is calculated from them. A column, an aggregate, a window
+    function or any call that is not surely a plain function may differ."""
     if isinstance(part, list):
-        return any(map(_names_column, part))
-    return isinstance(part, dict) and (
-        part.get("class") in ("COLUMN_REF", "POSITIONAL_REFERENCE", "STAR")
-        or any(map(_names_column, part.values()))
-    )
+        return all(map(_is_fixed, part))
+    if not isinstance(part, dict):
+        return True
+    match part.get("class"):
+        case "COLUMN_REF" | "POSITIONAL_REFERENCE" | "STAR" | "WINDOW":
+            return False
+        case "FUNCTION" if (
+            _is_dotted(part)
+            or part["function_name"].lower() not in _duckdb_functions().scalars
+        ):
+            return False
+    return all(map(_is_fixed, part.values()))
 
 
 def _constant_order_hint(orders: list[Any]) -> str:
@@ -288,8 +297,8 @@ def _constant_order_hint(orders: list[Any]) -> str:
     if not orders:
         return ""
     return (
-        ". The ORDER BY there names no column: only at the end of a query does"
-        " ORDER BY 1 mean the first column, here it is the number 1"
+        ". The ORDER BY there is the same for every row: only at the end of a query"
+        " does ORDER BY 1 mean the first column, here it is the number 1"
     )
 
 
@@ -299,6 +308,8 @@ class _DuckDBFunctions:
 
     changing: frozenset[str]
     """Those it marks as giving another answer for the same arguments."""
+    scalars: frozenset[str]
+    """Those that answer from their arguments, row by row: no aggregate, no macro."""
     macros: Mapping[str, tuple[str, ...]]
     """What each macro stands for, one text for each form it has. DuckDB marks none
     of them."""
@@ -324,6 +335,7 @@ def _duckdb_functions() -> _DuckDBFunctions:
             for name, _, stability, _ in rows
             if stability in ("VOLATILE", "CONSISTENT_WITHIN_QUERY")
         ),
+        scalars=frozenset(name for name, kind, _, _ in rows if kind == "scalar"),
         macros=macros,
     )
 
@@ -451,12 +463,12 @@ class _Reading:
             if modifier["type"] in ("LIMIT_MODIFIER", "LIMIT_PERCENT_MODIFIER"):
                 raise ValueError(
                     "LIMIT or OFFSET takes whichever rows come first where no ORDER BY"
-                    " beside it names a column; order them by a unique column"
+                    " beside it tells them apart; order them by a unique column"
                 )
             if modifier.get("distinct_on_targets"):
                 raise ValueError(
                     "DISTINCT ON keeps whichever row comes first where no ORDER BY"
-                    " beside it names a column; order the rows by a unique column"
+                    " beside it tells them apart; order the rows by a unique column"
                 )
 
     def _from(self, source: Mapping[str, Any], scope: frozenset[str]) -> None:
@@ -597,9 +609,12 @@ def _check_function(call: Mapping[str, Any]) -> None:
 
 
 def _is_dotted(call: Mapping[str, Any]) -> bool:
-    """Whether a call is written `x.f()`, which DuckDB runs as `f(x)`: its tree has
-    `x` as the function's schema, and `main` is the only schema that has any."""
-    return call.get("schema", "").lower() not in ("", "main")
+    """Whether a call is written `x.f()` or `t.x.f()`, which DuckDB runs as `f(x)`:
+    its tree has them as the function's schema and catalog. The functions themselves
+    are all in `system.main`."""
+    return call["schema"].lower() not in ("", "main") or (
+        call["catalog"].lower() not in ("", "system")
+    )
 
 
 def _list_sorted_at_once(call: Mapping[str, Any]) -> Mapping[str, Any] | None:

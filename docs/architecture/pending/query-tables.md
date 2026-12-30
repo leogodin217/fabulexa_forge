@@ -168,8 +168,9 @@ Every refusal names the query table and comes before anything is written.
   `row_number`, `ntile`, `lag`, `lead`, `first_value`, `last_value`, `nth_value` or a frame
   counted in rows over a window without `ORDER BY`; `rowid`; a positional join; the estimates that
   depend on which rows come first (`approx_quantile`, `approx_top_k`, `reservoir_quantile`).
-  An `ORDER BY` that names no column is no order, wherever one is asked for; at the end of a
-  query `ORDER BY 1` is the first column, inside `OVER` or a call it is the number 1.
+  An `ORDER BY` made of fixed values alone (`NULL`, `1 + 1`) is no order, wherever one is
+  asked for; at the end of a query `ORDER BY 1` is the first column, inside `OVER` or a call
+  it is the number 1.
 
 Two tests hold the lists: each function named above is refused, and the ordinary ones that carry
 no mark are allowed. What changes for a tie (`arg_max`, `mode`, …) or in the last digits of a

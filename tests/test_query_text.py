@@ -80,28 +80,38 @@ _RULES = [
         "SELECT ts.year() AS r FROM fact_action",
     ),
     (
+        "SELECT f.main.age() AS r FROM fact_action f",
+        "age(later, x)",
+        "SELECT f.main.age(ts) AS r FROM fact_action f",
+    ),
+    (
+        "SELECT system.main.age(ts) AS r FROM fact_action",
+        "age(later, x)",
+        "SELECT system.main.age(ts, started) AS r FROM fact_action",
+    ),
+    (
         "SELECT a.first() AS r FROM fact_action",
         "first()",
         "SELECT a.max() AS r FROM fact_action",
     ),
     (
         "SELECT a FROM fact_action ORDER BY NULL LIMIT 5",
-        "names a column",
+        "tells them apart",
         "SELECT a FROM fact_action ORDER BY 1 LIMIT 5",
     ),
     (
         "SELECT a FROM fact_action ORDER BY 1 + 0 LIMIT 5",
-        "names a column",
+        "tells them apart",
         "SELECT a FROM fact_action ORDER BY ALL LIMIT 5",
     ),
     (
         "SELECT DISTINCT ON (a) a, b FROM fact_action ORDER BY 'a'",
-        "names a column",
+        "tells them apart",
         "SELECT DISTINCT ON (a) a, b FROM fact_action ORDER BY 1, 2",
     ),
     (
         "SELECT a FROM fact_action UNION SELECT a FROM dim_date ORDER BY NULL LIMIT 1",
-        "names a column",
+        "tells them apart",
         "SELECT a FROM fact_action UNION SELECT a FROM dim_date ORDER BY 1 LIMIT 1",
     ),
     (
@@ -364,7 +374,11 @@ def test_a_window_function_by_position_needs_an_order(call: str) -> None:
     _read(f"SELECT {call} OVER (PARTITION BY b ORDER BY a) FROM fact_action")
 
 
-@pytest.mark.parametrize("order", ["1", "NULL", "'a'", "1 + 1", "(SELECT NULL)"])
+@pytest.mark.parametrize(
+    "order",
+    ["1", "NULL", "'a'", "1 + 1", "1::BIGINT", "abs(-1)", "'a' || 'b'"]
+    + ["CASE WHEN true THEN 1 END", "(SELECT NULL)"],
+)
 @pytest.mark.parametrize(
     "call",
     [
@@ -378,7 +392,7 @@ def test_a_window_function_by_position_needs_an_order(call: str) -> None:
         "string_agg(a, ',' ORDER BY {})",
     ],
 )
-def test_an_order_that_names_no_column_is_no_order(call: str, order: str) -> None:
+def test_an_order_by_fixed_values_alone_is_no_order(call: str, order: str) -> None:
     """An author reads `ORDER BY 1` as the first column; inside a call it is the
     number, the same for every row. Would catch a numbering that follows the rows
     as they come."""
@@ -386,6 +400,27 @@ def test_an_order_that_names_no_column_is_no_order(call: str, order: str) -> Non
     assert "here it is the number 1" in refusal
     _read(f"SELECT {call.format(order + ', b')} AS r FROM fact_action")
     _read(f"SELECT {call.format('b % 7')} AS r FROM fact_action")
+
+
+@pytest.mark.parametrize(
+    "order",
+    ["count(*) DESC", "count(*) + 1", "sum(1)", "max(b)", "a.round(2)", "a.epoch()"]
+    + ["f.a.round(2)", "f.main.abs()", "nullif(a, 0)", "coalesce(a, 1)", "a::DATE"]
+    + ["CASE WHEN b THEN 1 END", "rank() OVER (ORDER BY b)", "NULL, count(*)"]
+    + ["(SELECT max(b) FROM dim_customer d WHERE d.a = f.a)"],
+)
+def test_an_order_by_anything_that_may_differ_is_an_order(order: str) -> None:
+    """Would catch a top 10 by `count(*)` that is refused or, without its LIMIT,
+    handed on as unordered, so that the author's order is lost."""
+    query = f"SELECT a FROM fact_action f GROUP BY a ORDER BY {order}"
+    assert _read(query).ordered
+    _read(f"{query} LIMIT 10")
+    if "OVER" in order:
+        return  # neither a window nor an aggregate takes one inside
+    _read(f"SELECT row_number() OVER (ORDER BY {order}) FROM fact_action f GROUP BY a")
+    rows = f"SELECT sum(a) OVER (ORDER BY {order} ROWS UNBOUNDED PRECEDING)"
+    _read(f"{rows} FROM fact_action f GROUP BY a")
+    _read(f"SELECT first(a ORDER BY {order}) FROM fact_action f")
 
 
 # ---------------------------------------------------------------------------
