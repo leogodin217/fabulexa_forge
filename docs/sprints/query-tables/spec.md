@@ -17,7 +17,7 @@
 | 8 | Query tables in playback | 7 | open | |
 | 9 | Query tables on a corrupted bundle | 8 | open | |
 | 10 | `CLAUDE.md`, the author documentation, the lists of features | 7, 11 | open | |
-| 11 | A supplement's CSV file is read by the same rule | 3 | building | |
+| 11 | A supplement's CSV file is read by the same rule | 3 | done | 882aefe8 |
 
 **Side by side:** first 1, 3 and 4; then 2 and 5; then 6; then 7; then 8 followed by 9, with 10 beside them. No two that run together change the same source or test file. Of the documents, `dimensional.md` is changed by 2 and 3 and `incremental.md` by 2 and 4, in passages far apart. Each gets a worktree `~/projects/worktrees/warehouse-queries-step-<n>` and `uv sync`. Nothing is generated again after a merge.
 
