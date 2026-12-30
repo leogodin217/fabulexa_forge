@@ -12,8 +12,8 @@
 | 3 | CSV: empty texts, and lengths with days | – | done | 1725bb62 |
 | 4 | The config takes query tables and refuses what their text shows | – | done | 24da0c47 |
 | 5 | README and manifest can describe a query table | 1 | done | b155c9e0 |
-| 6 | The compile hands out whole tables beside what it delivers | 2 | building | |
-| 7 | Query tables in an export: whole, in portions, as a range | 3, 4, 5, 6, 12 | open | |
+| 6 | The compile hands out whole tables beside what it delivers | 2 | done | d28c89b1 |
+| 7 | Query tables in an export: whole, in portions, as a range | 3, 4, 5, 6, 12 | building | |
 | 8 | Query tables in playback | 7 | open | |
 | 9 | Query tables on a corrupted bundle | 8 | open | |
 | 10 | `CLAUDE.md`, the author documentation, the lists of features | 7, 11 | open | |
@@ -48,6 +48,8 @@ Found while building and reviewing.
 12. **Two finished tables whose names differ only in case**: a query that reads one is refused as ambiguous. (Step 4)
 13. **A link to `dim_date.date_key` stopped README and manifest**, because forge's text for such a key looks up a source column that a query table has not. (Step 5)
 14. **A link may lead to a column that is no key, but the README calls every such column one.** The link is allowed and nothing is counted (the owner, 30 December; a rule of the coordinator that refused it is withdrawn). The text is put right. (Step 12)
+15. **A table in several parts is stored part by part**, and the whole reads them in order: its changes are ordered within each part. (Step 6)
+16. **A supplement's `TIMESTAMPTZ` without an offset depends on the session's zone**, so pinning a zone drops what is built. (Step 6)
 
 ## For every step
 
@@ -216,6 +218,12 @@ These hold today; look for the test of each and add the one that is missing.
 - `exporters/query_tables.py`: compiled inputs and declarations → the compiled query tables, delivered as `snapshot`, after the supplements, in config order. Used by step 2's module.
 - One refusal class in `errors.py` for what columns and rows show.
 - The recipe `examples/recipes/query-tables/`: a query table that sums, one that does not (several tables joined into a wide one, or the latest row for each thing: aggregation is one use, not the feature, says the page), one on top of another, `descriptions` for its columns, a column copied from another table among them, a link, an `ORDER BY` that ends in a unique column, a cast sum; with its row in `docs/recipes/README.md`. `test_recipes.py` runs it, `test_determinism.py` runs it twice, and `test_horizon_acceptance.py` compares it day by day with an export that ends on that day. It is the first thing to build.
+
+**From the steps before**
+- `query_text.read_query(text, names)` gives what a query reads, whether it ends in an order, and a text that fits inside brackets; `evaluation_order` the order. `WholeTables(names)` handed to `Warehouse` gives each table whole; a stored answer to a query needs the moment of its inputs, which stands in their `staged`.
+- Names of query tables never reach `compile_declared`; they have to be given to `check_names` before a query runs.
+- `shape.form` and `query` are set together. The README looks up the names in `tables` and `references` as the export spells them, so another case in the author's text must not reach it.
+- `read_csv` returns a length of time as text; it needs `CAST(x AS INTERVAL)`.
 
 **The page's "It is good when", word for word**, each as a test on a small world and by hand on a real bundle. The numbers are those of the design's own runs; a query written a little differently may give others, and then the check is the rule, not the number:
 1. "somebody builds `fact_session` from the example, and it says the same in a full export and at the end of daily portions" – by hand: retail, the page's query, 32,184 visits.
