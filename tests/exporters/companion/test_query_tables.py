@@ -239,6 +239,62 @@ def test_columns_have_type_link_and_the_authors_description_alone(
     ]
 
 
+def test_a_link_to_a_table_with_history_says_it_has_versions(emit_dir: Path) -> None:
+    """As a declared table's does: a join on the key alone meets each version."""
+    history = plain_table_report("dim_actor", _ACTORS.columns, "dimension_history")
+    with open_emit(emit_dir) as emit:
+        readme = render_readme(
+            titled_config("dimensional"),
+            emit,
+            "duckdb",
+            ExportReport(tables=(history, _CALENDAR, _SHIFTS)),
+            None,
+            None,
+            None,
+            _MANIFEST,
+        )
+
+    assert column_lines(readme, "shifts_per_actor", "full_name") == [
+        "- `full_name` (VARCHAR, joins `dim_actor.full_name` (one row per version))"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("column", "sentence"),
+    [
+        ("date_key", "A column that joins it holds the key of one day."),
+        ("date", "A column that joins it names one day."),
+    ],
+)
+def test_the_calendars_paragraph_fits_what_joins_it(
+    emit_dir: Path, column: str, sentence: str
+) -> None:
+    """A query table may link a date to the calendar's `date`: then no column is
+    said to hold the calendar's key."""
+    calendar = plain_table_report(
+        "dim_date", (("date_key", "INTEGER"), ("date", "DATE")), "calendar"
+    )
+    table = replace(
+        _SHIFTS,
+        references={"first_day": (ColumnReference("dim_date", column, None, False),)},
+    )
+    with open_emit(emit_dir) as emit:
+        readme = render_readme(
+            titled_config("dimensional"),
+            emit,
+            "duckdb",
+            ExportReport(tables=(calendar, table)),
+            None,
+            None,
+            None,
+            _MANIFEST,
+        )
+
+    assert (
+        f"**The calendar** (`dim_date`) holds one row per day. {sentence}\n" in readme
+    )
+
+
 def test_a_calendar_link_keeps_the_authors_description(emit_dir: Path) -> None:
     """A described link to the calendar carries the author's words."""
     table = replace(_SHIFTS, author_descriptions={"first_day": "The first shift."})

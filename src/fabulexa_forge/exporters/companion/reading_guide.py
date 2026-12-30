@@ -18,7 +18,10 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Final, Literal
 
 from fabulexa_forge.anchor import EPOCH_UNITS, is_epoch, render_ts
-from fabulexa_forge.exporters.date_dimension import DATE_DIMENSION_TABLE_NAME
+from fabulexa_forge.exporters.date_dimension import (
+    DATE_DIMENSION_KEY_COLUMN,
+    DATE_DIMENSION_TABLE_NAME,
+)
 from fabulexa_forge.exporters.reserved_names import RESERVED_TABLE_NAMES
 
 if TYPE_CHECKING:
@@ -172,7 +175,7 @@ _FORM_PARAGRAPHS: Final[Mapping[TableForm, str]] = {
     ),
     "calendar": (
         "**The calendar** ({calendar}) holds one row per day. A column that joins it"
-        " holds the key of one day."
+        " {holds}."
     ),
     "side_table": (
         "**Side tables** hold extra rows supplied with the data, such as a price"
@@ -194,6 +197,8 @@ _PICK_ONE_VERSION = (
     "- the values at the time of the fact: keep the version that began at or before"
     " the fact's time ({start}) and had not ended by then."
 )
+_HOLDS_DAY_KEY = "holds the key of one day"
+_NAMES_DAY = "names one day"
 _LOG_COUNTED = "Some dates in {changes} are whole numbers: {dates}."
 _LOG_COUNTED_DATE = "{name} of {item_type} counts {unit}"
 _LOG_BESIDE_CURRENT_RECORDS = "Current records show only the latest values."
@@ -429,6 +434,22 @@ def _change_log_paragraph(
     return " ".join(sentences)
 
 
+def _calendar_paragraph(tables: Sequence[TableReport]) -> str:
+    """The calendar's paragraph. A column that joins it holds its key, but a query
+    table's may hold the date itself; beside one that does, the sentence fits both."""
+    by_key = all(
+        reference.column == DATE_DIMENSION_KEY_COLUMN
+        for table in tables
+        for references in table.references.values()
+        for reference in references
+        if reference.table == DATE_DIMENSION_TABLE_NAME
+    )
+    return _FORM_PARAGRAPHS["calendar"].format(
+        calendar=code_span(DATE_DIMENSION_TABLE_NAME),
+        holds=_HOLDS_DAY_KEY if by_key else _NAMES_DAY,
+    )
+
+
 def _every_record_paragraphs(tables: Sequence[TableReport]) -> str:
     """The base tables' paragraph, and the one on record numbers when some
     table points at another."""
@@ -451,9 +472,7 @@ def _form_paragraph(
     if form == "every_record":
         return _every_record_paragraphs(tables)
     if form == "calendar":
-        return _FORM_PARAGRAPHS[form].format(
-            calendar=code_span(DATE_DIMENSION_TABLE_NAME)
-        )
+        return _calendar_paragraph(tables)
     return _FORM_PARAGRAPHS[form]
 
 

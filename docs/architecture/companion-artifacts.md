@@ -308,6 +308,8 @@ the table's heading.
   mode, so they may speak of fact tables or of a "joins" mark that this export has none of.
   After them, no form, column or delivery the export lacks is mentioned. The paragraph on
   dimensions with history names the bounds of the first such table that delivers both. The
+  calendar's says that a column that joins it holds the key of one day, or, where a query table
+  links to another of its columns, that it names one day. The
   change log's compares it with current records only when the export holds some, and says how
   to look an item up at an earlier time except in a range, which holds only its own rows. Base's
   paragraph on record numbers appears only when some table has a reference.
