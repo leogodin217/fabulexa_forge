@@ -290,7 +290,7 @@ These are small: 3 and 4 product sites, no change to what an author writes.
   exceptions; "query table" in the vocabulary. Under "DO NOT" stands that a supplement's cells
   are never "derived from": a query table may.
 
-A recipe lands with the feature: a query table, a second one on top of it, a link, and an
+A recipe lands with the feature, and shows that a query table need not be a summary (owner): a query table, a second one on top of it, a link, and an
 `ORDER BY` that ends in a unique column.
 
 ## Decisions

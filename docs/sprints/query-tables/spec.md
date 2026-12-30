@@ -175,7 +175,7 @@ These hold today; look for the test of each and add the one that is missing.
 - In a range the line adds that the query read the whole tables. In a full export and a portion it does not.
 - In a CSV export with a query table the README says how to read `""`; not in DuckDB, not without a query table.
 - A query that reads no table: the line says nothing of sources.
-- A column without a description stays without one: nothing is taken over from the table it was counted from.
+- A column without a description stays without one: nothing is taken over from the table it came from.
 - The manifest of an export without a query table has no key `query`.
 - The wording passes `test_wording.py`.
 
@@ -215,7 +215,7 @@ These hold today; look for the test of each and add the one that is missing.
 **New**
 - `exporters/query_tables.py`: compiled inputs and declarations → the compiled query tables, delivered as `snapshot`, after the supplements, in config order. Used by step 2's module.
 - One refusal class in `errors.py` for what columns and rows show.
-- The recipe `examples/recipes/query-tables/`: a query table, a second on top of it, a link, an `ORDER BY` that ends in a unique column, a cast sum; with its row in `docs/recipes/README.md`. `test_recipes.py` runs it, `test_determinism.py` runs it twice, and `test_horizon_acceptance.py` compares it day by day with an export that ends on that day. It is the first thing to build.
+- The recipe `examples/recipes/query-tables/`: a query table that sums, one that does not (several tables joined into a wide one, or the latest row for each thing: aggregation is one use, not the feature, says the page), one on top of another, a link, an `ORDER BY` that ends in a unique column, a cast sum; with its row in `docs/recipes/README.md`. `test_recipes.py` runs it, `test_determinism.py` runs it twice, and `test_horizon_acceptance.py` compares it day by day with an export that ends on that day. It is the first thing to build.
 
 **The page's "It is good when", word for word**, each as a test on a small world and by hand on a real bundle. The numbers are those of the design's own runs; a query written a little differently may give others, and then the check is the rule, not the number:
 1. "somebody builds `fact_session` from the example, and it says the same in a full export and at the end of daily portions" – by hand: retail, the page's query, 32,184 visits.
@@ -223,6 +223,7 @@ These hold today; look for the test of each and add the one that is missing.
 3. "a learner runs the query from the config on the published tables and gets the published table" – by hand: retail, from the DuckDB file and from the CSV files, with nothing but the config and the README.
 
 **Cases**
+- Not only sums: a wide table joined from a fact and its dimensions, `SELECT a.*, b.* EXCLUDE (…)` included, a bridge table, and the latest row for each thing by `QUALIFY` and by `DISTINCT ON`, each in a full export and in portions. Would catch: a check or a message that takes a query table for a summary.
 - On the way, after each of several portions, a query table equals its query over the whole tables of that moment; in a range too, where the file holds only the period's rows (retail, one day: 30,045 visits against 504). Would catch: a query over what is delivered.
 - Rows that leave: "carts left open in the last 7 days" ended with 272 rows on retail in the design's run, and with 5,377 by difference and key. The small world has such a query as well.
 - **Left untried so far: a CSV drip of something other than retail.** The marketplace of ride-sharing, 31 daily portions as CSV with two query tables: the newest folder equals the full export.
@@ -247,7 +248,7 @@ These hold today; look for the test of each and add the one that is missing.
 | A key with a missing value in it | Missing equals missing: two such rows repeat the key |
 | Bookkeeping table names; overlay slots | Refused as for supplements; a slot `table: fact_session` is filled |
 
-**Left untried so far: time and memory against `main`.** Retail with the four query tables of the design, full export and 35 monthly portions, tables compiled once. The prototype, which compiled twice, took 2.1 s against 1.2 s, and 57.2 s against 47.9 s.
+**Left untried so far: time and memory against `main`.** Retail with the four query tables of the design, full export and 35 monthly portions, tables compiled once. Then the same with one wide table as long as retail's largest fact, joined with its dimensions, as DuckDB and as CSV: written whole in each portion, sorted by its key, built on one thread. Its time, memory and size on disk go into the report and, if a person would notice them, into step 10's text. The prototype, which compiled twice, took 2.1 s against 1.2 s, and 57.2 s against 47.9 s.
 
 **Moves** nothing but by a query table. **Files:** those above, step 2's module; `docs/architecture/incremental.md` (the table of delivery classes, 169-180) and `dimensional.md` (77-96), which list the parts of a warehouse.
 **Tests (heavy):** the new ones, `tests/exporters/dimensional tests/exporters/companion tests/incremental tests/recipes tests/test_cli_export.py`
@@ -299,7 +300,7 @@ These hold today; look for the test of each and add the one that is missing.
 **Afterwards** an author can write a query table from forge's own documentation, and no text of forge denies that there are any. The design's "What moves", last two paragraphs, and the limits it leaves to "the author documentation". It waits for 7, since the examples in it have to run; what 8 and 9 do stands in the design.
 
 - **`CLAUDE.md`**, in the page's words: Principle 1 becomes "**Everything about a dataset is in its config.** Its tables, names and formats are described there, and most things can be configured. The code knows no dataset: no `if nhs:`, no `if retail:`." Principle 3 gets the fourth named exception, tables made by a query: the author answers for what the query says, fixed texts such as "left at checkout" included, and the manifest shows the query. Then "three" in Principle 3 and in the invariant "Faithful reshaping"; "Integrity preserved"; "query table" in the vocabulary; "DO NOT", where a supplement's cells are never "derived from": a query table may.
-- **`docs/recipes/README.md`**, a section on query tables beside the index: what may stand in `FROM`; what is refused and what to write instead (`min(name)` for `any_value(name)`, `table.current_date`); end an `ORDER BY` with a unique column, for forge does not look for ties; `round` or `DECIMAL` for averages; divide by `nullif(…, 0)`; cast sums to `BIGINT`; a query can pass the full export and fail on one day (dividing by zero, a link from a supplement into a table that still grows); `TRY(…)` on a corrupted bundle; forge does not see a sum that counts twice; a long daily drip as CSV repeats the table in each folder.
+- **`docs/recipes/README.md`**, a section on query tables beside the index. It begins with what they are for, by example: a wide joined table, a bridge table, the latest row for each thing, sums and groups. Then: what may stand in `FROM`; what is refused and what to write instead (`min(name)` for `any_value(name)`, `table.current_date`); end an `ORDER BY` with a unique column, for forge does not look for ties; `round` or `DECIMAL` for averages; divide by `nullif(…, 0)`; cast sums to `BIGINT`; a query can pass the full export and fail on one day (dividing by zero, a link from a supplement into a table that still grows); `TRY(…)` on a corrupted bundle; forge does not see a sum that counts twice; a long daily drip as CSV repeats the table in each folder, which weighs most for a wide table as long as a fact; a column has no description but the author's own, a copied column neither.
 - **For who runs the query again:** the three limits of the design, and `allow_quoted_nulls = false` for CSV.
 - **`.claude/skills/export-config/SKILL.md`**: the list of top-level blocks (130), what an output value may trace to (1675), and when to reach for a query table.
 - **Lists that would leave it out:** `docs/CAPABILITIES.md`, `docs/architecture/README.md` (status, `ExportConfig`), `docs/architecture/date-dimension.md` (20 and 485: "three named exceptions"), `docs/architecture/references.md` (216).
@@ -338,6 +339,7 @@ These hold today; look for the test of each and add the one that is missing.
 **Cases** (on hand-built reports)
 - `region: dim_customer.region`, `month: dim_date.month`, `day: dim_date.date`, `customer_id` of a table with history, and a link to a real key: every sentence is true of each, read from the top of the README down to the column's own line. Would catch: a learner who is told that `region` is the key of the customers.
 - "(one row per version)" stays.
+- The paragraph on query tables gives one example, "the number of orders per customer". It says what they can be besides: several tables joined into one, or the latest row for each thing. Would catch: a learner who takes every query table for a summary.
 - The manifest: look whether anything there says key of a link's target.
 - An export without a query table, and one whose query tables have no link: the README as before.
 
