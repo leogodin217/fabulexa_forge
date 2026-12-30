@@ -49,9 +49,9 @@ class Warehouse:
     """A dimensional config bound to an open emit.
 
     The calendar and the supplements are the same at every moment: they are
-    compiled, and a supplement's cells checked, once per instance, after the
-    first compile or listing of the declared tables, whose refusals therefore
-    come first.
+    compiled, and a supplement's cells checked, once per instance, by the first
+    call and after the declared tables it asks for, whose refusals therefore come
+    first.
     """
 
     def __init__(
