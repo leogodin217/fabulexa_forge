@@ -16,9 +16,12 @@
 | 7 | Query tables in an export: whole, in portions, as a range | 3, 4, 5, 6 | open | |
 | 8 | Query tables in playback | 7 | open | |
 | 9 | Query tables on a corrupted bundle | 8 | open | |
-| 10 | `CLAUDE.md`, the author documentation, the lists of features | 7 | open | |
+| 10 | `CLAUDE.md`, the author documentation, the lists of features | 7, 11 | open | |
+| 11 | A supplement's CSV file is read by the same rule | 3 | building | |
 
 **Side by side:** first 1, 3 and 4; then 2 and 5; then 6; then 7; then 8 followed by 9, with 10 beside them. No two that run together change the same source or test file. Of the documents, `dimensional.md` is changed by 2 and 3 and `incremental.md` by 2 and 4, in passages far apart. Each gets a worktree `~/projects/worktrees/warehouse-queries-step-<n>` and `uv sync`. Nothing is generated again after a merge.
+
+**Step 11** came from the owner during the build; it runs beside 2 and 5.
 
 **Between 4 and 9** the branch is halfway: the config takes a query table that the export (until 7) or playback (until 8) leaves out, and a corrupted bundle gets the refusals of a clean one (until 9). The branch lands whole, so nobody meets this. No step adds a temporary refusal for it.
 
@@ -108,7 +111,7 @@ These hold today; look for the test of each and add the one that is missing.
 - What `main` states as a limit, that the two exports of a table with empty texts differ, is now a test that they are equal.
 
 **Moves** one table of one example: `main_specialty_code`, 8 empty texts in 12 rows, in nhs's `diagnostic_tests.csv` (source and base) and `dim_diagnostic_test.csv` (dimensional). In `outputs.tsv` that is 15 lines: per mode the full export, three portions and the range. No example has a length with days or a table of one column (counted in all exports). Nothing in DuckDB files, READMEs or manifests.
-**Files:** `writers/csv.py`, `tests/writers/test_csv.py`, `test_csv_rendering_parity.py`, `tests/compare/`; and these texts, untrue afterwards: `docs/architecture/writers.md` (lines 80-107), `compare.md` (232-241), `supplements.md` (394, the reason why `INTERVAL` is not declarable: the refusal stays, the reason changes), `dimensional.md` (1269), `source.md` (1126), `.claude/skills/export-config/SKILL.md` (846), `docs/migrations/json-keys-and-csv-cells.md` (50); a page in `docs/migrations/` that tells a consumer what changed and that `read_csv` needs `allow_quoted_nulls = false`. That a supplement's own file reads `""` as missing stays (a finding, the owner's to decide).
+**Files:** `writers/csv.py`, `tests/writers/test_csv.py`, `test_csv_rendering_parity.py`, `tests/compare/`; and these texts, untrue afterwards: `docs/architecture/writers.md` (lines 80-107), `compare.md` (232-241), `supplements.md` (394, the reason why `INTERVAL` is not declarable: the refusal stays, the reason changes), `dimensional.md` (1269), `source.md` (1126), `.claude/skills/export-config/SKILL.md` (846), `docs/migrations/json-keys-and-csv-cells.md` (50); a page in `docs/migrations/` that tells a consumer what changed and that `read_csv` needs `allow_quoted_nulls = false`. A supplement's own file follows in step 11.
 **Tests:** `tests/writers tests/compare tests/test_cli_compare.py tests/exporters/test_bool_parse.py tests/recipes/test_page_queries.py`; then all examples.
 
 ## Step 4. The config takes query tables and refuses what their text shows
@@ -292,11 +295,28 @@ These hold today; look for the test of each and add the one that is missing.
 **Moves** nothing. **Files:** the texts above and one test under `tests/recipes`.
 **Tests:** `tests/recipes/test_recipe_index.py tests/recipes/test_page_queries.py` and the new one
 
+## Step 11. A supplement's CSV file is read by the same rule
+
+**Afterwards** what forge writes and what it reads mean the same: nothing between the commas is a missing value, `""` is an empty text, and spaces stay as they are, not trimmed and not made missing. The page's last decision (the owner, 30 December). Inline `rows` do this today already.
+
+**New:** nothing with a name of its own, unless the way to tell `""` from nothing needs one. Everything else about reading the file stays: strict parsing, the header, ragged rows, a byte-order mark, line ends inside a cell.
+
+**Cases**
+- `a,,b`, `a,"",b`, `a," ",b` and `a,   ,b`, first, in the middle and last in a row; LF and CR LF. Would catch: a missing value that becomes an empty text, or the other way round.
+- What forge wrote comes back: a table with empty texts, spaces, missing values, quotes and line ends, exported as CSV and read as a supplement, gives the same table. The same file read by DuckDB with `allow_quoted_nulls = false` agrees.
+- `""` in a column that is no text (a number, a date) is an empty text there too, so it is refused like any text that is no number, naming row and column; the message says that a missing value is written as nothing. An unquoted empty field there is missing, as today.
+- A file of one column: forge writes a missing value as an empty line. How an empty line is read today, in one column and in several, the builder looks up; in one column it is a missing value afterwards, and an empty line at the very end of a hand-made file must not become a surprise. Not plain? Then a question.
+- A file and inline `rows` with the same cells give the same table. Would catch: the "one asymmetry" that `supplements.md` names today.
+- A drip in progress: the fingerprint holds the file's hash, so a file with `""` continues with another meaning. The builder says whether that can happen beside the halt that step 4 brings anyway.
+
+**Moves** nothing: two files ship, `docs/examples/saas-billing/custom_tier.csv` (28 rows with fields left empty, none quoted) and `examples/recipes/supplement-tables/region_code.csv` (no empty field), counted on 30 December. The builder counts again, the member of the published pack included if a copy lies on this machine, and exports both before and after.
+**Files:** where a supplement's file is read, its tests, `docs/architecture/supplements.md` (103, 345-347 and what else says that a file cannot carry an empty text), `docs/migrations/csv-empty-texts-and-lengths.md` (45), `docs/recipes/README.md` or the export-config skill where an author reads how to write a supplement. If step 2 or 5 changes one of these files as well, say so before the merge.
+**Tests:** the supplement tests under `tests/config` and `tests/exporters`, `tests/recipes`; then `outputs.py` with `saas-billing`.
+
 ---
 
 ## Not part of this
 - Moving the design into the permanent documents; taking query tables up in a dataset.
 - What the page leaves out: protection from counting twice, queries over the raw bundle, source, stream and base exports.
-- `""` in a supplement's own file (`~/.claude/handoffs/warehouse-queries/findings.md`, 2).
 
 Findings go into `~/.claude/handoffs/warehouse-queries/findings.md`.
