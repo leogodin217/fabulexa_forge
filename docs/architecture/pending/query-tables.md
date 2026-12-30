@@ -1,0 +1,328 @@
+# Query Tables
+
+**Status:** design, not built. Page: "A warehouse table made by a query over the finished tables" (2026-12-30).
+
+A **query table** is a table of a warehouse export whose rows are the answer to an author's
+SQL query over the finished tables of the same export.
+
+## The problem
+
+The retail warehouse holds 128,865 customer actions and no table of visits. Whoever wants the
+share of visits that bought must first build one. Forge cannot ship it: every declared table
+draws its rows from one grain of the bundle and none may count or sum. A teacher who asks for
+such a table has no model answer that forge has checked.
+
+## What an author writes
+
+```yaml
+query_tables:
+  - name: fact_session
+    description: "One row per visit to the shop."
+    key: [session_key]
+    references:
+      customer_id: dim_customer.customer_id
+    descriptions:
+      started_at: "The visit's first action."
+    query: |
+      SELECT session_key,
+             min(customer_id) AS customer_id,
+             min(occurred_at) AS started_at,
+             count(*) FILTER (WHERE action_type = 'product_view') AS product_views,
+             count(*) FILTER (WHERE action_type = 'purchase')     AS lines_bought
+      FROM fact_customer_action
+      GROUP BY session_key
+```
+
+- `query_tables` stands at the top level beside `supplements` and `date_dimension`, in
+  `mode: dimensional` only.
+- `name`, `key` and `query` are required; `description`, `descriptions` (by column) and
+  `references` (column: `table.column`) are optional.
+- A query reads by name any finished table: declared tables, `dim_date`, supplements, other
+  query tables. The order in the config is free.
+- The language is DuckDB's `SELECT`.
+
+## What a learner gets
+
+- One more table, in every file format the warehouse export has, after the supplements and in
+  config order. Its rows are ordered by its key.
+- In the README: its own label, the author's description, a line naming the tables it is made
+  from and saying that the query is in the manifest, and its columns with types,
+  descriptions and links.
+- In the manifest: the same, with the query as written and the tables it reads.
+- The query from the config, run on the published tables, gives the published table. One
+  limit: the last digits of a sum or average of `DOUBLE` values depend on the order of
+  adding, so they can differ in the learner's session (retail: `6.466809939215131` in the
+  table, `6.4668099392152065` by hand). `compare` is exact and calls that a difference. An
+  author avoids it with `round(…)` or a `DECIMAL`; the recipe says so.
+
+## Which exports offer it
+
+| | DuckDB | CSV |
+|---|---|---|
+| Full export | yes | yes |
+| Daily portions (`--next`) | yes, the table replaced each time | yes, the whole table in each folder |
+| A range (`--from` / `--to`) | yes, as the table stood at the range's end | the same |
+| Playback, `state` and `window` | yes (no file format) | |
+
+The page allowed less if views were the better way. They are not (decision 1), so its first
+wording, "in every file format of the warehouse export", stands.
+
+## How it works
+
+1. **At load** forge parses each query and learns which tables it reads. From that come the
+   order, and every refusal that the text alone can show.
+2. **At compile** the tables that a query reads are built once, as temporary tables on the
+   bundle's connection, each as it stands *whole* at the moment exported. What is written of
+   such a table, whole or as a day's changes, is taken from the same temporary table.
+3. **Each query runs once**, in order, on one thread, seeing the finished tables under their
+   published names. Its answer is a temporary table too, which later queries and the writer read.
+4. **The key and the links are checked** on that answer.
+5. Only then is the first file or table of the export written. To the writers, the README, the manifest
+   and playback, a query table is a compiled table like any other, delivered as `snapshot`.
+
+### Where it lives
+
+One module beside the calendar and the supplements owns the idea: reading a query's text,
+ordering, evaluating, checking. It knows compiled tables by name and nothing of grains, windows
+or tapes. The dimensional compile learns one new thing: to hand out, for the tables asked for,
+the whole state at the horizon beside what it delivers. Staging learns that a relation may
+have to be built on one thread. Writers learn nothing of queries.
+
+What is stored lives as long as the horizon it was built for: until the end of a full export or
+a window, and in playback until that horizon is evicted, as the truncated tape's relations do
+today. Nothing accumulates over asks, supplements and the calendar included.
+
+## Daily portions and playback
+
+Today a day's changes are the state after minus the state before, reconciled by key. **For a
+query this does not hold.** The difference holds new and changed rows; a row that is gone is
+in neither, so nothing deletes it. Tried on retail over 35 monthly portions, applying the
+difference by key to four query tables:
+
+| Query | Rows that left on the way | Right at the end | By difference and key |
+|---|---|---|---|
+| visits | 0 | 32,184 | 32,184 |
+| visits per month, with the change | 0 | 34 | 34 |
+| views per category | 0 | 6 | 6 |
+| carts left open in the last 7 days | 5,105 | 272 | 5,377, of them 5,105 stale |
+
+Whether rows can leave cannot be read off a query in general (`HAVING`, a top 10, "the last 7
+days", an outer join that finds its partner). Forge already has the answer for tables whose
+rows can leave: the delivery class `snapshot`, state after, whole. Every query table has it, so
+no property of the query has to be proved. It is right by construction: the inputs are right at
+the horizon (`incremental.md`, horizon honesty), and the table is the query over them.
+
+Shown with a prototype on retail:
+
+- After 35 portions, seven tables, all four query tables among them, equal the full export
+  under `compare`, `DOUBLE` averages included.
+- At four moments on the way, each of the four query tables equals its query run by hand over
+  the tables that playback gives for that moment: 16 of 16, no difference (`DOUBLE` to nine
+  decimals).
+- On Cascade, the largest example, the page's second case works: what each customer ordered per
+  month less what came back (5,764 rows), and the average per city from that (120 rows).
+- A range of one day gives 30,045 visits, all visits up to then. A query over the rows the
+  range delivers would give 504.
+
+**Cost.** 35 portions took 57.2 s instead of 47.9 s, with the same peak memory. A CSV drip
+repeats the table in each folder: 56 MB of `fact_session.csv` over 35 months, where
+`dim_customer.csv`, delivered the same way today, takes 27 MB. In daily folders over the whole
+run that would be about 1.7 GB (reckoned, not run). Over a long daily drip an author picks
+DuckDB or a smaller summary.
+
+## What forge refuses
+
+Every refusal names the query table and comes before anything is written.
+
+**From the text, at load:**
+
+- It does not parse, or is not one `SELECT`.
+- It reads something that is no finished table of this export: the raw bundle, a file, a
+  schema-qualified name, a system table. The rule is a list of what may stand in `FROM`:
+  finished tables, the query's own `WITH` names, subqueries, joins, `VALUES`, `PIVOT` with
+  its values listed, and functions that make rows from their arguments alone.
+- Queries read each other in a circle; the message names the circle.
+- **It would give another answer another time:** a function that DuckDB itself does not mark as
+  consistent (`random()`, `now()`), the clock words and clock functions that it marks wrongly
+  or not at all (`current_date`, `current_localtimestamp()`, `age(x)`), and sampling.
+- **It takes rows by position with no order:** `LIMIT`, `OFFSET` or `DISTINCT ON` without
+  `ORDER BY`; `first`, `last`, `any_value`, lists and joined texts without `ORDER BY` inside;
+  `row_number`, `ntile`, `lag`, `lead`, `first_value`, `last_value`, `nth_value` or a frame
+  counted in rows over a window without `ORDER BY`; `rowid`; a positional join; the estimates that
+  depend on which rows come first (`approx_quantile`, `approx_top_k`, `reservoir_quantile`).
+
+The build checks both function lists against DuckDB, not against this page: it calls every
+function DuckDB lists, at two times and over the same rows in several orders, and each one
+whose answer changes must be refused or be named with its reason. Those reasons are two: ties
+(`arg_max`, `mode`, …) and the last digits of `DOUBLE`. The aggregates and window functions in
+the list above come from such a trial, over 100 rows in four or five orders and a million rows
+on several threads; the scalar functions were not tried one by one.
+
+**From the columns, before a query runs:** a column that does not exist (DuckDB's own message,
+with its suggestions); a result column without a usable name, held to the rule declared columns
+have; a `key`, `descriptions` or `references` entry naming a column or a target that does not exist.
+
+**From the rows:**
+
+- The query fails on a value, such as a text cast to a number.
+- The key repeats; the message gives the number of repeated values. `NULL` equals `NULL`.
+- A link has values with no row in its target. A link counts as `partial`, and is not refused,
+  where today's references are: the target selects its rows. A target that is a supplement or
+  another query table counts as selecting.
+
+**Ties are not looked for** (owner). One thread and a fixed input order make forge write the
+same table each time; the documentation tells authors to end an `ORDER BY` with a unique column.
+
+## On a corrupted bundle
+
+The queries read the damaged tables. On retail's corrupted bundle `fact_session` shows 48,782
+product views where the clean one has 48,689.
+
+- A repeated key or a broken link is a notice, not a refusal, as a drip's repeated key is
+  today. Nothing is reconciled by key, so the table is still right. A link's entry in the
+  README and manifest does not change: finding the break is the exercise.
+- A query that needs a table or column which the corruption removed is left out with a notice,
+  and so is every query that reads it: in all portions alike, and from playback's list of tables.
+- A query that fails on a damaged value is refused, as on a clean bundle. Leaving it out would
+  leave yesterday's table standing in a drip. The message points to `TRY_CAST`.
+
+## What must always hold
+
+1. At each moment exported, a query table equals its query over the finished tables as they
+   stand whole at that moment, whatever part of them the export delivers.
+2. The same export twice gives the same bytes in CSV.
+3. The end of the portions equals the full export.
+4. A query sees only finished tables.
+5. Without `query_tables` no query code runs and no data file changes.
+6. The answer to a playback ask does not depend on which other tables were asked for.
+
+## Empty text in CSV
+
+Owner's decision: every CSV that forge writes shows an empty text as `""` and a missing value
+as nothing. Today both are nothing. This holds in all modes, and for an empty `BLOB`, which has
+the same fault. Two consequences:
+
+- In a CSV of one column a missing value is now an empty line; today it is `""`.
+- DuckDB's `read_csv` reads `""` as `NULL` unless told `allow_quoted_nulls = false` (tried).
+  The author documentation says so. The README does not: of the eleven example bundles one has
+  empty texts, in 8 cells (nhs).
+
+`compare` already reads the two apart; its documented limit goes away.
+
+**A length of days loses its days in CSV.** The CSV form of an `INTERVAL` knows only hours. Forge's
+own columns never hold days, but `max(ts) - min(ts)` does: "109 days 09:52:07" was written as
+`9:52:07`. An interval with a day or month part is written as DuckDB's text of it, which casts
+back; every other keeps its form.
+
+## Before the feature
+
+Three steps of their own. The first two keep every output to the byte.
+
+1. **One place that turns a compiled table into its report.** The report repeats 14 facts of the
+   compiled table, field by field, in 3 places of the product; tests build one by hand in 16
+   places in 6 files. Eight earlier commits each added facts and had to touch all of them. A
+   query table adds one more. Afterwards a new fact has one place in the product and one in
+   the tests.
+2. **One place that puts a warehouse together.** "Declared tables, then calendar, then
+   supplements, then the range guard" is spelled out in 4 places: full export, window, and
+   playback's `state` and `window`. Query tables would be a fourth part in all four, with
+   order and staging to get right each time. Afterwards the four ask one place, which
+   gets a moment or a window and a selection. The four entry points keep their signatures, so
+   their tests stay.
+3. **The CSV forms above.** Moves the bytes of CSV exports that hold empty texts, and nothing else.
+
+These are small: 3 and 4 product sites, no change to what an author writes.
+
+## What moves
+
+- Data files: only CSV with empty texts. Of the examples, nhs.
+- Manifests: the embedded config gains `query_tables: null`, as every new config key does.
+  The query stands under an optional key on query tables only, so the format version stays 7.
+- READMEs: none without a query table.
+- A drip in progress halts on the new version, as after every upgrade. In the fingerprint the
+  query counts and the descriptions do not.
+- `CLAUDE.md`: Principle 1 and the fourth exception in Principle 3 as the page words them;
+  "three" in the invariant "Faithful reshaping" and the other places that count or list the
+  exceptions; "query table" in the vocabulary.
+
+A recipe lands with the feature: a query table, a second one on top of it, a link, and an
+`ORDER BY` that ends in a unique column.
+
+## Decisions
+
+1. **Tables, not views.** Tried side by side on retail. A view:
+   - gives other digits than the table for `DOUBLE` averages (above);
+   - reads the time zone of whoever opens it: the same instant fell on 1 January 2024 in UTC
+     and on 31 December 2023 in New York;
+   - is wrong in a range, 504 visits for 30,045, since the file holds only the period's rows;
+   - does not exist in CSV or in playback.
+
+   It also saves little. Its text must be checked and ordered, and its key counted, all the
+   same; what falls away is the replacing write, which exists already. For it speak 2.4 MB of
+   13.1 MB for four tables, and no write per portion. The prototype for tables took about 150
+   lines with full export, portions and ranges, in both formats; playback was not part of it.
+   *Would change my mind:* a warehouse whose query tables are too large to rewrite every day.
+2. **`snapshot` always, not worked out per query.** Lost: difference and key where a query
+   provably only grows. It needs a proof per query and a second path, to save writing.
+   *Would change my mind:* the same as in 1.
+3. **On the bundle's own connection, under published names, one thread.** Lost: a separate
+   database holding only the finished tables. It would shut the raw bundle out physically, but
+   needs a second way for rows to reach the writers and playback; the text check shuts it out
+   as surely. One thread, because with 32 a `DOUBLE` sum over a million rows gave 18 answers in
+   20 runs, and with one thread 1; the visits query took 0.03 s either way.
+   *Would change my mind:* a query that takes minutes on one thread.
+4. **A block of its own, not entries in `dimensional.tables`.** The page's example fits both. A
+   declared table has a grain, a role and column rules, and about 145 places in 12 modules
+   rely on that; each would have to ask which kind it holds. The two proposed features find the
+   key, links, descriptions and query in one block.
+   *Would change my mind:* a declared table that must reference a query table.
+5. **Links are declared and counted.** Lost: guessing them from column names (invents), and
+   marking a broken link `partial` from the data (on a corrupted bundle the README would give
+   the defect away, and an entry would change from day to day).
+6. **The text is checked when the config loads**, by DuckDB's own parser. Lost: checking at
+   compile, which would find a typo only after the bundle is read, and patterns over the
+   text, which mistake a word in a comment or a string for SQL.
+   *Would change my mind:* a DuckDB release that drops its syntax tree as JSON.
+7. **The README names the source tables, the manifest holds the query.** Lost: the query in the
+   README too. The page asks for the manifest, and an exercise that ships the table as its
+   check should not print the answer on its first page.
+
+## Added, not asked for
+
+| What | Without it |
+|---|---|
+| Links are counted, and refused when broken | A mistyped link sends learners to a join that finds nothing |
+| Result columns need plain names | `count(*)` without `AS` ships a column called `count_star()` |
+| Rows ordered by key | A `GROUP BY` has no order of its own: 8 runs gave 8 orders |
+| Notices on a corrupted bundle (key, link, table left out) | A table would be missing, or a key broken, without a word |
+| The CSV form of lengths with days | Wrong numbers in the file, silently |
+
+## Limits
+
+- The `PIVOT` statement without listed values is refused: its columns would depend on the data.
+- `any_value(name)` is refused even where all values are the same. `min(name)`, or the column in
+  `GROUP BY`, says the same.
+- Summing whole numbers gives DuckDB's `HUGEINT`. Forge keeps the type the learner would get; an
+  author who wants `BIGINT` casts.
+- Forge does not see a sum that counts twice (page).
+
+## Cases for the build
+
+- A `WITH` name equal to a finished table that it reads: works inside forge, "circular reference" on the published file.
+- Names in other upper or lower case than the config's.
+- A query that ends in a comment or a semicolon.
+- A column of an input table called `today` or `current_date`.
+- DuckDB's built-in macros that call the clock.
+- A query that reads no table.
+- A playback ask for a query table alone: its inputs are built, not delivered, and an input's own repeated `upsert` key must not refuse it.
+- Whether playback can check columns at open without reading data.
+- An input table in several parts (the `journey` grain).
+- An input that the range guard has staged already: read by the guard, the query and the writer, and compiled once. The prototype compiled the tables twice, which is most of its 2.1 s against 1.2 s.
+- A calendar or supplement staged for one moment and read at the next.
+- A failing query must give the connection its threads back.
+- An empty first portion: typed, no rows, and a sum over nothing.
+- A link between columns of different types; a link to `dim_date.date_key`.
+- A link into a table that a range delivers in part.
+- A key with a `NULL` in it; order among rows with a repeated key on a corrupted bundle.
+- `compare` on the new CSV forms: empty line, interval with days, `HUGEINT`.
+- The name of a query table against tables, supplements, `dim_date` and the bookkeeping tables; overlay slots for it.
