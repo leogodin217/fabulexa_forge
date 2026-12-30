@@ -223,7 +223,8 @@ The probed relation is evaluated once. The warehouse, which every entry point as
 for its tables ([`dimensional.md`](dimensional.md) § Surface), first stages each
 part of a `date_ref`-bearing table (`stage_guarded_specs`): the part becomes a
 single-read staged relation the spec carries (`QuerySpec.staged`), registered by
-the same sites as every spec's. The guard reads it through `Emit.probe`, which
+the same sites as every spec's; a part whose rows are stored already, because the
+table was asked for whole, is read as it is. The guard reads it through `Emit.probe`, which
 builds it and keeps it; the write, or the ask's materialization, then reads the
 staged rows and drops them. So the fact query runs once, and the rows delivered
 are the staged rows in their staged order. A relation a refusal leaves unread is

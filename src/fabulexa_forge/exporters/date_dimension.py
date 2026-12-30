@@ -214,13 +214,21 @@ def _stage_guarded(spec: QuerySpec) -> QuerySpec:
     )
 
 
+def _reads_stored_rows(spec: QuerySpec) -> bool:
+    """Whether every part only reads a relation the spec carries that outlives one
+    read: a table stored whole, which the guard and the write read as it is."""
+    stored = {staged_reference(r) for r in spec.staged if not r.single_read}
+    return stored.issuperset(spec.parts)
+
+
 def stage_guarded_specs(specs: "Sequence[QuerySpec]") -> list[QuerySpec]:
     """Stage each part of every spec the range guard probes.
 
     A spec with a `dim_date` column (`_date_ref_columns`) has every part
     replaced by `staged_reference(...)` of a single-read relation built from
     it (`_stage_guarded`), carried in its `staged` after the relations the part
-    reads; every other spec is returned unchanged. Pure: the sites register the
+    reads; every other spec is returned unchanged, one whose rows are stored
+    already (`_reads_stored_rows`) among them. Pure: the sites register the
     returned specs' relations as every spec's (`register_spec_staging`).
     `check_date_refs_in_range` then probes the staged rows without consuming
     them (`Emit.probe`) and the writers or the asks read them, each relation
@@ -237,7 +245,12 @@ def stage_guarded_specs(specs: "Sequence[QuerySpec]") -> list[QuerySpec]:
     Returns:
         The specs in order, every guarded one staged.
     """
-    return [_stage_guarded(spec) if _date_ref_columns(spec) else spec for spec in specs]
+    return [
+        _stage_guarded(spec)
+        if _date_ref_columns(spec) and not _reads_stored_rows(spec)
+        else spec
+        for spec in specs
+    ]
 
 
 def _range_guard_sql(

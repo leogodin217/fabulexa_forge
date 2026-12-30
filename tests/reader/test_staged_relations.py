@@ -17,7 +17,9 @@ tables go with the connection at `close`, the bundle untouched; a statement
 over a staged relation returns the rows, in order, of the same statement over
 its recipe; a failing build statement raises RunDatabaseError and leaves no
 table; a build interrupted between its statements leaves no table and the
-relation unbuilt, so the next read rebuilds it; a statement naming an
+relation unbuilt, so the next read rebuilds it; a one-thread relation is built on
+one thread and the connection has its own count again afterwards, whether the
+build finished, failed or was interrupted; a statement naming an
 unregistered staged name (never registered, evicted, or read once already) is
 refused before it runs, building nothing.
 
@@ -433,6 +435,62 @@ def test_interrupted_build_leaves_no_table_and_rebuilds_on_next_read() -> None:
         with store.reading(conn, sql, consumes=True):
             rows = conn.execute(f"{sql} ORDER BY n").fetchall()
     assert rows == [(1,), (2,)]
+
+
+_THREADS_SQL = "SELECT current_setting('threads') AS n"
+
+
+def _threads(conn: duckdb.DuckDBPyConnection) -> list[tuple[int, ...]]:
+    """The connection's thread count."""
+    return conn.execute(_THREADS_SQL).fetchall()
+
+
+def test_a_one_thread_relation_is_built_on_one_thread(emit: Emit) -> None:
+    """Its own statements see one thread; a relation it reads, and whatever runs
+    afterwards, the count the emit was opened with, not the machine's."""
+    before = emit.query(_THREADS_SQL, ())
+    assert before != [(1,)]
+    inner = staged_relation(partial(_create_from, _THREADS_SQL), 10, False)
+    outer = staged_relation(
+        partial(
+            _create_from,
+            f"SELECT n AS inner_n, current_setting('threads') AS n"
+            f" FROM ({staged_reference(inner)})",
+        ),
+        10,
+        False,
+        one_thread=True,
+    )
+    emit.register_staged([inner, outer])
+    assert emit.query(staged_reference(outer), ()) == [(before[0][0], 1)]
+    assert emit.query(_THREADS_SQL, ()) == before
+
+
+@pytest.mark.parametrize("ending", ["fails", "is interrupted"])
+def test_a_one_thread_build_that_ends_early_gives_the_threads_back(
+    ending: str,
+) -> None:
+    """A value that does not cast, or Ctrl-C between two statements: the error comes
+    through, no table is left, and the connection has its threads again."""
+    arms = ("SELECT 1 AS n", "SELECT CAST('x' AS INTEGER) AS n")
+    relation = staged_relation(partial(_arms_into, arms), 10, False, one_thread=True)
+    store = StagingStore()
+    error = duckdb.ConversionException if ending == "fails" else KeyboardInterrupt
+    with duckdb.connect(config={"threads": 3}) as conn:
+        store.register(conn, [relation])
+        building = (
+            conn
+            if ending == "fails"
+            else cast("duckdb.DuckDBPyConnection", _InterruptOnce(conn, "INSERT INTO"))
+        )
+        with (
+            pytest.raises(error),
+            store.reading(building, staged_reference(relation), consumes=True),
+        ):
+            pytest.fail("the body ran after a build that ended early")
+        assert _threads(conn) == [(3,)]
+        assert store.built == {}
+        assert conn.execute(_CATALOG_SQL).fetchall() == []
 
 
 _REFUSAL = (

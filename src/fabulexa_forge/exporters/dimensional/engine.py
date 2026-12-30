@@ -46,6 +46,7 @@ if TYPE_CHECKING:
         TableDecl,
     )
     from fabulexa_forge.derivations import TruncatedTape
+    from fabulexa_forge.exporters.dimensional.whole_tables import WholeTables
     from fabulexa_forge.exporters.election import Election
     from fabulexa_forge.incremental.windows import Window
     from fabulexa_forge.notices import Notice, NoticeSink
@@ -714,6 +715,7 @@ def build_query_specs(
     *,
     election: "Election | None" = None,
     tables: "Collection[str] | None",
+    whole: "WholeTables | None" = None,
 ) -> list[QuerySpec]:
     """Compile table declarations; optionally windowed; optionally a selection.
 
@@ -748,6 +750,12 @@ def build_query_specs(
     compiles every declared table — the full-export and incremental-driver
     contract. No parameter default: every caller states its selection (the
     two whole-shape callers pass None).
+
+    `whole` names tables wanted whole as they stand at the moment compiled (the
+    tape's end, a window's end), selected or not: they are compiled with the
+    others, once, their rows stored, and what is returned of them reads the
+    stored rows (`WholeTables.store`). One that is not selected is not returned,
+    and its key may repeat, which only delivering by key forbids.
 
     New behavior: SliceOnlyColumnRefused runs always-on over every
     config-referenced source-column resolution; LookupColumnSafety keys on
@@ -801,9 +809,11 @@ def build_query_specs(
         tables: The declared names to compile, or None for every table.
             Every name must be declared — an undeclared name is a
             programming error, not an author-config refusal.
+        whole: The tables wanted whole, or None for none; a name of it that is
+            not declared is passed over (the calendar's, a supplement's).
 
     Returns:
-        One QuerySpec per compiled table, in declaration order. Each spec's
+        One QuerySpec per selected table, in declaration order. Each spec's
         `provenance` is `build_grain_sql`'s fifth element, stamped
         verbatim; `kind_values` stays empty — dimensional has no
         kind-name-as-value output column. `author_descriptions` is stamped
@@ -846,8 +856,9 @@ def build_query_specs(
         if base_relations is not None:
             raise ValueError("base_relations must be None under a window")
         return _build_windowed_query_specs(
-            emit, config, anchor, window, notice_sink, resolved_election, tables
+            emit, config, anchor, window, notice_sink, resolved_election, tables, whole
         )
+    slice_at = branch_slice_at(sidecar, fork_path)
     compiled = _compile_tables(
         emit,
         config,
@@ -855,13 +866,15 @@ def build_query_specs(
         notice_sink,
         base_relations,
         fork_path,
-        branch_slice_at(sidecar, fork_path),
+        slice_at,
         None,
         resolved_election,
-        tables,
+        _names_to_compile(config, tables, whole),
     )
     _report_sites(emit, fork_path, compiled, notice_sink)
-    return [table.spec for table in compiled]
+    return [
+        table.spec for table in _selected(_stored(compiled, slice_at, whole), tables)
+    ]
 
 
 def build_state_query_specs(
@@ -873,6 +886,7 @@ def build_state_query_specs(
     *,
     election: "Election",
     tables: "Collection[str] | None",
+    whole: "WholeTables | None",
 ) -> list[QuerySpec]:
     """The tables as if the emit's slice ended at T (tier-2 `state(T)`).
 
@@ -887,9 +901,10 @@ def build_state_query_specs(
         notice_sink: Receiver for plan notices.
         election: The resolved election.
         tables: The declared names to compile, or None for every table.
+        whole: As `build_query_specs`, at T.
 
     Returns:
-        One QuerySpec per compiled table, declaration order, write_mode
+        One QuerySpec per selected table, declaration order, write_mode
         'create', its `staged` led by the tape's relations it reads
         (`with_staged_reads`).
 
@@ -898,10 +913,47 @@ def build_state_query_specs(
     """
     _assert_tables_declared(config, tables)
     compiled = _compile_horizon(
-        emit, config, anchor, at_sim_time, notice_sink, election, tables
+        emit,
+        config,
+        anchor,
+        at_sim_time,
+        notice_sink,
+        election,
+        _names_to_compile(config, tables, whole),
     )
     _report_sites(emit, require_single_branch(emit.sidecar), compiled, notice_sink)
-    return [table.spec for table in compiled]
+    return [
+        table.spec for table in _selected(_stored(compiled, at_sim_time, whole), tables)
+    ]
+
+
+def _names_to_compile(
+    config: DimensionalConfig,
+    tables: "Collection[str] | None",
+    whole: "WholeTables | None",
+) -> "Collection[str] | None":
+    """The declared names one moment compiles: the selected ones and those wanted
+    whole; None for every table."""
+    if tables is None or whole is None:
+        return tables
+    return {*tables, *(d.name for d in config.tables if d.name in whole.names)}
+
+
+def _stored(
+    compiled: "Sequence[_CompiledTable]", moment: int, whole: "WholeTables | None"
+) -> "Sequence[_CompiledTable]":
+    """One moment's compiled tables, those wanted whole reading their stored rows
+    (`WholeTables.store`)."""
+    if whole is None:
+        return compiled
+    return [replace(table, spec=whole.store(table.spec, moment)) for table in compiled]
+
+
+def _selected(
+    compiled: "Sequence[_CompiledTable]", tables: "Collection[str] | None"
+) -> "list[_CompiledTable]":
+    """The compiled tables `tables` selects (None: every one), same order."""
+    return [t for t in compiled if tables is None or t.spec.table_name in tables]
 
 
 def _reconstructed_at(tape: "TruncatedTape") -> int | None:
@@ -1179,6 +1231,7 @@ def _build_windowed_query_specs(
     notice_sink: "NoticeSink",
     election: "Election",
     tables: "Collection[str] | None",
+    whole: "WholeTables | None",
 ) -> list[QuerySpec]:
     """The horizon compile (§ `build_query_specs`, window set), over a selection.
 
@@ -1190,7 +1243,8 @@ def _build_windowed_query_specs(
     compiled (`window_delivery_class` over each resolved declaration, so a
     marked bundle's omitted columns and tables are absent from the delta too)
     after reporting its sites to `notice_sink` (`_report_sites`; the start
-    horizon's are never counted);
+    horizon's are never counted), and after storing those wanted whole, so the
+    key guard, the delta and the snapshot read a stored table's stored rows;
     opens the start horizon (`window.start_ns - 1`) only when some compiled
     table's class is 'upsert' or 'append'. Pairs start specs with the end's by
     table name. No static rule runs here: `check_key_columns_stable` and
@@ -1207,9 +1261,10 @@ def _build_windowed_query_specs(
         election: The resolved election.
         tables: The declared names to compile, or None for every table
             (already validated by the caller — `build_query_specs` asserts).
+        whole: As `build_query_specs`, at the window's end.
 
     Returns:
-        One QuerySpec per compiled table, declaration order; 'snapshot'
+        One QuerySpec per selected table, declaration order; 'snapshot'
         tables — and an 'upsert' table whose end-horizon key repeats on a
         marked bundle (`resolve_upsert_delivery`, one `window-key-duplicate`
         notice) — carry the end-horizon parts with write_mode 'replace', every
@@ -1236,9 +1291,10 @@ def _build_windowed_query_specs(
         window.end_ns - 1,
         partial(record_notice, end_notices, notice_sink),
         election,
-        tables,
+        _names_to_compile(config, tables, whole),
     )
     _report_sites(emit, require_single_branch(sidecar), end_compiled, notice_sink)
+    end_compiled = _selected(_stored(end_compiled, window.end_ns - 1, whole), tables)
     classes = [
         window_delivery_class(table.resolution.table_decl, config, sidecar)
         for table in end_compiled

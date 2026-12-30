@@ -853,7 +853,9 @@ class Emit:
         Evicting a horizon drops its built tables and forgets its registrations (and
         every registered relation whose statements read one). A single-read relation
         is dropped and forgotten once the first statement that reads it has completed
-        (a DESCRIBE and a `probe` excluded). So what is registered and built is
+        (a DESCRIBE and a `probe` excluded). A relation with neither a horizon nor a
+        single read is kept until `close`: it is the same at every moment, so there is
+        one of it however many asks read it. So what is registered and built is
         bounded by the held horizons, never by the number of asks. Every staged
         table is temporary to this connection and goes with it at `close`. No
         setting changes what a statement returns: a statement over staged relations
@@ -923,7 +925,9 @@ def pin_session_timezone(emit: Emit, anchor: "EffectiveAnchor") -> None:
     function of the resolved anchor — same anchor -> same
     session state -> byte-identical zone-bearing text forms on any machine.
     Never called by an export mode or a writer. With no resolved anchor there
-    is no call, and the session keeps the UTC it opened with.
+    is no call, and the session keeps the UTC it opened with. Drops what is
+    staged on the emit (`StagingStore.drop_built`): a table built under another
+    zone may hold what that zone made of a text, so its next read builds it again.
 
     Args:
         emit: The open emit whose materialization session is pinned.
@@ -931,6 +935,7 @@ def pin_session_timezone(emit: Emit, anchor: "EffectiveAnchor") -> None:
     """
     zone = str(anchor.timezone)
     emit._conn.execute(f"SET TimeZone = '{zone}'")
+    emit._staging.drop_built(emit._conn)
 
 
 def open_emit(emit_dir: Path) -> Emit:

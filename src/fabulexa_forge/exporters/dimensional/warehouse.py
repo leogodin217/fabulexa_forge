@@ -6,7 +6,8 @@ calendar's range. `Warehouse` answers for it at every moment forge exports: the
 tape's end (`full`, the full export), a window (`window`, the incremental driver
 and shaped playback) and the tape as of T (`state`, shaped playback), and lists
 its tables with their delivery classes without reading data (`delivery_classes`,
-a playback's open).
+a playback's open). Asked for some tables whole (`WholeTables`), it stores them as
+they stand at that moment, and delivers what it delivers out of the same rows.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from fabulexa_forge.exporters.dimensional.validation import (
     check_instant_formats,
     resolve_table,
 )
+from fabulexa_forge.exporters.dimensional.whole_tables import WholeTables
 from fabulexa_forge.exporters.dimensional.windowing import window_delivery_class
 from fabulexa_forge.exporters.supplements import compile_supplement_specs
 
@@ -147,11 +149,16 @@ class Warehouse:
                 )
         return classes | {spec.table_name: "snapshot" for spec in self._static_specs}
 
-    def full(self, check_names: "Callable[[Sequence[str]], None]") -> "list[QuerySpec]":
+    def full(
+        self,
+        check_names: "Callable[[Sequence[str]], None]",
+        whole: WholeTables | None = None,
+    ) -> "list[QuerySpec]":
         """Every table at the tape's end, as the full export writes it.
 
         Args:
             check_names: As `_assemble`.
+            whole: As `_assemble`.
 
         Returns:
             As `_assemble`, write_mode 'create'.
@@ -160,7 +167,7 @@ class Warehouse:
             ExportError: As `build_query_specs` and `_assemble`.
         """
         return self._assemble(
-            partial(self._compile_tape, None), None, "create", check_names
+            partial(self._compile_tape, None), None, "create", check_names, whole
         )
 
     def window(
@@ -168,6 +175,7 @@ class Warehouse:
         window: "Window",
         tables: frozenset[str] | None,
         check_names: "Callable[[Sequence[str]], None] | None",
+        whole: WholeTables | None = None,
     ) -> "list[QuerySpec]":
         """The selected tables as the window delivers them.
 
@@ -175,6 +183,7 @@ class Warehouse:
             window: The half-open window.
             tables: The selected names, or None for every table.
             check_names: As `_assemble`.
+            whole: As `_assemble`, at the window's end.
 
         Returns:
             As `_assemble`; a declared table's write_mode is its delivery's
@@ -186,11 +195,14 @@ class Warehouse:
                 and `_assemble`.
         """
         return self._assemble(
-            partial(self._compile_tape, window), tables, "replace", check_names
+            partial(self._compile_tape, window), tables, "replace", check_names, whole
         )
 
     def state(
-        self, at_sim_time: int, tables: frozenset[str] | None
+        self,
+        at_sim_time: int,
+        tables: frozenset[str] | None,
+        whole: WholeTables | None = None,
     ) -> "list[QuerySpec]":
         """The selected tables as if the emit's slice ended at T.
 
@@ -200,6 +212,7 @@ class Warehouse:
         Args:
             at_sim_time: The inclusive position T (ns).
             tables: The selected names, or None for every table.
+            whole: As `_assemble`, at T.
 
         Returns:
             As `_assemble`, write_mode 'create'.
@@ -208,11 +221,14 @@ class Warehouse:
             ExportError: As `build_state_query_specs` and `_assemble`.
         """
         return self._assemble(
-            partial(self._compile_state, at_sim_time), tables, "create", None
+            partial(self._compile_state, at_sim_time), tables, "create", None, whole
         )
 
     def _compile_tape(
-        self, window: "Window | None", tables: frozenset[str] | None
+        self,
+        window: "Window | None",
+        tables: frozenset[str] | None,
+        whole: WholeTables,
     ) -> "list[QuerySpec]":
         """The named declared tables (None: every one) over the emit's own tape,
         whole or as the window delivers them."""
@@ -225,10 +241,11 @@ class Warehouse:
             base_relations=None,
             election=self._election,
             tables=tables,
+            whole=whole,
         )
 
     def _compile_state(
-        self, at_sim_time: int, tables: frozenset[str] | None
+        self, at_sim_time: int, tables: frozenset[str] | None, whole: WholeTables
     ) -> "list[QuerySpec]":
         """The named declared tables (None: every one) over the tape cut at T."""
         return build_state_query_specs(
@@ -239,14 +256,18 @@ class Warehouse:
             self._notice_sink,
             election=self._election,
             tables=tables,
+            whole=whole,
         )
 
     def _assemble(
         self,
-        compile_declared: "Callable[[frozenset[str] | None], list[QuerySpec]]",
+        compile_declared: (
+            "Callable[[frozenset[str] | None, WholeTables], list[QuerySpec]]"
+        ),
         tables: frozenset[str] | None,
         static_write_mode: Literal["create", "replace"],
         check_names: "Callable[[Sequence[str]], None] | None",
+        whole: WholeTables | None,
     ) -> "list[QuerySpec]":
         """The selected tables of one moment, in the warehouse's order, guarded.
 
@@ -255,29 +276,42 @@ class Warehouse:
 
         Args:
             compile_declared: Compiles the named declared tables (None: every
-                one) at the moment.
+                one) at the moment, storing those wanted whole.
             tables: The selected names, or None for every table.
             static_write_mode: The calendar's and the supplements' write_mode.
             check_names: The caller's refusals over the names of the assembled
                 tables, or None. Runs before the range guard, so what the names
                 show is refused before a fact is built.
+            whole: The tables wanted whole at the moment, selected or not, or None
+                for none; filled here. What only is wanted whole is neither
+                returned nor guarded.
 
         Returns:
             One QuerySpec per selected table; with a calendar, every table the
             range guard reads staged (`stage_guarded_specs`), so whoever writes
-            it reads the rows the guard read.
+            it reads the rows the guard read. A table wanted whole is read from
+            its stored rows.
 
         Raises:
             ExportError: A supplement is refused, or DateRefOutOfRange.
         """
+        whole = WholeTables(frozenset()) if whole is None else whole
+        declarations = {decl.name for decl in self._dimensional.tables}
         if tables is None:
-            declared = compile_declared(None)
+            declared = compile_declared(None, whole)
         else:
-            names = tables & {decl.name for decl in self._dimensional.tables}
-            declared = compile_declared(names) if names else []
+            names = tables & declarations
+            declared = (
+                compile_declared(names, whole)
+                if names or whole.names & declarations
+                else []
+            )
         static = [
-            replace(spec, write_mode=static_write_mode)
-            for spec in self._static_specs
+            spec
+            for spec in (
+                whole.store(replace(static_spec, write_mode=static_write_mode), None)
+                for static_spec in self._static_specs
+            )
             if tables is None or spec.table_name in tables
         ]
         if check_names is not None:

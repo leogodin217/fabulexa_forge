@@ -52,6 +52,7 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
 | [`config/loader.py`](../../src/fabulexa_forge/config/loader.py) | `load_export_config` — YAML → validated `ExportConfig` |
 | [`exporters/dimensional/engine.py`](../../src/fabulexa_forge/exporters/dimensional/engine.py) | `build_query_specs`, `QuerySpec` — the compile entry point. `build_query_specs` takes an optional `window` and a required `base_relations: Mapping[str, str] \| None` (the full-export and windowed callers pass `None`; a dimensional `state(T)` compiles through `build_state_query_specs`, over a truncated-relation mapping — [`playback.md`](playback.md) § The compile indirection), and `QuerySpec` carries `write_mode` / `view_name` / `view_sql`, for the windowed compile path ([`incremental.md`](incremental.md)) |
 | [`exporters/dimensional/warehouse.py`](../../src/fabulexa_forge/exporters/dimensional/warehouse.py) | `Warehouse` — the one place that puts a warehouse together: the declared tables, then `dim_date`, then the supplements, behind the range guard. `export_dimensional` asks it for the tape's end, `export_window` for a window, a shaped playback for a window or the state at T and, at open, for the list of tables |
+| [`exporters/dimensional/whole_tables.py`](../../src/fabulexa_forge/exporters/dimensional/whole_tables.py) | `WholeTables` — the tables wanted whole beside what is delivered, and what the compile stored of them |
 | [`exporters/dimensional/export.py`](../../src/fabulexa_forge/exporters/dimensional/export.py) | `export_dimensional` — the full export: asks `Warehouse` for every table, refuses what the names show, writes the tables and the companion artifacts |
 | [`exporters/dimensional/grains.py`](../../src/fabulexa_forge/exporters/dimensional/grains.py) | `build_grain_sql` and the per-grain SQL builders — composing the reader faithful-read, versioned-intervals and journey relations; a table's SQL is one or more ordered parts (§ Determinism and ordering) |
 | [`exporters/dimensional/journey.py`](../../src/fabulexa_forge/exporters/dimensional/journey.py) | The `journey` grain's surface — its lifecycles in registry order, its `where` checks, its relation per lifecycle, and the declared values of its `lifecycle` and `state` columns |
@@ -98,6 +99,16 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
   gates, the source-is-output gate, and the overlay check — so every
   declaration-level refusal surfaces before a data probe runs
   ([`date-dimension.md`](date-dimension.md)).
+- **Whole tables.** The warehouse can be asked for some tables *whole*
+  (`WholeTables`), as they stand at the moment exported, whether it delivers them
+  whole, as a window's changes, or not at all. Such a table's rows are stored once, as
+  staged relations of that moment ([`reader.md`](reader.md) § Three read surfaces), and
+  the key count, the range guard, the changes and the write read them there, so the
+  table's own query runs once. A table in several parts is stored part by part, since
+  a window's changes are ordered within each, and handed out as one SELECT over the
+  parts in order. A table that is only wanted whole is neither guarded nor held to a
+  key that names one row: both are rules of delivering. Without such an ask nothing
+  more is stored.
 - **Reader-first; authors no base-table SQL.** Every table and column fact flows from
   the `Sidecar`; the engine hard-codes no column list and opens `run.duckdb` only
   through `Emit`. The engine **names no base table in SQL it authors** — it composes
