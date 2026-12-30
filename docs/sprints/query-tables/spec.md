@@ -10,7 +10,7 @@
 | 1 | One place turns a compiled table into its report | – | done | e9998060 |
 | 2 | One place puts a warehouse together | 1 | building | |
 | 3 | CSV: empty texts, and lengths with days | – | done | 1725bb62 |
-| 4 | The config takes query tables and refuses what their text shows | – | open | |
+| 4 | The config takes query tables and refuses what their text shows | – | done | 24da0c47 |
 | 5 | README and manifest can describe a query table | 1 | building | |
 | 6 | The compile hands out whole tables beside what it delivers | 2 | open | |
 | 7 | Query tables in an export: whole, in portions, as a range | 3, 4, 5, 6 | open | |
@@ -40,6 +40,13 @@ Found while building and reviewing.
 
 7. **A length whose time part is over 2,562,047 hours** (about 292 years) comes out wrong, in both formats and on `main` too. A named limit; the way round it is a number of hours. (Step 3; step 10 tells the author)
 8. **`compare` translated line ends inside a text**, so a right CSV differed from its DuckDB twin. Mended. (Step 3)
+
+9. **An order made of fixed values is no order**: `row_number() OVER (ORDER BY 1)`, `ORDER BY NULL LIMIT 5`. Refused; whatever may differ from row to row is an order, a count included. The rule is in the design. (Step 4)
+10. **What stands before a dot is an argument**: `ts.age()` is `age(ts)` and read the clock. (Step 4)
+11. **The first part of `WITH RECURSIVE t` reads the finished `t`**, only the repeated part reads itself; `USING KEY`, bare `current_schema`, `current_setting()`, `$1` and `PIVOT … IN` a type are refused as well. (Step 4)
+12. **Two finished tables whose names differ only in case**: a query that reads one is refused as ambiguous. (Step 4)
+13. **A link to `dim_date.date_key` stopped README and manifest**, because forge's text for such a key looks up a source column that a query table has not. (Step 5)
+14. **A link could lead to a column that is no key**, and the README would call it one. It leads to a column whose values name one row of the target, or one thing in a table with history. In such a table one thing is the declared `key` without its `valid_from` column; every value of the whole target column counts, linked or not. More than one is refused, on a corrupted bundle a notice. The rule is in the design with step 5. (Steps 7, 9)
 
 ## For every step
 
@@ -219,6 +226,7 @@ These hold today; look for the test of each and add the one that is missing.
 - Rows that leave: "carts left open in the last 7 days" ended with 272 rows on retail in the design's run, and with 5,377 by difference and key. The small world has such a query as well.
 - **Left untried so far: a CSV drip of something other than retail.** The marketplace of ride-sharing, 31 daily portions as CSV with two query tables: the newest folder equals the full export.
 - **Left untried so far: the link check.** A link that holds; one value without a row is refused and counted; a missing value is none; a supplement whose rows name customers who arrive later is refused in the first portion and passes in the full export.
+- **A link to a column that is no key** ("What the design missed", 14): `region: dim_customer.region` is refused with the number of values that stand for several rows; `day: dim_date.date` holds, and so does `customer_id` of a table with several versions of each customer. Would catch: a join that counts twice because the README called the column a key.
 - The key: repeated values are refused with their number; `keys` stays empty, so the DuckDB file gets no `PRIMARY KEY`.
 - The order of the rows: the author's where the query ends in one, else by key. A top 10 stands in its own order. Two exports give the same bytes in CSV.
 - An entry in `key`, `descriptions` or `references` that names a column, a table or a target column that does not exist: refused before a query runs. Would catch: a mistyped link that is counted as broken.
@@ -270,7 +278,7 @@ These hold today; look for the test of each and add the one that is missing.
 
 **Afterwards** the queries read the damaged tables, and an export fails only where it fails today. The design's "On a corrupted bundle".
 
-**New:** three notices, with codes: a repeated key, a broken link, a table left out. Used by the CLI and by playback's caller.
+**New:** notices, with codes: a repeated key, a broken link, a link to a column that is no key, a table left out. Used by the CLI and by playback's caller.
 
 **Cases**
 - Retail, corrupted with its own config: `fact_session` shows 48,782 product views, 48,689 on the clean bundle.
