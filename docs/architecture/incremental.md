@@ -61,7 +61,7 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
 | [`config/models.py`](../../src/fabulexa_forge/config/models.py) | `IncrementalConfig` — the cross-mode `incremental` cadence block (sibling of `mode` and `rebase`) and its parse-time validator |
 | [`exporters/query_spec.py`](../../src/fabulexa_forge/exporters/query_spec.py) | `QuerySpec` (`write_mode` / `upsert_key`) and `write_query_specs` — the mode-neutral compiled-table shape and full-export write dispatch every mode's windowed compile produces and this driver consumes |
 | [`exporters/dimensional/engine.py`](../../src/fabulexa_forge/exporters/dimensional/engine.py) | `build_query_specs(…, window)` — the dimensional horizon compile: the full-export compile over the truncated tape at each of the window's two horizons, composed per delivery class |
-| [`exporters/dimensional/warehouse.py`](../../src/fabulexa_forge/exporters/dimensional/warehouse.py) | `Warehouse.window` — the dimensional tables of a window, the calendar and the supplements after them, behind the range guard |
+| [`exporters/dimensional/warehouse.py`](../../src/fabulexa_forge/exporters/dimensional/warehouse.py) | `Warehouse.window` — the dimensional tables of a window, the calendar and the supplements after them, behind the range guard, then the query tables |
 | [`exporters/dimensional/windowing.py`](../../src/fabulexa_forge/exporters/dimensional/windowing.py) | `window_delivery_class` (the static per-table delivery class) and `check_key_columns_stable` (`KeyColumnsStable`, the always-on key rule `resolve_table` runs — [`dimensional.md`](dimensional.md) § Validation Rules), both over the one horizon-invariance reading `_channel_variance`; `resolve_upsert_delivery` (one window's delivery of an `upsert` table: `upsert`, the marked-bundle `snapshot` fallback with its `window-key-duplicate` notice, or `WindowKeyDuplicate`); `compose_window_delta_sql` |
 | [`derivations/truncated_tape.py`](../../src/fabulexa_forge/derivations/truncated_tape.py) | `open_truncated_tape` / `TruncatedTape` — the emit presented as a producer slice at a horizon ([`derivations.md`](derivations.md) § The truncated-tape surface) |
 | [`exporters/source/engine.py`](../../src/fabulexa_forge/exporters/source/engine.py) | `build_windowed_source_query_specs` — the source horizon compile (the plan and full-export renders over the truncated tape at the window's end horizon; `state` / `junction` snapshot, the event log narrowed to the window's events and appended), `source_window_delivery` |
@@ -164,7 +164,7 @@ table is delivered by a **class** derived statically from its declaration
 
 | Class | Window k delivers | DuckDB write | CSV drop `<name>.csv` | Which tables |
 |---|---|---|---|---|
-| `snapshot` | `state(h)` whole | replace the table | the whole relation, every window | type-1 dims; any table whose records selection reads a value that can change — a tracked `where` key, or a `state` selector — since its row set can shrink |
+| `snapshot` | `state(h)` whole | replace the table | the whole relation, every window | every query table; type-1 dims; any table whose records selection reads a value that can change — a tracked `where` key, or a `state` selector — since its row set can shrink |
 | `upsert` | `state(h) EXCEPT ALL state(h')` — the multiset of rows present at `h` and not at `h'`, reconciled by the declared `key`; a changed row and a new row are both in it, undistinguished | delete every target row whose key equals a delta row's key, then insert the delta | the delta | every other table |
 | `append` | the same delta, which for this class contains only new keys | insert the delta | the delta | an `upsert` table every one of whose value channels is horizon-invariant |
 
@@ -175,6 +175,15 @@ present whole from window 0, regardless of which rows it may name have arrived.
 `Warehouse.window` puts the supplement specs after the declared tables with
 `write_mode='replace'`; an empty window and an explicit range deliver it whole like
 any snapshot table.
+
+A query table ([`pending/query-tables.md`](pending/query-tables.md)) is `snapshot`
+whatever its query says. A row of an answer can go (a `HAVING`, a top 10, "the last seven
+days"), and a difference holds only new and changed rows, so nothing would delete it. The
+query reads each table as it stands whole at `h`, whatever part of it the window delivers,
+so the table is its query over `state(h)` by construction; in an explicit range too, where
+the file holds only the period's rows of an `upsert` or `append` table. A query that fails
+on a value, a key that repeats or a link without a row at `h` refuses that window: it is
+not written, the earlier ones stand and the cursor stays.
 
 The generated calendar `dim_date` ([`date-dimension.md`](date-dimension.md)) is
 likewise `snapshot` in every emitting window: `Warehouse.window` puts its spec,
