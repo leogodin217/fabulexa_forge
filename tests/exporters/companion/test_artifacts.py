@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 import pytest
-from _support.table_shapes import bare_shape
+from _support.table_reports import plain_table_report
 
 from exporters.companion._fixtures import (
     SCENARIO_DESCRIPTION,
@@ -23,35 +23,14 @@ from fabulexa_forge.exporters.companion.artifacts import (
     write_companion_artifacts,
 )
 from fabulexa_forge.exporters.companion.overlay import load_readme_overlay
-from fabulexa_forge.exporters.query_spec import ExportReport, TableReport
+from fabulexa_forge.exporters.query_spec import ExportReport
 from fabulexa_forge.reader.emit import open_emit
 
 
 def _report(table_name: str = "patients") -> ExportReport:
     """A minimal one-table report -- placement/prefix tests never inspect it."""
     return ExportReport(
-        tables=(
-            TableReport(
-                name=table_name,
-                columns=(("id", "BIGINT"),),
-                row_count=1,
-                keys=None,
-                write_mode="create",
-                shape=bare_shape("dimension"),
-                upsert_key=None,
-                provenance={},
-                kind_values={},
-                author_descriptions={},
-                author_table_description=None,
-                supplement=None,
-                calendar=None,
-                references={},
-                window_bounds={},
-                computed_docs={},
-                counted_instants={},
-                counted_changes=(),
-            ),
-        )
+        tables=(plain_table_report(table_name, (("id", "BIGINT"),), "dimension"),)
     )
 
 

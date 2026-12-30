@@ -341,6 +341,41 @@ def test_csv_null_and_empty_string_not_equal_to_each_other(tmp_path: "Path") -> 
 
 
 # ---------------------------------------------------------------------------
+# CSV line ends
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n", "\r"], ids=["lf", "crlf", "cr"])
+def test_csv_rows_may_end_in_any_line_end(tmp_path: "Path", end: str) -> None:
+    """A row's end is not part of a value, the last row's may be missing."""
+    expected = build_duckdb(
+        tmp_path / "expected.duckdb",
+        ["CREATE TABLE t AS SELECT * FROM (VALUES (1, 'x'), (2, NULL)) AS v(id, note)"],
+    )
+    for index, last in enumerate((end, "")):
+        text = end.join(("id,note", "1,x", "2,")) + last
+        csv_dir = tmp_path / str(index)
+        csv_dir.mkdir()
+        (csv_dir / "t.csv").write_bytes(text.encode())
+        assert compare_datasets(expected, csv_dir).equal
+
+
+def test_csv_line_end_inside_a_text_is_compared_as_it_is(tmp_path: "Path") -> None:
+    """A CR LF where the expected text has a LF is a difference."""
+    expected = build_duckdb(
+        tmp_path / "expected.duckdb",
+        ["CREATE TABLE t AS SELECT 'a' || chr(10) || 'b' AS note"],
+    )
+    csv_dir = tmp_path / "actual"
+    csv_dir.mkdir()
+    (csv_dir / "t.csv").write_bytes(b'note\r\n"a\r\nb"\r\n')
+    (table,) = compare_datasets(expected, csv_dir).tables
+    assert table.rows is not None
+    assert table.rows.missing == (("a\nb",),)
+    assert table.rows.extra == (("a\r\nb",),)
+
+
+# ---------------------------------------------------------------------------
 # CSV blob
 # ---------------------------------------------------------------------------
 

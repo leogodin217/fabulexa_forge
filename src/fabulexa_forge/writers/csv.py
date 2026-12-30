@@ -4,8 +4,8 @@ Streams a QuerySpec's ordered parts to a CSV file in a directory, a DuckDB
 record batch at a time (`Emit.query_typed_batches`), each batch written to the
 file as it is rendered. A batch's columns of the common types render in Arrow
 (`_rows_text`); every other column renders through the pinned per-type Python
-forms (`_format_column`); the bytes are those `csv.writer` writes over
-`_format_column` for every column.
+forms (`_format_column`), to the same bytes. An empty text is `""` and a NULL
+is nothing, so a reader can tell them apart.
 """
 
 from __future__ import annotations
@@ -32,9 +32,10 @@ _ROWS_PER_CHUNK = 65_536
 """Rows fetched from DuckDB and rendered at a time, bounding what one batch
 holds (its Arrow rows and their rendered text)."""
 
-_CSV_QUOTED = '[,"\\r\\n]'
-"""The characters for which `csv.writer` (QUOTE_MINIMAL, `,`, `"`, `\\r\\n`)
-quotes a field, as a regular expression."""
+_CSV_QUOTED = '^$|[,"\\r\\n]'
+"""The texts written in quotes, as a regular expression: the empty text, which
+a NULL's empty field would otherwise equal, and one holding `,`, `"`, `\\r` or
+`\\n`."""
 
 _EPOCH = _datetime.date(1970, 1, 1)
 _FIRST_ARROW_DAY = (_datetime.date(1000, 1, 1) - _EPOCH).days
@@ -99,12 +100,12 @@ def write_csv(
 
 
 def _rows_text(batch: "pa.RecordBatch") -> str:
-    """A non-empty batch's rows as `csv.writer` writes them over
-    `_format_column` (QUOTE_MINIMAL, `,` between fields, `\\r\\n` after each
-    row), rendered in Arrow.
+    """A non-empty batch's rows as CSV text: `,` between fields, `\\r\\n`
+    after each row.
 
-    A field holding `,`, `"`, `\\r` or `\\n` is quoted, its `"` doubled; a
-    NULL is the empty field; a row of one empty field is `""`.
+    An empty text and a field holding `,`, `"`, `\\r` or `\\n` are quoted, a
+    `"` inside doubled; a NULL is nothing, so a row of one NULL is an empty
+    line.
 
     Args:
         batch: A record batch of at least one row and one column.
@@ -117,17 +118,13 @@ def _rows_text(batch: "pa.RecordBatch") -> str:
     pc = _compute()
 
     fields = [_quoted(_column_texts(column)) for column in batch.columns]
-    if len(fields) == 1:
-        (only,) = fields
-        lines = pc.if_else(pc.equal(only, ""), '""', only)
-    else:
-        lines = pc.binary_join_element_wise(*fields, ",")
+    lines = pc.binary_join_element_wise(*fields, ",")
     rows = pa.ListArray.from_arrays(pa.array([0, len(lines)], pa.int32()), lines)
     return cast(str, pc.binary_join(rows, "\r\n")[0].as_py()) + "\r\n"
 
 
 def _quoted(texts: "pa.Array") -> "pa.Array":
-    """Each text as its CSV field (`_rows_text`'s quoting); a NULL is empty."""
+    """Each text as its CSV field (`_rows_text`'s quoting); a NULL is nothing."""
     pc = _compute()
 
     escaped = pc.replace_substring(texts, '"', '""')
@@ -137,8 +134,8 @@ def _quoted(texts: "pa.Array") -> "pa.Array":
 
 
 def _column_texts(column: "pa.Array") -> "pa.Array":
-    """One column's texts as `csv.writer` renders `_format_column`'s values,
-    NULL for NULL.
+    """One column's texts, the same as `_format_column`'s values as text, NULL
+    for NULL.
 
     String, integer and boolean columns, a date column and a TIMESTAMPTZ (µs)
     column in a fixed-offset zone render in Arrow when every date or local wall
@@ -218,8 +215,8 @@ def _in_arrow_years(values: "pa.Array", shift: int, per_day: int) -> bool:
 
 
 def _python_texts(column: "pa.Array") -> "pa.Array":
-    """`_format_column`'s values as the texts `csv.writer` writes for them
-    (`str` of each, a float's being its `repr`), NULL for None."""
+    """`_format_column`'s values as text (`str` of each, a float's being its
+    `repr`), NULL for None."""
     import pyarrow as pa
 
     return pa.array(
@@ -312,18 +309,15 @@ def _offset_text(offset: "_datetime.timedelta") -> str:
 
 
 def _format_interval(value: "pa.MonthDayNano") -> str:
-    """Render an INTERVAL value in the pinned CSV text form.
-
-    Assumes the mode-definitional shape of every INTERVAL this codebase
-    renders (`build_elapsed_expr`'s `interval` branch): a pure microsecond
-    duration with no month/day calendar components.
+    """Render an INTERVAL value without months or days in the pinned CSV text
+    form.
 
     Args:
-        value: The materialized month/day/nanosecond interval.
+        value: The materialized interval; its months and days are 0.
 
     Returns:
         The signed microsecond delta as `[-]H:MM:SS.ffffff` — unbounded
-        hours, fixed six-digit microsecond field, no calendar components.
+        hours, fixed six-digit microsecond field.
     """
     sign = "-" if value.nanoseconds < 0 else ""
     total_us = abs(value.nanoseconds) // 1000
@@ -331,6 +325,26 @@ def _format_interval(value: "pa.MonthDayNano") -> str:
     hours, remainder = divmod(total_seconds, 3600)
     minutes, seconds = divmod(remainder, 60)
     return f"{sign}{hours}:{minutes:02d}:{seconds:02d}.{microseconds:06d}"
+
+
+def _interval_texts(cells: "pa.ChunkedArray") -> list[str | None]:
+    """An INTERVAL column's CSV texts: `_format_interval`'s form, or DuckDB's
+    text (`109 days 09:52:07.299783`) of a value with months or days, which
+    have no fixed number of hours.
+
+    Args:
+        cells: The column.
+
+    Returns:
+        The texts in row order; None for NULL.
+    """
+    values = cells.to_pylist()
+    if not any(value is not None and (value.months or value.days) for value in values):
+        return [None if value is None else _format_interval(value) for value in values]
+    return [
+        text if value is None or value.months or value.days else _format_interval(value)
+        for value, text in zip(values, duckdb_texts(cells), strict=True)
+    ]
 
 
 def _format_decimal(value: "Decimal") -> str:
@@ -362,7 +376,8 @@ def _format_column(column: "pa.Array") -> "Sequence[object]":
     """Convert one Arrow column to the Python values CSV writing renders.
 
     DATE / TIME / TIMESTAMPTZ / INTERVAL / DECIMAL / BLOB format by the
-    pinned per-type text forms (§ Serialization). A nested type (list,
+    pinned per-type text forms (§ Serialization), an INTERVAL with months or
+    days as DuckDB's text of it (`_interval_texts`). A nested type (list,
     struct, map) is DuckDB's text of the whole cell in the session's zone,
     which casts back to the type: no pinned form applies inside it. Every
     other type is its `.as_py()` representation, the DuckDB text of a type
@@ -381,6 +396,8 @@ def _format_column(column: "pa.Array") -> "Sequence[object]":
     cells = pa.chunked_array([column])
     if pa.types.is_nested(column.type):
         return duckdb_texts(cells)
+    if pa.types.is_interval(column.type):
+        return _interval_texts(cells)
     values = column_values_or_text(cells)
     formatter = _formatter(column.type)
     if formatter is None:
@@ -408,8 +425,6 @@ def _formatter(arrow_type: "pa.DataType") -> "Callable[[Any], str] | None":
         return _format_time
     if pa.types.is_timestamp(arrow_type) and arrow_type.tz is not None:
         return _format_timestamptz
-    if pa.types.is_interval(arrow_type):
-        return _format_interval
     if pa.types.is_decimal(arrow_type):
         return _format_decimal
     if pa.types.is_binary(arrow_type):

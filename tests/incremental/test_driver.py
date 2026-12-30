@@ -2191,8 +2191,7 @@ def test_windowed_report_forwards_dimensional_provenance_verbatim(
     tmp_path: Path,
 ) -> None:
     """A windowed drip's `TableReport` carries the compiled spec's
-    `provenance` map unchanged (`_build_windowed_report` forwards, never
-    re-derives)."""
+    `provenance` map unchanged (forwarded, never re-derived)."""
     emit_dir = _build_emit(tmp_path)
     config = _simple_config()
     out = tmp_path / "wh.duckdb"
@@ -2263,7 +2262,7 @@ def test_windowed_and_full_author_descriptions_forwarding_identical(
 ) -> None:
     """For a config with a column-level `description` override, a windowed
     export's `TableReport.author_descriptions` equals the full export's for
-    the same table -- `_build_windowed_report` forwards each spec's
+    the same table -- `build_table_report` forwards each spec's
     `author_descriptions` verbatim, same as `provenance`."""
     emit_dir = _build_emit(tmp_path)
     config = _simple_config_with_description()
@@ -2313,7 +2312,7 @@ def test_windowed_and_full_table_description_forwarding_identical(
 ) -> None:
     """For a config with a table-level `description` override, a windowed
     export's `TableReport.author_table_description` equals the full
-    export's for the same table -- `_build_windowed_report` forwards
+    export's for the same table -- `build_table_report` forwards
     `author_table_description` and `shape` verbatim, same as
     `provenance`."""
     emit_dir = _build_emit(tmp_path)

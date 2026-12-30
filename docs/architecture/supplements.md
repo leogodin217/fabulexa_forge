@@ -116,8 +116,8 @@ parse (`supplement_types_known`): `BIGINT` / `INTEGER` / `SMALLINT` / `TINYINT`,
 (1 ≤ p ≤ 38, 0 ≤ s ≤ p) — matched case-insensitively with surrounding whitespace
 ignored, and written into the relation in that canonical spelling
 (`canonical_supplement_type`, the one authority the compile and the fingerprint
-both read). These are exactly the canonical families `compare` classifies whose
-every value the writers serialize under a specified text form — the pinned forms
+both read). Each belongs to a canonical family `compare` classifies, and the writers
+serialize its every value under a specified text form — the pinned forms
 for `DATE` / `TIME` / `TIMESTAMPTZ` / `DECIMAL` ([`writers.md`](writers.md)
 § Pinned text forms), the writers' default forms for the rest — so no output
 column can carry a type the manifest transcription, the pinned forms, or
@@ -391,11 +391,11 @@ and the validators.
 
 - **Dimensional only.** `supplements` under `mode: source` or `mode: base` is a
   parse-time refusal; `StreamConfig` has no `supplements`.
-- **Pinned type vocabulary.** `INTERVAL` (the pinned CSV form covers only the
-  pure-microsecond durations forge itself derives and drops the calendar
-  components an author's `1 day` or `2 months` carries) and `BLOB` (no pinned
-  CSV form), like nested, enum, and other session types, are not declarable.
-  Widening the vocabulary is a change to the writers' pinned forms first.
+- **Closed type vocabulary.** `INTERVAL` and `BLOB`, like nested, enum, and other
+  session types, are not declarable. The writers can write both, so what an
+  `INTERVAL` lacks is only its place in this vocabulary; a `BLOB` also needs a rule
+  for reading a cell, since the writers write hex and DuckDB's cast takes the
+  text's own bytes.
 - **The cast is DuckDB's.** Forge neither tightens nor loosens the session's
   `VARCHAR` → `<type>` cast; a stricter reading of a cell is not owned here.
 - **No `references`.** Forge validates nothing about a supplement's values beyond

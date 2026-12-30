@@ -1123,7 +1123,7 @@ as the application database would:
 |---|---|
 | state table | the cell is empty when the record ends empty |
 | event log | an update from the old value to null (`"ward":["w001",null]`), later one from null to the new value |
-| any table, written as CSV | an empty field, the same as an empty text: read a CSV with empty fields as NULL (DuckDB's `read_csv` does) |
+| any table, written as CSV | nothing between the commas: read it as NULL (DuckDB's `read_csv` does). An empty text is `""`, which `read_csv` reads as NULL too unless told `allow_quoted_nulls = false` |
 
 The queries below run on this config over the pathway recipe world
 ([`../recipes/README.md`](../recipes/README.md) § The pathway world), where Cara

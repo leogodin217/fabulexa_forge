@@ -5,6 +5,7 @@ second mode (source) can compile to the same writer-ready shape without
 importing across mode boundaries (exporters.source must never import
 exporters.dimensional, or vice versa). `write_query_specs` is the shared
 full-export write dispatch every mode's `export_*` entry point calls.
+`build_table_report` is the one place a compiled table becomes its report.
 `keys_not_declarable_csv_notice` is the shared notice the base and source
 full-export entry paths, and the incremental driver, all emit identically
 when `declare_keys` meets a CSV target.
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.documentation import ColumnDoc, EnumOption
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.staging import StagedRelation
+    from fabulexa_forge.writers.relation import WrittenRelation
 
 
 @dataclass(frozen=True)
@@ -242,19 +244,15 @@ class CountedChange:
 
 @dataclass(frozen=True)
 class TableReport:
-    """One output table as written.
+    """One output table as written, made by `build_table_report`.
 
     `columns` are (output name, type-text) pairs in output order, transcribed
     from the written relation (`WrittenRelation.columns`).
     `row_count` is None on windowed invocations. `keys` is the table's
     declared `TableKeys`, or None when nothing was declared or the
-    declaration was CSV-dropped. `shape`, `write_mode`, `upsert_key`,
-    `provenance`, `kind_values`, `author_descriptions`,
-    `author_table_description`, `supplement`, `calendar`, `references`,
-    `window_bounds`, `computed_docs`, `counted_instants` and
-    `counted_changes` are forwarded
-    verbatim from the compiled `QuerySpec` that produced this table — no default, so
-    every report-assembly call site states them explicitly.
+    declaration was CSV-dropped. `name` is the `table_name` of the compiled
+    `QuerySpec` that produced this table, and every other field its same-named
+    one.
     `supplement` is set iff this table is a supplement, None for a mode
     table. `calendar` is set iff this table is the generated `dim_date`.
     `references` maps each output column that points at another output
@@ -330,31 +328,27 @@ class QuerySpec:
 
     `author_table_description` is the mode's table-level override translated
     at plan compile; None means no override. `shape` is stamped at plan
-    compile by every mode and by the calendar and supplement compilers, and
-    forwarded to `TableReport`; the `change_log` form is the one table whose
-    documentation the companion dictionary answers from the forge-pinned
-    event-log set. `supplement` is set iff this spec is a supplement table;
-    forwarded to `TableReport` by both report-assembly sites
-    (`write_query_specs`, the driver's `_build_windowed_report`). `references`
-    maps an output column to the places its value may point, with no entry for
-    a column that references nothing. Stamped at plan compile by every mode
-    (its `references` module), left empty by the calendar / supplement
-    compilers, and forwarded to `TableReport` the same way. `calendar` is set
-    iff this spec is the generated `dim_date`; forwarded to `TableReport` by
-    both report-assembly sites. `window_bounds` maps each bound-shape `date_ref`
-    output column to the bound it addresses. Stamped at dimensional plan
-    compile beside `references`, in declaration order
-    (`_table_window_bounds`); every other mode and the calendar / supplement
-    compilers leave it empty. Forwarded to `TableReport` by both
-    report-assembly sites. `computed_docs` maps an output column the plan
-    computes, which no source column documents, to forge's description of
-    it; disjoint from `provenance`. Stamped at dimensional plan compile
-    (`_table_computed_docs`) and base plan build (`_number_docs`), empty for
-    every other mode, and forwarded to `TableReport` the same way.
+    compile by every mode and by the calendar and supplement compilers; the
+    `change_log` form is the one table whose documentation the companion
+    dictionary answers from the forge-pinned event-log set. `supplement` is
+    set iff this spec is a supplement table. `references` maps an output
+    column to the places its value may point, with no entry for a column that
+    references nothing. Stamped at plan compile by every mode (its
+    `references` module), left empty by the calendar / supplement compilers.
+    `calendar` is set iff this spec is the generated `dim_date`.
+    `window_bounds` maps each bound-shape `date_ref` output column to the
+    bound it addresses. Stamped at dimensional plan compile beside
+    `references`, in declaration order (`_table_window_bounds`); every other
+    mode and the calendar / supplement compilers leave it empty.
+    `computed_docs` maps an output column the plan computes, which no source
+    column documents, to forge's description of it; disjoint from
+    `provenance`. Stamped at dimensional plan compile (`_table_computed_docs`)
+    and base plan build (`_number_docs`), empty for every other mode.
     `counted_instants` maps an output column to the epoch format or the raw
     count its election names (`instant_formats.counted_instants`), stamped by
-    every mode and forwarded likewise; `counted_changes` the event log's
-    `changes` entries that do, stamped by the source compile.
+    every mode; `counted_changes` the event log's `changes` entries that do,
+    stamped by the source compile. `build_table_report` forwards all of these
+    to the table's `TableReport`.
     `staged` is every staged relation (`reader.staging`) the parts read: the
     truncated tape's relations a horizon compile's parts (or the log's arms)
     read, stamped by every horizon compile (`with_staged_reads`; a window's
@@ -525,6 +519,48 @@ def register_spec_staging(emit: "Emit", specs: "Iterable[QuerySpec]") -> None:
     emit.register_staged(relation for spec in specs for relation in spec.staged)
 
 
+def build_table_report(
+    spec: QuerySpec,
+    written: "WrittenRelation",
+    fmt: Literal["csv", "duckdb"],
+    *,
+    windowed: bool,
+) -> TableReport:
+    """One compiled table's report, from its spec and what was written of it.
+
+    Args:
+        spec: The compiled spec.
+        written: What the writer wrote of it.
+        fmt: The output format. CSV has nowhere to declare a key, so its report
+            carries none.
+        windowed: True for a `--next` window or a range, whose row count is the
+            window's and not the table's, so its report carries none.
+
+    Returns:
+        The report, every other fact the spec's own.
+    """
+    return TableReport(
+        name=spec.table_name,
+        columns=written.columns,
+        row_count=None if windowed else written.row_count,
+        keys=spec.keys if fmt == "duckdb" else None,
+        shape=spec.shape,
+        write_mode=spec.write_mode,
+        upsert_key=spec.upsert_key,
+        provenance=spec.provenance,
+        kind_values=spec.kind_values,
+        author_descriptions=spec.author_descriptions,
+        author_table_description=spec.author_table_description,
+        supplement=spec.supplement,
+        calendar=spec.calendar,
+        references=spec.references,
+        window_bounds=spec.window_bounds,
+        computed_docs=spec.computed_docs,
+        counted_instants=spec.counted_instants,
+        counted_changes=spec.counted_changes,
+    )
+
+
 def write_query_specs(
     emit: "Emit",
     specs: list[QuerySpec],
@@ -549,76 +585,31 @@ def write_query_specs(
         fmt: Output format.
 
     Returns:
-        One `TableReport` per spec, in plan iteration order — row count (the
-        sum over the spec's parts) and columns from the writer's
-        `WrittenRelation`, `keys` the spec's declared keys under
-        `fmt='duckdb'`, always None under `fmt='csv'` (CSV carries no
-        constraint surface). A table whose query resolved to
-        no rows is still reported — empty typed DuckDB table or header-only
-        CSV — never dropped.
+        One `TableReport` per spec (`build_table_report`), in plan iteration
+        order, its row count the sum over the spec's parts. A table whose
+        query resolved to no rows is still reported — empty typed DuckDB table
+        or header-only CSV — never dropped.
 
     Raises:
         ExportRuntimeError: A writer fails.
     """
     register_spec_staging(emit, specs)
-    queries = {spec.table_name: spec.parts for spec in specs}
-
     if fmt == "duckdb":
         from fabulexa_forge.writers.duckdb import write_duckdb
 
+        queries = {spec.table_name: spec.parts for spec in specs}
         keys = {spec.table_name: spec.keys for spec in specs if spec.keys is not None}
         written = write_duckdb(emit, queries, out, keys)
-        return ExportReport(
-            tables=tuple(
-                TableReport(
-                    name=spec.table_name,
-                    columns=written[spec.table_name].columns,
-                    row_count=written[spec.table_name].row_count,
-                    keys=spec.keys,
-                    shape=spec.shape,
-                    write_mode=spec.write_mode,
-                    upsert_key=spec.upsert_key,
-                    provenance=spec.provenance,
-                    kind_values=spec.kind_values,
-                    author_descriptions=spec.author_descriptions,
-                    author_table_description=spec.author_table_description,
-                    supplement=spec.supplement,
-                    calendar=spec.calendar,
-                    references=spec.references,
-                    window_bounds=spec.window_bounds,
-                    computed_docs=spec.computed_docs,
-                    counted_instants=spec.counted_instants,
-                    counted_changes=spec.counted_changes,
-                )
-                for spec in specs
-            )
-        )
+    else:
+        from fabulexa_forge.writers.csv import write_csv
 
-    from fabulexa_forge.writers.csv import write_csv
-
-    tables: list[TableReport] = []
-    for spec in specs:
-        relation = write_csv(emit, spec.table_name, spec.parts, out)
-        tables.append(
-            TableReport(
-                name=spec.table_name,
-                columns=relation.columns,
-                row_count=relation.row_count,
-                keys=None,
-                shape=spec.shape,
-                write_mode=spec.write_mode,
-                upsert_key=spec.upsert_key,
-                provenance=spec.provenance,
-                kind_values=spec.kind_values,
-                author_descriptions=spec.author_descriptions,
-                author_table_description=spec.author_table_description,
-                supplement=spec.supplement,
-                calendar=spec.calendar,
-                references=spec.references,
-                window_bounds=spec.window_bounds,
-                computed_docs=spec.computed_docs,
-                counted_instants=spec.counted_instants,
-                counted_changes=spec.counted_changes,
-            )
+        written = {
+            spec.table_name: write_csv(emit, spec.table_name, spec.parts, out)
+            for spec in specs
+        }
+    return ExportReport(
+        tables=tuple(
+            build_table_report(spec, written[spec.table_name], fmt, windowed=False)
+            for spec in specs
         )
-    return ExportReport(tables=tuple(tables))
+    )

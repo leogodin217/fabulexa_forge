@@ -221,6 +221,48 @@ def test_write_csv_interval_form_negative(tmp_path: Path) -> None:
     assert _rows(out_dir / "t.csv") == [["iv"], ["-25:00:00.123456"]]
 
 
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        ("109 days 09:52:07.299783", "109 days 09:52:07.299783"),
+        ("-109 days -09:52:07.299783", "-109 days -09:52:07.299783"),
+        ("1 day -00:00:01", "1 day -00:00:01"),
+        ("14 months 3 days", "1 year 2 months 3 days"),
+        ("-1 month 2 hours", "-1 month 02:00:00"),
+        ("33 hours", "33:00:00.000000"),
+        ("0 days", "0:00:00.000000"),
+    ],
+)
+def test_write_csv_interval_keeps_days_and_months(
+    tmp_path: Path, value: str, text: str
+) -> None:
+    """A length with days or months is DuckDB's text, one without keeps the
+    hours form, in one column beside a NULL; each casts back to the value, its
+    months, days and time apart (`=` alone takes 24 hours for a day)."""
+    sql = (
+        f"SELECT * FROM (VALUES (0, INTERVAL '{value}'), (1, NULL),"
+        " (2, INTERVAL '5 hours'), (3, INTERVAL '2 days')) AS t(k, v) ORDER BY k"
+    )
+    with open_emit(build_test_emit(tmp_path)) as emit:
+        write_csv(emit, "t", (sql,), tmp_path)
+
+    assert _rows(tmp_path / "t.csv") == [
+        ["k", "v"],
+        ["0", text],
+        ["1", ""],
+        ["2", "5:00:00.000000"],
+        ["3", "2 days"],
+    ]
+    with duckdb.connect(":memory:") as conn:
+        answer = conn.execute(
+            f"SELECT CAST(CAST(? AS INTERVAL) AS VARCHAR),"
+            f" CAST(INTERVAL '{value}' AS VARCHAR)",
+            [text],
+        ).fetchone()
+    assert answer is not None
+    assert answer[0] == answer[1]
+
+
 def test_write_csv_new_types_null_renders_empty_field(tmp_path: Path) -> None:
     """NULL DATE / TIME / TIMESTAMPTZ / INTERVAL render as today's empty
     NULL field, exactly like every other type's NULL."""
@@ -320,10 +362,10 @@ def test_write_csv_decimal_null_renders_empty_field(tmp_path: Path) -> None:
     out_dir.mkdir()
 
     with open_emit(emit_dir) as emit:
-        sql = "SELECT CAST(NULL AS DECIMAL(7,2)) AS amount"
+        sql = "SELECT 1 AS k, CAST(NULL AS DECIMAL(7,2)) AS amount"
         write_csv(emit, "t", (sql,), out_dir)
 
-    assert _rows(out_dir / "t.csv") == [["amount"], [""]]
+    assert _rows(out_dir / "t.csv") == [["k", "amount"], ["1", ""]]
 
 
 # ---------------------------------------------------------------------------
@@ -351,11 +393,10 @@ def test_write_csv_plain_type_forms(tmp_path: Path, value: str, text: str) -> No
 
 
 def test_write_csv_blob_form(tmp_path: Path) -> None:
-    """A BLOB is lowercase hex, two digits a byte; an empty one and a NULL are
-    both an empty field."""
+    """A BLOB is lowercase hex, two digits a byte."""
     sql = (
         "SELECT i, v FROM (VALUES (0, '\\xAB\\x00\\x0F'::BLOB), (1, 'az'::BLOB),"
-        " (2, ''::BLOB), (3, NULL)) AS t(i, v) ORDER BY i"
+        " (2, NULL)) AS t(i, v) ORDER BY i"
     )
     with open_emit(build_test_emit(tmp_path)) as emit:
         written = write_csv(emit, "t", (sql,), tmp_path)
@@ -364,9 +405,59 @@ def test_write_csv_blob_form(tmp_path: Path) -> None:
         ["0", "ab000f"],
         ["1", "617a"],
         ["2", ""],
-        ["3", ""],
     ]
     assert dict(written.columns)["v"] == "BLOB"
+
+
+_EMPTY_VALUES_SQL = (
+    "SELECT k, a_text, a_blob, a_list FROM (VALUES"
+    " (0, '', ''::BLOB, ['']), (1, NULL, NULL, NULL),"
+    " (2, 'x', 'z'::BLOB, ['', NULL])) AS t(k, a_text, a_blob, a_list) ORDER BY k"
+)
+"""An empty value, a missing one and an ordinary one of each type."""
+
+
+def test_write_csv_tells_an_empty_value_from_a_missing_one(tmp_path: Path) -> None:
+    """An empty text or BLOB is `""`, a NULL nothing; inside a list DuckDB's
+    text stands. DuckDB reads the file back to the same values."""
+    with open_emit(build_test_emit(tmp_path)) as emit:
+        write_csv(emit, "t", (_EMPTY_VALUES_SQL,), tmp_path)
+
+    path = tmp_path / "t.csv"
+    assert path.read_bytes().decode() == (
+        'k,a_text,a_blob,a_list\r\n0,"","",[\'\']\r\n1,,,\r\n2,x,7a,"[\'\', NULL]"\r\n'
+    )
+    with duckdb.connect(":memory:") as conn:
+        read_back = conn.execute(
+            "SELECT CAST(k AS INTEGER), a_text, from_hex(a_blob),"
+            " CAST(a_list AS VARCHAR[])"
+            " FROM read_csv(?, all_varchar = true, allow_quoted_nulls = false)",
+            [str(path)],
+        ).fetchall()
+        assert read_back == conn.execute(_EMPTY_VALUES_SQL).fetchall()
+
+
+@pytest.mark.parametrize("column", ["a_text", "a_blob"])
+def test_write_csv_one_column_missing_value_is_an_empty_line(
+    tmp_path: Path, column: str
+) -> None:
+    """In a table of one column too: `""` for the empty value, an empty line for
+    the missing one, which DuckDB reads as a row."""
+    with open_emit(build_test_emit(tmp_path)) as emit:
+        sql = f"SELECT {column} FROM ({_EMPTY_VALUES_SQL}) ORDER BY k"
+        written = write_csv(emit, "t", (sql,), tmp_path)
+
+    path = tmp_path / "t.csv"
+    last = {"a_text": "x", "a_blob": "7a"}[column]
+    assert path.read_bytes().decode() == f'{column}\r\n""\r\n\r\n{last}\r\n'
+    with duckdb.connect(":memory:") as conn:
+        read_back = conn.execute(
+            f"SELECT {column} FROM read_csv(?, header = true, all_varchar = true,"
+            " allow_quoted_nulls = false)",
+            [str(path)],
+        ).fetchall()
+    assert read_back == [("",), (None,), (last,)]
+    assert written.row_count == 3
 
 
 @pytest.mark.parametrize(
@@ -552,6 +643,25 @@ def test_write_csv_concatenates_parts_in_order(tmp_path: Path) -> None:
         csv.reader((out_dir / "t.csv").read_text(encoding="utf-8").splitlines())
     )
     assert rows == [["record_id"], ["e002"], ["e001"]]
+
+
+def test_write_csv_one_column_over_parts_and_batches(tmp_path: Path) -> None:
+    """One column over an empty part between two others and more rows than are
+    rendered at a time: no line of a missing value is lost at an edge, the last
+    row's included."""
+    part = (
+        "SELECT CASE i % 3 WHEN 0 THEN NULL WHEN 1 THEN '' ELSE 'x' END AS v"
+        " FROM range({}) AS r(i) ORDER BY i"
+    )
+    with open_emit(build_test_emit(tmp_path)) as emit:
+        written = write_csv(
+            emit, "t", (part.format(70_000), part.format(0), part.format(1)), tmp_path
+        )
+
+    first = '\r\n""\r\nx\r\n' * 23_333 + "\r\n"
+    text = (tmp_path / "t.csv").read_bytes().decode()
+    assert text == "v\r\n" + first + "\r\n"
+    assert written.row_count == 70_001
 
 
 def test_write_csv_streams_batches_to_the_same_bytes(

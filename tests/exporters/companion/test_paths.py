@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from _support.table_shapes import bare_shape
+from _support.table_reports import plain_table_report
 
 from exporters.companion._fixtures import write_minimal_emit
 from fabulexa_forge.config.models import ExportConfig
@@ -14,7 +14,7 @@ from fabulexa_forge.exporters.companion.artifacts import (
     companion_artifact_paths,
     write_companion_artifacts,
 )
-from fabulexa_forge.exporters.query_spec import ExportReport, TableReport
+from fabulexa_forge.exporters.query_spec import ExportReport
 from fabulexa_forge.reader.emit import open_emit
 
 
@@ -40,28 +40,7 @@ def test_duckdb_target_names_db_stem_prefixed_pair_as_siblings() -> None:
 
 def _report() -> ExportReport:
     return ExportReport(
-        tables=(
-            TableReport(
-                name="patients",
-                columns=(("id", "BIGINT"),),
-                row_count=1,
-                keys=None,
-                write_mode="create",
-                shape=bare_shape("dimension"),
-                upsert_key=None,
-                provenance={},
-                kind_values={},
-                author_descriptions={},
-                author_table_description=None,
-                supplement=None,
-                calendar=None,
-                references={},
-                window_bounds={},
-                computed_docs={},
-                counted_instants={},
-                counted_changes=(),
-            ),
-        )
+        tables=(plain_table_report("patients", (("id", "BIGINT"),), "dimension"),)
     )
 
 

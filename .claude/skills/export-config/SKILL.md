@@ -843,7 +843,7 @@ know). Every mode shows it as the value it is:
 | history fact, `via: value` | a row with an empty key for the gap; `where: {value: {not_in: [null]}}` leaves it out and the rows before and after keep their ends |
 | base | the reference and its `_key` empty together, at any horizon inside the gap |
 | stream, playback | an update event with null |
-| CSV of any mode | an empty field: the same as an empty text |
+| CSV of any mode | nothing between the commas; an empty text is `""` (DuckDB's `read_csv` tells them apart only with `allow_quoted_nulls = false`) |
 
 Write a config that cannot mislead here: a fact that needs the owner at its own
 instant takes it `via: value` or from a type 2 version, never `via: reference`.

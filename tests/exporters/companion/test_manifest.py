@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -12,7 +13,7 @@ from zoneinfo import ZoneInfo
 import pytest
 import yaml
 from _support.branches import SURGE_BRANCH
-from _support.table_shapes import bare_shape
+from _support.table_reports import plain_table_report
 
 from exporters.companion._fixtures import (
     ACTOR_TABLE_DESCRIPTION,
@@ -40,7 +41,6 @@ from fabulexa_forge.exporters.query_spec import (
     ColumnProvenance,
     ExportReport,
     TableKeys,
-    TableReport,
 )
 from fabulexa_forge.reader.emit import compute_sidecar_sha256, open_emit
 
@@ -57,45 +57,16 @@ def _two_table_report(*, row_count: int | None) -> ExportReport:
     and a non-ASCII name, one without keys."""
     return ExportReport(
         tables=(
-            TableReport(
-                name="café",
-                columns=(("id", "BIGINT"), ("name", "VARCHAR")),
+            replace(
+                plain_table_report(
+                    "café", (("id", "BIGINT"), ("name", "VARCHAR")), "dimension"
+                ),
                 row_count=row_count,
                 keys=TableKeys(primary_key=("id",), unique=(("name",),)),
-                write_mode="create",
-                shape=bare_shape("dimension"),
-                upsert_key=None,
-                provenance={},
-                kind_values={},
-                author_descriptions={},
-                author_table_description=None,
-                supplement=None,
-                calendar=None,
-                references={},
-                window_bounds={},
-                computed_docs={},
-                counted_instants={},
-                counted_changes=(),
             ),
-            TableReport(
-                name="visits",
-                columns=(("visit_id", "BIGINT"),),
+            replace(
+                plain_table_report("visits", (("visit_id", "BIGINT"),), "fact"),
                 row_count=row_count,
-                keys=None,
-                write_mode="create",
-                shape=bare_shape("fact"),
-                upsert_key=None,
-                provenance={},
-                kind_values={},
-                author_descriptions={},
-                author_table_description=None,
-                supplement=None,
-                calendar=None,
-                references={},
-                window_bounds={},
-                computed_docs={},
-                counted_instants={},
-                counted_changes=(),
             ),
         )
     )
@@ -559,25 +530,11 @@ def test_override_on_computed_column_with_no_provenance_renders_description_only
             anchor=None,
             report=ExportReport(
                 tables=(
-                    TableReport(
-                        name="computed_facts",
-                        columns=(("computed_flag", "BOOLEAN"),),
-                        row_count=1,
-                        keys=None,
-                        write_mode="create",
-                        shape=bare_shape("fact"),
-                        upsert_key=None,
-                        provenance={},
-                        kind_values={},
+                    replace(
+                        plain_table_report(
+                            "computed_facts", (("computed_flag", "BOOLEAN"),), "fact"
+                        ),
                         author_descriptions={"computed_flag": "A derived flag."},
-                        author_table_description=None,
-                        supplement=None,
-                        calendar=None,
-                        references={},
-                        window_bounds={},
-                        computed_docs={},
-                        counted_instants={},
-                        counted_changes=(),
                     ),
                 )
             ),
@@ -604,28 +561,14 @@ def test_table_spanning_multiple_source_tables_forwards_no_description(
     with open_emit(emit_dir) as emit:
         report = ExportReport(
             tables=(
-                TableReport(
-                    name="mixed",
-                    columns=(("a", "VARCHAR"), ("b", "VARCHAR")),
-                    row_count=1,
-                    keys=None,
-                    write_mode="create",
-                    shape=bare_shape("dimension"),
-                    upsert_key=None,
+                replace(
+                    plain_table_report(
+                        "mixed", (("a", "VARCHAR"), ("b", "VARCHAR")), "dimension"
+                    ),
                     provenance={
                         "a": ColumnProvenance("records__actor", "prop__full_name"),
                         "b": ColumnProvenance("records__team", "prop__team_name"),
                     },
-                    kind_values={},
-                    author_descriptions={},
-                    author_table_description=None,
-                    supplement=None,
-                    calendar=None,
-                    references={},
-                    window_bounds={},
-                    computed_docs={},
-                    counted_instants={},
-                    counted_changes=(),
                 ),
             )
         )
