@@ -189,8 +189,10 @@ have; a `key`, `descriptions` or `references` entry naming a column or a target 
   `partial` as every reference is today.
 - A link leads to a column whose values name one row of the target, or one thing in a table with
   history: a target value that stands in several rows is refused, the versions of one thing
-  aside (on a corrupted bundle a notice). The README marks a link into a table with history "(one
-  row per version)", as for a declared table.
+  aside (on a corrupted bundle a notice). In a table with history one thing is the declared key
+  without its `valid_from` column. Every value of the whole target column counts, linked or not;
+  a missing one does not. The README marks a link into a table with history "(one row per
+  version)", as for a declared table.
 
 A full export that passes does not prove every portion. A share cast to `DECIMAL` fails on the
 first day that divides by zero (retail: "checkouts that bought, per month", from 5 March on, at
