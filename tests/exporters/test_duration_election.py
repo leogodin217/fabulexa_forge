@@ -84,7 +84,7 @@ from fabulexa_forge.errors import (
     RenderKeyResolves,
     SourceColumnUnresolved,
 )
-from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.exporters.source.engine import export_source
 from fabulexa_forge.exporters.streaming.engine import iter_stream_events
 from fabulexa_forge.playback.refusal import PlaybackRefused

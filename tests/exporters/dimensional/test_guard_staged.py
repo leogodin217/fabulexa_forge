@@ -33,8 +33,8 @@ from fabulexa_forge.exporters.date_dimension import stage_guarded_specs
 from fabulexa_forge.exporters.dimensional import warehouse
 from fabulexa_forge.exporters.dimensional.engine import (
     build_query_specs,
-    export_dimensional,
 )
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.exporters.query_spec import query_spec_arrow
 from fabulexa_forge.incremental.driver import export_window
 from fabulexa_forge.incremental.windows import Window, parse_range

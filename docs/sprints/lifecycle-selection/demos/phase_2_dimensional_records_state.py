@@ -42,7 +42,7 @@ from _support.spanning import write_spanning  # noqa: E402
 
 from fabulexa_forge.config.models import ExportConfig  # noqa: E402
 from fabulexa_forge.errors import StateColumnAsWhereKey  # noqa: E402
-from fabulexa_forge.exporters.dimensional.engine import (  # noqa: E402
+from fabulexa_forge.exporters.dimensional.export import (  # noqa: E402
     export_dimensional,
 )
 from fabulexa_forge.exporters.dimensional.windowing import (  # noqa: E402

@@ -5,7 +5,7 @@
 [`config/`](../../src/fabulexa_forge/config/),
 [`writers/`](../../src/fabulexa_forge/writers/), and
 [`tests/exporters/dimensional/`](../../tests/exporters/dimensional/). Public API:
-[`exporters/dimensional/engine.py`](../../src/fabulexa_forge/exporters/dimensional/engine.py).
+[`exporters/dimensional/export.py`](../../src/fabulexa_forge/exporters/dimensional/export.py).
 
 The `mode: dimensional` exporter reshapes one base-layer emit into a star schema —
 `dim_*` + `fact_*` tables, typed columns, SCD-2 — declaratively and
@@ -50,8 +50,9 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
 |---|---|
 | [`config/models.py`](../../src/fabulexa_forge/config/models.py) | The two-tier config grammar (`ExportConfig`, `DimensionalConfig`, `TableDecl`, `SourceDecl`, `ColumnDecl`, `FkClause`, `DerivedSpec`, …) and its parse-time validators |
 | [`config/loader.py`](../../src/fabulexa_forge/config/loader.py) | `load_export_config` — YAML → validated `ExportConfig` |
-| [`exporters/dimensional/engine.py`](../../src/fabulexa_forge/exporters/dimensional/engine.py) | `build_query_specs`, `export_dimensional`, `QuerySpec` — the compile + dispatch entry points. `build_query_specs` takes an optional `window` and a required `base_relations: Mapping[str, str] \| None` (the full-export and windowed callers pass `None`; a dimensional `state(T)` compiles through `build_tape_query_specs`, over a truncated-relation mapping — [`playback.md`](playback.md) § The compile indirection), and `QuerySpec` carries `write_mode` / `view_name` / `view_sql`, for the windowed compile path ([`incremental.md`](incremental.md)) |
+| [`exporters/dimensional/engine.py`](../../src/fabulexa_forge/exporters/dimensional/engine.py) | `build_query_specs`, `QuerySpec` — the compile entry point. `build_query_specs` takes an optional `window` and a required `base_relations: Mapping[str, str] \| None` (the full-export and windowed callers pass `None`; a dimensional `state(T)` compiles through `build_tape_query_specs`, over a truncated-relation mapping — [`playback.md`](playback.md) § The compile indirection), and `QuerySpec` carries `write_mode` / `view_name` / `view_sql`, for the windowed compile path ([`incremental.md`](incremental.md)) |
 | [`exporters/dimensional/warehouse.py`](../../src/fabulexa_forge/exporters/dimensional/warehouse.py) | `Warehouse` — the one place that puts a warehouse together: the declared tables, then `dim_date`, then the supplements, behind the range guard. `export_dimensional` asks it for the tape's end, `export_window` for a window, a shaped playback for a window or the state at T and, at open, for the list of tables |
+| [`exporters/dimensional/export.py`](../../src/fabulexa_forge/exporters/dimensional/export.py) | `export_dimensional` — the full export: asks `Warehouse` for every table, refuses what the names show, writes the tables and the companion artifacts |
 | [`exporters/dimensional/grains.py`](../../src/fabulexa_forge/exporters/dimensional/grains.py) | `build_grain_sql` and the per-grain SQL builders — composing the reader faithful-read, versioned-intervals and journey relations; a table's SQL is one or more ordered parts (§ Determinism and ordering) |
 | [`exporters/dimensional/journey.py`](../../src/fabulexa_forge/exporters/dimensional/journey.py) | The `journey` grain's surface — its lifecycles in registry order, its `where` checks, its relation per lifecycle, and the declared values of its `lifecycle` and `state` columns |
 | [`exporters/dimensional/scd.py`](../../src/fabulexa_forge/exporters/dimensional/scd.py) | `build_scd2_sql` — the SCD-2 wide reconstruction, composing the versioned-intervals derivation over `projected_tracked_props` and the reader records relation |

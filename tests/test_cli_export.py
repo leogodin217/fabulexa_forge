@@ -1798,7 +1798,7 @@ def test_cmd_export_prints_what_a_failed_undo_left(
         raise ExportRuntimeError("simulated failure")
 
     monkeypatch.setattr(
-        "fabulexa_forge.exporters.dimensional.engine.write_companion_artifacts",
+        "fabulexa_forge.exporters.dimensional.export.write_companion_artifacts",
         _fail_beyond_undo,
     )
     assert cmd_export(emit_dir, config_path, out, fmt) == 1

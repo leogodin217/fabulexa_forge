@@ -35,8 +35,8 @@ from fabulexa_forge.derivations.versioned_intervals import (
 from fabulexa_forge.exporters.base_relations import shadow_base_relations
 from fabulexa_forge.exporters.dimensional.engine import (
     build_query_specs,
-    export_dimensional,
 )
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.incremental.driver import export_incremental_next
 from fabulexa_forge.playback.shaped import open_shaped_playback
 from fabulexa_forge.reader.emit import open_emit

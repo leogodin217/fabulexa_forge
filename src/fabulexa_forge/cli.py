@@ -338,7 +338,7 @@ def _dispatch_export(
 
         report = export_base(emit, config, out, fmt, anchor, notice_sink, overlay)
     else:
-        from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+        from fabulexa_forge.exporters.dimensional.export import export_dimensional
 
         report = export_dimensional(
             emit, config, out, fmt, anchor, notice_sink, overlay, supplements

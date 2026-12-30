@@ -40,7 +40,7 @@ from exporters._corrupted_bundles import (
 from fabulexa_forge.config.loader import load_export_config
 from fabulexa_forge.config.models import ExportConfig, SchemaDrift, Target
 from fabulexa_forge.errors import ExportError
-from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.exporters.dimensional.init import generate_init_config
 from fabulexa_forge.exporters.dimensional.populations import (
     fk_destination_population_sql,

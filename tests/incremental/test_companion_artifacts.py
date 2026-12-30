@@ -44,7 +44,7 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.errors import IncrementalFingerprintMismatch
 from fabulexa_forge.exporters.base.engine import export_base
 from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
-from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.incremental.driver import (
     IncrementalOutcome,
     export_incremental_next,

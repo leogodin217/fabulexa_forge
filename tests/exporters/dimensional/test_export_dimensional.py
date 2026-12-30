@@ -38,8 +38,8 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.errors import ExportRuntimeError
 from fabulexa_forge.exporters.dimensional.engine import (
     build_query_specs,
-    export_dimensional,
 )
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.reader.emit import open_emit
 
 # ---------------------------------------------------------------------------

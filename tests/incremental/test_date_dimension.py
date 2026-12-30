@@ -42,7 +42,7 @@ from fabulexa_forge.errors import (
     IncrementalFingerprintMismatch,
     SupplementSourceIsOutput,
 )
-from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.exporters.dimensional.windowing import window_delivery_class
 from fabulexa_forge.exporters.supplements import load_supplements
 from fabulexa_forge.incremental.driver import export_incremental_next, export_window

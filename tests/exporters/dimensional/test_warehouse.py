@@ -30,7 +30,7 @@ from fabulexa_forge.errors import (
 from fabulexa_forge.exporters import supplements as supplements_module
 from fabulexa_forge.exporters.companion.overlay import load_readme_overlay
 from fabulexa_forge.exporters.dimensional import engine
-from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.exporters.supplements import load_supplements
 from fabulexa_forge.incremental.driver import csv_removed_dirs, export_window
 from fabulexa_forge.incremental.windows import parse_range
