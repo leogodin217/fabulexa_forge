@@ -11,7 +11,10 @@ is the playback's `state` at that moment, rows in order, and what is delivered i
 what is delivered without the ask; each table's own query runs once however many
 read its rows (key count, range guard, delivery, the whole); a table only wanted
 is neither returned nor held to what delivering demands; the stored rows go with
-their moment; a supplement's follow the session's zone.
+their moment; a supplement's follow the session's zone; both writers write from
+stored rows what they write without the ask; on a corrupted bundle a table that
+lost its key is handed out no more than it is delivered, and one whose key repeats
+is whole all the same.
 """
 
 from __future__ import annotations
@@ -19,11 +22,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import duckdb
 import pytest
+import yaml
+from _support.corrupt_runs import copy_record, run_corrupt, spanning_dir
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.slice_emit import slice_emit
 from recipes._recipe_fixture import DAY, build_recipe_emit
 
+from exporters._corrupted_bundles import KEYED_ON_PAYLOAD, build_bed_bundles
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.loader import load_export_config
 from fabulexa_forge.config.models import (
@@ -36,26 +43,30 @@ from fabulexa_forge.errors import DateRefOutOfRange, ExportError
 from fabulexa_forge.exporters.dimensional.warehouse import Warehouse
 from fabulexa_forge.exporters.dimensional.whole_tables import WholeTables
 from fabulexa_forge.exporters.election import resolve_election
-from fabulexa_forge.exporters.query_spec import query_spec_arrow
+from fabulexa_forge.exporters.query_spec import query_spec_arrow, write_query_specs
 from fabulexa_forge.exporters.supplements import load_supplements
 from fabulexa_forge.incremental.windows import Window
+from fabulexa_forge.notices import (
+    COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE,
+    WINDOW_KEY_DUPLICATE,
+)
 from fabulexa_forge.playback.shaped import open_shaped_playback
 from fabulexa_forge.reader import staging
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.staging import StagingStore
 
 from .test_journey_grain import _config, _journey_table, write_journey_world
+from .test_window_key_fallback import _CONFIG as _ORDER_CONFIG
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from contextlib import AbstractContextManager
 
-    import duckdb
     import pyarrow as pa
 
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.exporters.query_spec import QuerySpec
-    from fabulexa_forge.notices import NoticeSink
+    from fabulexa_forge.notices import Notice, NoticeSink
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.staging import StagedRelation
 
@@ -169,9 +180,13 @@ def _assert_window_with_whole(
     bounds: tuple[int, int],
     tables: frozenset[str] | None,
     wanted: frozenset[str],
-) -> None:
+) -> tuple[dict[str, tuple[str, pa.Table]], dict[str, pa.Table], list[Notice]]:
     """One window with `wanted` whole: the whole tables are `state` at its end, the
-    delivered ones and the notices those of the same window without the ask."""
+    delivered ones and the notices those of the same window without the ask.
+
+    Returns:
+        What was delivered, what was handed out whole, and the notices.
+    """
     window = _window(*bounds)
     sink, plain_sink = RecordingNoticeSink(), RecordingNoticeSink()
     whole = WholeTables(wanted)
@@ -192,7 +207,7 @@ def _assert_window_with_whole(
     if tables is None:
         assert sink.notices == plain_sink.notices
     assert handed_out == {name: rows for name, (_, rows) in state.items()}
-    assert handed_out.keys() == wanted
+    return delivered, handed_out, sink.notices
 
 
 @pytest.mark.parametrize("bounds", _RECIPE_WINDOWS)
@@ -204,9 +219,10 @@ def test_a_window_hands_out_whole_tables(
 ) -> None:
     """Every way to grow, the calendar and a supplement, delivered or not: whole at
     the window's end, while the changes stay the changes."""
-    _assert_window_with_whole(
+    _, handed_out, _ = _assert_window_with_whole(
         recipe_dir, _recipe_config(), bounds, tables, frozenset(_RECIPE_TABLES)
     )
+    assert tuple(handed_out) == _RECIPE_TABLES
 
 
 @pytest.mark.parametrize("bounds", _JOURNEY_WINDOWS)
@@ -445,3 +461,109 @@ def test_a_supplement_follows_the_sessions_zone(recipe_dir: Path) -> None:
         for zone, expected in alone.items():
             open_in(emit, zone)
             assert stored(emit).column("opened").to_pylist() == expected
+
+
+# ---------------------------------------------------------------------------
+# Written from stored rows
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("world", ["recipe", "journey"])
+@pytest.mark.parametrize("moment", ["full", "window"])
+def test_both_writers_write_the_same_from_stored_rows(
+    recipe_dir: Path, journey_dir: Path, tmp_path: Path, world: str, moment: str
+) -> None:
+    """The CSV writer streams from the emit's connection, the DuckDB writer loads a
+    file of its own: each writes, byte for byte or row for row in stored order, what
+    it writes when nothing is stored, a table in two parts included."""
+    emit_dir, config, window = (
+        (recipe_dir, _recipe_config(), _window(DAY, 3 * DAY + 1))
+        if world == "recipe"
+        else (journey_dir, _journey_config(), _window(6, 81))
+    )
+    assert config.dimensional is not None
+    names = frozenset(
+        [table.name for table in config.dimensional.tables]
+        + (["dim_date", "region_code"] if world == "recipe" else [])
+    )
+
+    def write(out: Path, whole: WholeTables | None) -> None:
+        out.mkdir()
+        with open_emit(emit_dir) as emit:
+            warehouse = _warehouse(emit, config)
+            for fmt in ("csv", "duckdb"):
+                # The guarded parts are read once, so each writer has its own compile.
+                specs = (
+                    warehouse.full(lambda _: None, whole)
+                    if moment == "full"
+                    else warehouse.window(window, None, None, whole)
+                )
+                target = out if fmt == "csv" else out / "warehouse.duckdb"
+                write_query_specs(emit, specs, target, fmt)
+
+    def tables(out: Path) -> dict[str, tuple[list[tuple[str, ...]], list[object]]]:
+        with duckdb.connect(str(out / "warehouse.duckdb"), read_only=True) as conn:
+            return {
+                name: (
+                    conn.execute(f'DESCRIBE "{name}"').fetchall(),
+                    conn.execute(f'SELECT * FROM "{name}"').fetchall(),
+                )
+                for name in names
+            }
+
+    write(tmp_path / "stored", WholeTables(names))
+    write(tmp_path / "plain", None)
+    for name in names:
+        written = [
+            (tmp_path / o / f"{name}.csv").read_bytes() for o in ("stored", "plain")
+        ]
+        assert written[0] == written[1]
+        assert len(written[0].splitlines()) > 1
+    assert tables(tmp_path / "stored") == tables(tmp_path / "plain")
+
+
+# ---------------------------------------------------------------------------
+# A corrupted bundle
+# ---------------------------------------------------------------------------
+
+
+def test_a_table_that_lost_its_key_has_no_entry(tmp_path: Path) -> None:
+    """The bundle lost the column one dimension is keyed on: that dimension is
+    neither delivered nor handed out, the others are both, as without the ask."""
+    bundle = build_bed_bundles(tmp_path)["patient_name_dropped"]
+    config = ExportConfig.model_validate(yaml.safe_load(KEYED_ON_PAYLOAD))
+    delivered, handed_out, notices = _assert_window_with_whole(
+        bundle,
+        config,
+        (DAY, 3 * DAY + 1),
+        None,
+        frozenset({"dim_patient_by_name", "dim_patient", "dim_bed"}),
+    )
+    assert set(delivered) == set(handed_out) == {"dim_patient", "dim_bed"}
+    assert handed_out["dim_patient"].num_rows > 0
+    assert COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE in {notice.code for notice in notices}
+
+
+def test_a_repeated_key_still_hands_out_the_whole_table(tmp_path: Path) -> None:
+    """Order o02 is there twice: the window replaces the table, with one notice, and
+    the whole table has both rows. Before o02 the changes are reconciled by key."""
+    bundle = run_corrupt(
+        spanning_dir(tmp_path / "clean"),
+        [copy_record("records__order", "o02")],
+        tmp_path / "marked",
+        1,
+    )
+    names = frozenset({"dim_customer", "fact_order"})
+    for bounds, write_mode, copies in (
+        ((0, 20), "upsert", 0),
+        ((20, 40), "replace", 2),
+    ):
+        delivered, handed_out, notices = _assert_window_with_whole(
+            bundle, _ORDER_CONFIG, bounds, None, names
+        )
+        assert delivered["fact_order"][0] == write_mode
+        assert handed_out.keys() == names
+        orders = handed_out["fact_order"].column("order_id").to_pylist()
+        assert orders.count("o02") == copies
+        codes = [notice.code for notice in notices]
+        assert codes.count(WINDOW_KEY_DUPLICATE) == copies // 2
