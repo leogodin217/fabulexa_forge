@@ -1,0 +1,769 @@
+"""Query tables in a full export (`exporters.query_tables`), on the small shop.
+
+What the owner's page calls good, each on its own query: visits from actions; what
+each customer ordered in a month less what came back, and the average per region
+from that; and whoever runs the config's query on the published tables gets the
+published table. Beside them the uses that are no summary: a wide table, a bridge
+table, the latest row for each thing.
+
+Then what must hold of every one (the order of its rows, a key that is counted and
+not declared, links that are counted, one run per query) and each refusal, which
+names the table, speaks of the author's own lines and leaves nothing written.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
+
+import duckdb
+import pytest
+from _support.conformant import assert_conformant
+from _support.notices import discard_notice_sink
+from _support.shop_world import DAY, build_shop_emit, export_shop, shop_config
+
+from fabulexa_forge.anchor import resolve_effective_anchor
+from fabulexa_forge.errors import (
+    ExportError,
+    QueryTableRefused,
+    ReadmeOverlayUnknownTable,
+)
+from fabulexa_forge.exporters import query_tables
+from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
+from fabulexa_forge.exporters.dimensional.warehouse import Warehouse
+from fabulexa_forge.exporters.election import resolve_election
+from fabulexa_forge.exporters.query_spec import query_spec_arrow
+from fabulexa_forge.reader import staging
+from fabulexa_forge.reader.emit import open_emit
+from fabulexa_forge.reader.errors import RunDatabaseError
+
+if TYPE_CHECKING:
+    from fabulexa_forge.config.models import ExportConfig
+    from fabulexa_forge.reader.staging import StagedRelation
+
+Format = Literal["csv", "duckdb"]
+Rows = list[tuple[object, ...]]
+
+_SESSION = {
+    "name": "fact_session",
+    "description": "One row per visit to the shop.",
+    "key": ["visit"],
+    "references": {"customer_id": "dim_customer.customer_id"},
+    "query": """
+        SELECT visit,
+               min(customer_id) AS customer_id,
+               min(occurred_at) AS started_at,
+               count(*) FILTER (WHERE action = 'view')     AS product_views,
+               count(*) FILTER (WHERE action = 'purchase') AS lines_bought
+        FROM fact_action
+        GROUP BY visit
+    """,
+}
+_REVENUE = {
+    "name": "customer_month",
+    "key": ["customer_id", "month"],
+    "query": """
+        WITH moved AS (
+          SELECT customer_id, ordered_at AS moved_at, cents FROM fact_order
+          UNION ALL
+          SELECT customer_id, returned_at, -cents FROM fact_return
+        )
+        SELECT customer_id, date_trunc('month', moved_at)::DATE AS month,
+               CAST(sum(cents) AS BIGINT) AS cents
+        FROM moved GROUP BY ALL
+    """,
+}
+_REGION = {
+    "name": "region_month",
+    "key": ["region", "month"],
+    "query": """
+        SELECT region, month, round(avg(cents), 2) AS mean_cents
+        FROM customer_month JOIN dim_customer USING (customer_id)
+        GROUP BY ALL
+    """,
+}
+_WIDE = {
+    "name": "order_wide",
+    "key": ["order_id"],
+    "query": """
+        SELECT o.*, c.* EXCLUDE (customer_id), d.month_name
+        FROM fact_order o
+        JOIN dim_customer c USING (customer_id)
+        JOIN dim_date d USING (date_key)
+    """,
+}
+_BRIDGE = {
+    "name": "customer_did",
+    "key": ["customer_id", "action"],
+    "query": "SELECT DISTINCT customer_id, action FROM fact_action",
+}
+_LATEST = {
+    "name": "last_action",
+    "key": ["customer_id"],
+    "query": """
+        SELECT customer_id, action, occurred_at FROM fact_action
+        QUALIFY row_number() OVER (PARTITION BY customer_id ORDER BY occurred_at DESC) = 1
+    """,
+}
+_LATEST_ON = {
+    "name": "last_visit",
+    "key": ["customer_id"],
+    "query": """
+        SELECT DISTINCT ON (customer_id) customer_id, visit
+        FROM fact_action ORDER BY customer_id, occurred_at DESC
+    """,
+}
+# The one on top stands first: the config's order is free.
+_ALL = (_REGION, _SESSION, _REVENUE, _WIDE, _BRIDGE, _LATEST, _LATEST_ON)
+
+
+@pytest.fixture(scope="module")
+def shop(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return build_shop_emit(tmp_path_factory.mktemp("shop") / "emit")
+
+
+def _target(tmp_path: Path, fmt: Format, name: str = "out") -> Path:
+    return tmp_path / (name if fmt == "csv" else f"{name}.duckdb")
+
+
+def _published(out: Path) -> duckdb.DuckDBPyConnection:
+    """The export's tables under their names, as a learner opens them."""
+    if out.suffix == ".duckdb":
+        return duckdb.connect(str(out), read_only=True)
+    conn = duckdb.connect()
+    for file in out.glob("*.csv"):
+        conn.execute(
+            f"CREATE TABLE \"{file.stem}\" AS FROM read_csv('{file}', header = true,"
+            " allow_quoted_nulls = false)"
+        )
+    return conn
+
+
+def _rows(emit_dir: Path, config: ExportConfig, tmp_path: Path, table: str) -> Rows:
+    """One table's rows, in file order, of a fresh DuckDB export."""
+    out = _target(tmp_path, "duckdb")
+    export_shop(emit_dir, config, out, "duckdb")
+    with _published(out) as conn:
+        return conn.execute(f'FROM "{table}"').fetchall()
+
+
+def _one(name: str, key: str, query: str, **rest: object) -> dict[str, object]:
+    return {"name": name, "key": [key], "query": query, **rest}
+
+
+def _texts(rows: Rows) -> list[tuple[str, ...]]:
+    return [tuple(map(str, row)) for row in rows]
+
+
+# ---------------------------------------------------------------------------
+# What it is for
+# ---------------------------------------------------------------------------
+
+
+def test_the_shop_is_a_conforming_bundle(shop: Path) -> None:
+    assert_conformant(shop)
+
+
+_EXPECTED: dict[str, list[tuple[str, ...]]] = {
+    "fact_session": [
+        ("s01", "c001", "2024-01-06 00:00:00", "2", "1"),
+        ("s02", "c002", "2024-01-30 00:00:00", "1", "0"),
+        ("s03", "c002", "2024-02-08 00:00:00", "1", "1"),
+        ("s04", "c003", "2024-03-03 00:00:00", "0", "0"),
+    ],
+    # c001 returned something in February and ordered nothing.
+    "customer_month": [
+        ("c001", "2024-01-01", "1500"),
+        ("c001", "2024-02-01", "-1000"),
+        ("c002", "2024-02-01", "2000"),
+        ("c003", "2024-02-01", "700"),
+    ],
+    "region_month": [
+        ("north", "2024-01-01", "1500.0"),
+        ("north", "2024-02-01", "-150.0"),
+        ("south", "2024-02-01", "2000.0"),
+    ],
+    "customer_did": [
+        ("c001", "cart"),
+        ("c001", "purchase"),
+        ("c001", "view"),
+        ("c002", "cart"),
+        ("c002", "purchase"),
+        ("c002", "view"),
+        ("c003", "cart"),
+    ],
+    "last_action": [
+        ("c001", "purchase", "2024-01-06 03:00:00"),
+        ("c002", "purchase", "2024-02-08 01:00:00"),
+        ("c003", "cart", "2024-03-03 00:00:00"),
+    ],
+    "last_visit": [("c001", "s01"), ("c002", "s03"), ("c003", "s04")],
+}
+
+
+@pytest.mark.parametrize("fmt", ["csv", "duckdb"])
+def test_each_use_gives_its_table(shop: Path, tmp_path: Path, fmt: Format) -> None:
+    """Sums, a table on top of another, a bridge, the latest row: the rows, traced by
+    hand from the shop, in both formats and in the order of their keys. The wide
+    table has every column of the fact, then the customer's, then the month's name."""
+    out = _target(tmp_path, fmt)
+    report = export_shop(shop, shop_config(_ALL), out, fmt)
+    assert [t.name for t in report.tables][-len(_ALL) :] == [q["name"] for q in _ALL]
+    with _published(out) as conn:
+        found = {
+            name: _texts(conn.execute(f"FROM {name}").fetchall()) for name in _EXPECTED
+        }
+        wide = conn.execute("FROM order_wide")
+        columns = [column[0] for column in wide.description]
+        first = tuple(map(str, wide.fetchall()[0]))
+    assert found == _EXPECTED
+    assert columns == [
+        *("order_id", "customer_id", "cents", "ordered_at", "date_key"),
+        *("customer_name", "region", "group", "month_name"),
+    ]
+    assert first == (
+        *("o001", "c001", "1000", "2024-01-06 00:00:00", "20240106"),
+        *("Ann", "north", "retail", "January"),
+    )
+
+
+@pytest.mark.parametrize("fmt", ["csv", "duckdb"])
+def test_the_manifests_query_gives_the_published_table(
+    shop: Path, tmp_path: Path, fmt: Format
+) -> None:
+    """A learner runs the query that the manifest shows on the tables they were
+    given, and gets the table they were given."""
+    out = _target(tmp_path, fmt)
+    export_shop(shop, shop_config(_ALL), out, fmt)
+    where = out if fmt == "csv" else tmp_path
+    (manifest,) = where.glob("*manifest.json")
+    tables = json.loads(manifest.read_text(encoding="utf-8"))["tables"]
+    queries = {t["name"]: t["query"]["sql"] for t in tables if "query" in t}
+    assert queries.keys() == {q["name"] for q in _ALL}
+    with _published(out) as conn:
+        for name, sql in queries.items():
+            published = conn.execute(f"FROM {name} ORDER BY ALL").fetchall()
+            assert published
+            by_hand = conn.execute(f"FROM ({sql}) ORDER BY ALL").fetchall()
+            assert by_hand == published, name
+
+
+# ---------------------------------------------------------------------------
+# What holds of every one
+# ---------------------------------------------------------------------------
+
+
+def test_rows_stand_in_the_authors_order_or_the_keys(
+    shop: Path, tmp_path: Path
+) -> None:
+    """The query's own order at its end counts, the config's key where there is
+    none; an order inside a WITH is none."""
+    ordered = "SELECT order_id, cents FROM fact_order ORDER BY cents DESC, order_id"
+    config = shop_config(
+        [
+            _one("top_two", "order_id", f"{ordered} LIMIT 2"),
+            _one("by_cents", "order_id", f"{ordered}; -- the dearest first"),
+            _one("by_key", "order_id", f"WITH o AS ({ordered}) FROM o"),
+        ]
+    )
+    out = _target(tmp_path, "duckdb")
+    export_shop(shop, config, out, "duckdb")
+    with _published(out) as conn:
+        found = {
+            name: [row[0] for row in conn.execute(f"FROM {name}").fetchall()]
+            for name in ("top_two", "by_cents", "by_key")
+        }
+    assert found == {
+        "top_two": ["o003", "o001"],
+        "by_cents": ["o003", "o001", "o004", "o002"],
+        "by_key": ["o001", "o002", "o003", "o004"],
+    }
+
+
+def test_two_exports_give_the_same_bytes(shop: Path, tmp_path: Path) -> None:
+    config = shop_config(_ALL)
+    outs = [_target(tmp_path, "csv", name) for name in ("a", "b")]
+    for out in outs:
+        export_shop(shop, config, out, "csv")
+    a, b = ({f.name: f.read_bytes() for f in out.iterdir()} for out in outs)
+    assert a == b
+    assert "customer_month.csv" in a
+
+
+def test_the_key_is_no_primary_key(shop: Path, tmp_path: Path) -> None:
+    """A repeated key has to be writable on a corrupted bundle."""
+    out = _target(tmp_path, "duckdb")
+    report = export_shop(shop, shop_config([_SESSION]), out, "duckdb")
+    assert report.tables[-1].keys is None
+    with _published(out) as conn:
+        query = "SELECT count(*) FROM duckdb_constraints() WHERE table_name = ?"
+        assert conn.execute(query, ["fact_session"]).fetchall() == [(0,)]
+
+
+def test_a_query_runs_once_and_on_one_thread(
+    shop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The key count, the links, a query on top and the writer all read its answer."""
+    built: list[StagedRelation] = []
+    build = staging._build
+
+    def recording(conn: duckdb.DuckDBPyConnection, relation: StagedRelation) -> None:
+        built.append(relation)
+        build(conn, relation)
+
+    monkeypatch.setattr(staging, "_build", recording)
+    export_shop(shop, shop_config(_ALL), _target(tmp_path, "csv"), "csv")
+    for query in _ALL:
+        text = str(query["query"]).strip()
+        (relation,) = [r for r in built if text in r.statements[0]]
+        assert relation.one_thread
+    # Nor is any table that a query reads built twice.
+    assert len({relation.name for relation in built}) == len(built)
+
+
+def test_one_query_table_alone_is_what_it_is_among_all(shop: Path) -> None:
+    """What it reads and links to is made and not handed out."""
+    config = shop_config(_ALL)
+    with open_emit(shop) as emit:
+        warehouse = Warehouse(
+            emit,
+            config,
+            resolve_effective_anchor(emit.sidecar.runtime(), None, None, None),
+            resolve_election(emit.sidecar, None),
+            discard_notice_sink,
+            lambda: (),
+        )
+        at = 60 * DAY
+        every = {s.table_name: s for s in warehouse.state(at, None)}
+        for name in ("region_month", "fact_session"):
+            (alone,) = warehouse.state(at, frozenset({name}))
+            assert alone.table_name == name
+            rows = query_spec_arrow(emit, alone)
+            assert rows.num_rows > 0
+            assert rows == query_spec_arrow(emit, every[name])
+
+
+def test_an_export_without_query_tables_runs_none_of_this(
+    shop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("_described", "_result_columns", "_made", "_check_links"):
+        monkeypatch.setattr(query_tables, name, None)
+    export_shop(shop, shop_config(), _target(tmp_path, "csv"), "csv")
+
+
+# ---------------------------------------------------------------------------
+# Names and types
+# ---------------------------------------------------------------------------
+
+
+def test_names_are_found_in_any_case_and_told_as_the_export_spells_them(
+    shop: Path, tmp_path: Path
+) -> None:
+    """As in DuckDB. README and manifest look names up as they are written there."""
+    query = _one(
+        "fact_session",
+        "VISIT",
+        "SELECT Visit, min(Customer_ID) AS buyer FROM Fact_Action GROUP BY ALL",
+        references={"Buyer": "DIM_Customer.CUSTOMER_id"},
+        descriptions={"BUYER": "Who came."},
+    )
+    out = _target(tmp_path, "csv")
+    report = export_shop(shop, shop_config([query]), out, "csv")
+    table = report.tables[-1]
+    assert table.query is not None and table.query.tables == ("fact_action",)
+    ((column, (reference,)),) = table.references.items()
+    assert (column, reference.table, reference.column) == (
+        *("buyer", "dim_customer", "customer_id"),
+    )
+    assert table.author_descriptions == {"buyer": "Who came."}
+    readme = (out / "dimensional-readme.md").read_text(encoding="utf-8")
+    assert "- `buyer` (VARCHAR, joins `dim_customer.customer_id`): Who came." in readme
+
+
+def test_a_with_name_may_hide_the_table_it_reads(shop: Path, tmp_path: Path) -> None:
+    """It reads the finished table; a recursive one reads itself in its repeated
+    part."""
+    config = shop_config(
+        [
+            _one(
+                "big_order",
+                "order_id",
+                "WITH fact_order AS (SELECT * FROM fact_order WHERE cents > 900)"
+                " SELECT order_id FROM fact_order",
+            ),
+            _one(
+                "countdown",
+                "cents",
+                "WITH RECURSIVE fact_order AS (SELECT max(cents) AS cents FROM"
+                " fact_order UNION ALL SELECT cents - 500 FROM fact_order"
+                " WHERE cents > 500) SELECT cents FROM fact_order",
+            ),
+        ]
+    )
+    out = _target(tmp_path, "duckdb")
+    export_shop(shop, config, out, "duckdb")
+    with _published(out) as conn:
+        assert conn.execute("FROM big_order").fetchall() == [("o001",), ("o003",)]
+        assert conn.execute("FROM countdown").fetchall() == [
+            *((500,), (1000,), (1500,), (2000,)),
+        ]
+
+
+def test_a_query_reads_supplements_or_no_table(shop: Path, tmp_path: Path) -> None:
+    """Fixed rows, and an author's own table, an empty text told from a missing one."""
+    note = {
+        "name": "note",
+        "columns": {"id": "BIGINT", "text": "VARCHAR"},
+        "rows": [{"id": 1, "text": ""}, {"id": 2, "text": None}],
+    }
+    config = shop_config(
+        [
+            _one("fixed", "n", "SELECT * FROM (VALUES (2, 'b'), (1, 'a')) AS v(n, t)"),
+            _one("noted", "id", "SELECT id, text IS NULL AS missing FROM note"),
+        ],
+        supplements=[note],
+    )
+    out = _target(tmp_path, "duckdb")
+    report = export_shop(shop, config, out, "duckdb")
+    assert report.tables[-2].query is not None
+    assert report.tables[-2].query.tables == ()
+    with _published(out) as conn:
+        assert conn.execute("FROM fixed").fetchall() == [(1, "a"), (2, "b")]
+        assert conn.execute("FROM noted").fetchall() == [(1, False), (2, True)]
+
+
+@pytest.mark.parametrize("fmt", ["csv", "duckdb"])
+def test_unusual_types_come_through(shop: Path, tmp_path: Path, fmt: Format) -> None:
+    """A HUGEINT sum, a length of days, a list, an ENUM and a missing column."""
+    query = _one(
+        "odd",
+        "customer_id",
+        "SELECT customer_id, sum(cents) AS total, max(ordered_at) - min(ordered_at)"
+        " AS span, list(cents ORDER BY cents) AS each, 'a'::ENUM('a', 'b''c') AS kind,"
+        " NULL AS nothing FROM fact_order GROUP BY ALL",
+    )
+    on_top = _one("odd_again", "customer_id", "SELECT * FROM odd")
+    out = _target(tmp_path, fmt)
+    report = export_shop(shop, shop_config([on_top, query]), out, fmt)
+    types = ["VARCHAR", "HUGEINT", "INTERVAL", "BIGINT[]", "ENUM('a', 'b''c')"]
+    for table in report.tables[-2:]:
+        assert [t for _, t in table.columns] == [*types, "INTEGER"]
+    if fmt == "csv":
+        for name in ("odd", "odd_again"):
+            lines = (out / f"{name}.csv").read_text(encoding="utf-8").splitlines()
+            assert lines[1] == 'c001,1500,15 days,"[500, 1000]",a,'
+
+
+def test_a_warehouse_table_called_history_hides_nothing(
+    shop: Path, tmp_path: Path
+) -> None:
+    """The query reads the warehouse's `history`; the bundle's own is what it was for
+    whatever reads it on the same connection afterwards."""
+    history = {
+        "name": "history",
+        "role": "dim",
+        "scd": "type1",
+        "source": {"grain": "records", "kind": "customer"},
+        "key": ["id"],
+        "columns": [{"name": "id", "from": "record_id"}],
+    }
+    config = shop_config(
+        [_one("seen", "id", "SELECT id FROM history")],
+        dimensional={"tables": [history]},
+    )
+    with open_emit(shop) as emit:
+        before = emit.query("SELECT count(*) FROM history", ())
+        queries = query_tables.read_query_tables(config)
+        finished = {"history": _finished(emit, "SELECT 'x' AS id")}
+        made = query_tables.compile_query_tables(emit, queries, finished, "create")
+        assert emit.query(made["seen"].sql, ()) == [("x",)]
+        assert emit.query("SELECT count(*) FROM history", ()) == before
+    assert _rows(shop, config, tmp_path, "seen") == [("c001",), ("c002",), ("c003",)]
+
+
+def _finished(emit: Any, select: str) -> Any:
+    """`select` as a compiled table that is stored whole."""
+    from _support.table_shapes import bare_shape
+
+    from fabulexa_forge.exporters.dimensional.whole_tables import WholeTables
+    from fabulexa_forge.exporters.query_spec import QuerySpec
+
+    whole = WholeTables(frozenset({"t"}))
+    shape = bare_shape("dimension")
+    whole.store(
+        QuerySpec(table_name="t", parts=(select,), write_mode="create", shape=shape),
+        None,
+    )
+    return whole.specs["t"]
+
+
+# ---------------------------------------------------------------------------
+# Refusals
+# ---------------------------------------------------------------------------
+
+
+def _refusal(
+    shop: Path, tmp_path: Path, config: ExportConfig, error: type[ExportError]
+) -> str:
+    """The message with which both formats refuse, nothing left behind."""
+    messages = set()
+    for fmt in ("csv", "duckdb"):
+        here = tmp_path / fmt
+        here.mkdir()
+        with pytest.raises(error) as refused:
+            export_shop(shop, config, _target(here, fmt), fmt)  # type: ignore[arg-type]
+        assert list(here.iterdir()) == []
+        messages.add(str(refused.value))
+    (message,) = messages
+    return message
+
+
+_FROM_COLUMNS: dict[str, tuple[dict[str, Any], str]] = {
+    "a column that does not exist": (
+        {"query": "SELECT visit,\n       custmer_id\nFROM fact_action"},
+        "query table 'q': Binder Error: Referenced column \"custmer_id\" not found in"
+        ' FROM clause!\nCandidate bindings: "customer_id"',
+    ),
+    "a sum of a text": (
+        {"query": "SELECT visit, sum(action) AS n FROM fact_action GROUP BY visit"},
+        "query table 'q': Binder Error: No function matches",
+    ),
+    "no name": (
+        {"query": "SELECT visit, count(*) FROM fact_action GROUP BY visit"},
+        "query table 'q': result column 'count_star()' has no usable name; name it"
+        " with AS",
+    ),
+    "a name declared columns may not have": (
+        {"query": 'SELECT visit, 1 AS "a b" FROM fact_action'},
+        "result column 'a b' has no usable name",
+    ),
+    "a reserved name": (
+        {"query": "SELECT visit, 1 AS last_mutation_sim_time FROM fact_action"},
+        "result column 'last_mutation_sim_time' has a reserved name",
+    ),
+    "a name twice": (
+        {
+            "query": "SELECT a.*, c.* FROM fact_action a JOIN dim_customer c"
+            " USING (customer_id)"
+        },
+        "two result columns are named 'customer_id'; rename one with AS, or leave it"
+        " out: SELECT a.*, b.* EXCLUDE (…)",
+    ),
+    "a name twice, in another case": (
+        {"query": "SELECT visit, 1 AS n, 2 AS N FROM fact_action"},
+        "two result columns are named 'N'",
+    ),
+    "a type no file holds": (
+        {"query": "SELECT visit, union_value(a := 1::HUGEINT) AS u FROM fact_action"},
+        "result column 'u' is a UNION(a HUGEINT), which cannot be exported",
+    ),
+    "a key column that does not exist": (
+        {"key": ["visits"]},
+        "query table 'q': key: the query's result has no column 'visits'; it has"
+        " visit, customer_id",
+    ),
+    "a described column that does not exist": (
+        {"descriptions": {"vist": "The visit."}},
+        "descriptions: the query's result has no column 'vist'",
+    ),
+    "a column described twice": (
+        {"descriptions": {"visit": "The visit.", "Visit": "A visit."}},
+        "descriptions: names column 'visit' twice",
+    ),
+    "a linking column that does not exist": (
+        {"references": {"customer": "dim_customer.customer_id"}},
+        "references: the query's result has no column 'customer'",
+    ),
+    "a link to a table that does not exist": (
+        {"references": {"customer_id": "dim_custmer.customer_id"}},
+        "references: 'customer_id' links to 'dim_custmer.customer_id', and this export"
+        " has no table 'dim_custmer'; it has dim_customer, fact_order",
+    ),
+    "a link to a column that does not exist": (
+        {"references": {"customer_id": "dim_customer.id"}},
+        "references: 'customer_id' links to 'dim_customer.id', and 'dim_customer' has"
+        " no column 'id'; it has customer_id, customer_name",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", _FROM_COLUMNS)
+def test_what_the_columns_show_is_refused_before_a_query_runs(
+    shop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Also before the queries of other tables, though this one stands last."""
+    update, expected = _FROM_COLUMNS[case]
+    query = {
+        "name": "q",
+        "key": ["visit"],
+        "query": "SELECT DISTINCT visit, customer_id FROM fact_action",
+        **update,
+    }
+    monkeypatch.setattr(query_tables, "_made", None)
+    message = _refusal(
+        shop, tmp_path, shop_config([_SESSION, query]), QueryTableRefused
+    )
+    assert expected in message
+    assert message.startswith("query table 'q': ")
+    assert "_forge" not in message
+
+
+_FROM_ROWS: dict[str, tuple[dict[str, Any], str]] = {
+    "a value that fails": (
+        {"query": "SELECT action_id,\n  CAST(visit AS INTEGER) AS n\nFROM fact_action"},
+        "query table 'q': Conversion Error: Could not convert string 's01' to INT32",
+    ),
+    "a key that repeats": (
+        {"key": ["visit"]},
+        "query table 'q': key (visit) does not name one row: 3 value(s) repeat,"
+        " such as ('s01')",
+    ),
+    "a key of two columns that repeats": (
+        {"key": ["visit", "customer_id"]},
+        "key (visit, customer_id) does not name one row: 3 value(s) repeat, such as"
+        " ('s01', 'c001')",
+    ),
+    "a missing key twice": (
+        {
+            "query": "SELECT nullif(action_id, action_id) AS action_id FROM fact_order"
+            " RIGHT JOIN fact_action USING (customer_id)"
+        },
+        "key (action_id) does not name one row: 1 value(s) repeat, such as (NULL)",
+    ),
+    "a link without a row": (
+        {"references": {"visit": "dim_customer.customer_id"}},
+        "references: 'visit' links to 'dim_customer.customer_id', but 4 value(s) have"
+        " no row there, such as 's01'",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", _FROM_ROWS)
+def test_what_the_rows_show_is_refused(shop: Path, tmp_path: Path, case: str) -> None:
+    update, expected = _FROM_ROWS[case]
+    query = {
+        "name": "q",
+        "key": ["action_id"],
+        "query": "SELECT action_id, visit, customer_id FROM fact_action",
+        **update,
+    }
+    message = _refusal(
+        shop, tmp_path, shop_config([query, _SESSION]), QueryTableRefused
+    )
+    assert expected in message
+
+
+@pytest.mark.parametrize("line", [1, 2, 9, 10, 100])
+def test_a_message_quotes_the_authors_own_line(
+    shop: Path, tmp_path: Path, line: int
+) -> None:
+    """With its number in the author's text, and the mark under the same character,
+    also where the number is a digit shorter than in forge's statement."""
+    text = "SELECT visit FROM fact_action WHERE" + "\n" * (line - 1) + " nope = 1"
+    message = _refusal(
+        shop, tmp_path, shop_config([_one("q", "visit", text)]), QueryTableRefused
+    )
+    quoted, mark = message.splitlines()[-2:]
+    assert quoted == f"LINE {line}: {text.splitlines()[line - 1]}"
+    assert mark.index("^") == quoted.index("nope")
+
+
+def test_a_bookkeeping_name_is_refused(shop: Path, tmp_path: Path) -> None:
+    for number, name in enumerate(("_export_meta", "_Export_Windows")):
+        here = tmp_path / str(number)
+        here.mkdir()
+        config = shop_config([_one(name, "visit", "SELECT visit FROM fact_action")])
+        assert _refusal(shop, here, config, ExportError) == (
+            f"query table '{name}' collides with a reserved bookkeeping table name"
+        )
+
+
+def test_an_overlay_slot_is_filled_or_refused(shop: Path, tmp_path: Path) -> None:
+    out = _target(tmp_path, "csv")
+    slot = ReadmeOverlay(overview=None, table_notes={"fact_session": "Start here."})
+    export_shop(shop, shop_config([_SESSION]), out, "csv", slot)
+    readme = (out / "dimensional-readme.md").read_text(encoding="utf-8")
+    assert "Start here." in readme.partition("### fact_session")[2]
+    with pytest.raises(ReadmeOverlayUnknownTable, match="fact_session"):
+        export_shop(shop, shop_config([_REVENUE]), tmp_path / "other", "csv", slot)
+
+
+@pytest.mark.parametrize(
+    "error", [duckdb.OutOfMemoryException("x"), duckdb.IOException("x")]
+)
+def test_a_full_machine_is_not_the_authors_mistake(error: duckdb.Error) -> None:
+    with pytest.raises(RunDatabaseError), query_tables._author_mistakes("q"):
+        raise RunDatabaseError("query failed: x") from error
+
+
+# ---------------------------------------------------------------------------
+# Links
+# ---------------------------------------------------------------------------
+
+_CODE = {
+    "name": "code",
+    "columns": {"code": "VARCHAR", "customer": "VARCHAR"},
+    "rows": [{"code": "20240106", "customer": "c001"}, {"code": "1", "customer": None}],
+}
+
+_HELD_LINKS: dict[str, tuple[str, dict[str, str]]] = {
+    "a missing value is none": (
+        "SELECT code AS id, customer FROM code",
+        {"customer": "dim_customer.customer_id"},
+    ),
+    "to a column that is not unique": (
+        "SELECT customer_id AS id, region FROM dim_customer",
+        {"region": "dim_customer.region"},
+    ),
+    "to the calendar's key": (
+        "SELECT order_id AS id, date_key FROM fact_order",
+        {"date_key": "dim_date.date_key"},
+    ),
+    "to its own key": (
+        "SELECT customer_id AS id, min(customer_id) OVER () AS first FROM dim_customer",
+        {"first": "q.id"},
+    ),
+    "to a query table that stands later": (
+        "SELECT DISTINCT visit AS id FROM fact_action",
+        {"id": "fact_session.visit"},
+    ),
+    "to a table that the query does not read": (
+        "SELECT 'c001' AS id",
+        {"id": "dim_customer.customer_id"},
+    ),
+    "to a column of another type": (
+        "SELECT code AS id FROM code WHERE code <> '1'",
+        {"id": "dim_date.date_key"},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", _HELD_LINKS)
+def test_a_link_that_holds(shop: Path, tmp_path: Path, case: str) -> None:
+    query, links = _HELD_LINKS[case]
+    config = shop_config(
+        [_one("q", "id", query, references=links), _SESSION], supplements=[_CODE]
+    )
+    report = export_shop(shop, config, _target(tmp_path, "csv"), "csv")
+    (table,) = [t for t in report.tables if t.name == "q"]
+    ((column, (reference,)),) = table.references.items()
+    assert {column: f"{reference.table}.{reference.column}"} == links
+    assert not reference.partial
+
+
+def test_a_link_between_types_is_counted_as_text(shop: Path, tmp_path: Path) -> None:
+    """A text that is no number has no row among numbers; it is no failed cast."""
+    query = _one(
+        "q",
+        "id",
+        "SELECT code AS id FROM code UNION ALL SELECT 'x'",
+        references={"id": "dim_date.date_key"},
+    )
+    message = _refusal(
+        shop, tmp_path, shop_config([query], supplements=[_CODE]), QueryTableRefused
+    )
+    assert message == (
+        "query table 'q': references: 'id' links to 'dim_date.date_key', but 2 value(s)"
+        " have no row there, such as '1'"
+    )

@@ -1,8 +1,59 @@
-"""Tables made by an author's query over the finished tables of the same export."""
+"""Tables made by an author's query over the finished tables of the same export.
+
+`read_query_tables` takes what the config says of them, in the order in which they
+can be made; `compile_query_tables` turns them into compiled tables like any other,
+beside the calendar and the supplements. It knows compiled tables by name and
+nothing of grains, windows or tapes: whoever calls it hands it each table a query
+reads or links to, whole at the moment exported.
+
+A query sees the finished tables under their published names only while it runs, as
+a `WITH` in front of it, so none of them ever hides a table of the bundle. Its
+answer is a staged relation of that moment, built on one thread, which the checks,
+later queries and the writer read; the query runs once. What the columns show is
+refused before any query runs, what the rows show before anything is written.
+See query-tables.md.
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from functools import partial
+from typing import TYPE_CHECKING, Literal, NoReturn
+
+from fabulexa_forge._sql import cast_to_declared_type, quote_identifier
+from fabulexa_forge.errors import ExportError, QueryTableRefused
+from fabulexa_forge.exporters.query_spec import (
+    ColumnReference,
+    QuerySpec,
+    TableShape,
+    register_spec_staging,
+)
+from fabulexa_forge.exporters.reserved_names import (
+    is_reserved_column_name,
+    is_reserved_table_name,
+)
+from fabulexa_forge.reader.carriage import survives_arrow
+from fabulexa_forge.reader.errors import RunDatabaseError, SidecarStructureError
+from fabulexa_forge.reader.staging import (
+    create_temp_table_from,
+    staged_reference,
+    staged_relation,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Collection, Generator, Iterable, Mapping, Sequence
+
+    from fabulexa_forge.config.models import ExportConfig, QueryTableDecl
+    from fabulexa_forge.query_text import QueryText
+    from fabulexa_forge.reader.emit import Emit
+
+_COLUMN_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+"""The rule a declared column's name is held to."""
+
+_QUOTED_LINE_RE = re.compile(r"^LINE (\d+): (.*\n)( *\^)", re.MULTILINE)
+"""The line DuckDB quotes at the end of a message, and the mark under it."""
 
 
 @dataclass(frozen=True)
@@ -13,3 +64,433 @@ class QuerySource:
 
     sql: str
     tables: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class QueryTable:
+    """One declared query table, its text read and its links' tables found."""
+
+    decl: "QueryTableDecl"
+    text: "QueryText"
+    links: "Mapping[str, tuple[str, str]]"
+    """The declaration's `references`: result column -> (table, column), the table
+    spelled as the export spells it, the columns as the author wrote them."""
+
+    @property
+    def needs(self) -> set[str]:
+        """The tables it reads or links to."""
+        return {*self.text.reads, *(table for table, _ in self.links.values())}
+
+
+def read_query_tables(config: "ExportConfig") -> tuple[QueryTable, ...]:
+    """The config's query tables in the order in which they can be made, each after
+    those it reads.
+
+    Args:
+        config: The validated export config (mode='dimensional').
+
+    Returns:
+        One entry per query table; empty when the config declares none.
+
+    Raises:
+        ExportError: A name is a bookkeeping table's.
+        QueryTableRefused: A link names a table the export does not have.
+    """
+    declarations = {decl.name: decl for decl in config.query_tables or []}
+    for name in declarations:
+        if is_reserved_table_name(name.lower()):
+            raise ExportError(
+                f"query table '{name}' collides with a reserved bookkeeping table name"
+            )
+    finished = config.table_names()
+    return tuple(
+        QueryTable(declarations[name], text, _links(declarations[name], finished))
+        for name, text in config.query_texts().items()
+    )
+
+
+def with_needed(
+    queries: "Sequence[QueryTable]", names: "Collection[str]"
+) -> list[QueryTable]:
+    """The query tables among `names` and every other one those read or link to.
+
+    Args:
+        queries: All of them, in the order in which they can be made.
+        names: Output names; those of other tables are passed over.
+
+    Returns:
+        The needed ones, in the same order.
+    """
+    by_name = {query.decl.name: query for query in queries}
+    needed: set[str] = set()
+    waiting = [name for name in names if name in by_name]
+    while waiting:
+        name = waiting.pop()
+        if name not in needed:
+            needed.add(name)
+            waiting += [n for n in by_name[name].needs if n in by_name]
+    return [query for query in queries if query.decl.name in needed]
+
+
+def compile_query_tables(
+    emit: "Emit",
+    queries: "Sequence[QueryTable]",
+    finished: "Mapping[str, QuerySpec]",
+    write_mode: Literal["create", "replace"],
+) -> dict[str, QuerySpec]:
+    """Make the query tables of one moment.
+
+    First every query is checked by its columns alone, over empty tables of the
+    right types; then each runs, in order, and its key is counted; then the links.
+
+    Args:
+        emit: The open emit whose session runs the queries.
+        queries: The query tables to make, each after those it reads, with every one
+            that another reads or links to.
+        finished: Every other table they read or link to, whole at the moment.
+        write_mode: 'create' for a full export, 'replace' for a windowed one: a row
+            of a query's answer can go, so a day's changes are never enough.
+
+    Returns:
+        Output name -> compiled table, in `queries`' order.
+
+    Raises:
+        QueryTableRefused: A query fails, or its columns or rows show a mistake.
+        RunDatabaseError: A table of `finished` cannot be built, or DuckDB runs out
+            of memory or disk.
+    """
+    register_spec_staging(emit, finished.values())
+    columns = {
+        name: _described(emit, f"DESCRIBE {spec.sql}")
+        for name, spec in finished.items()
+    }
+    for query in queries:
+        columns[query.decl.name] = _result_columns(emit, query, columns)
+    unmade = [_documented(query, columns, write_mode) for query in queries]
+
+    tables = dict(finished)
+    for query, spec in zip(queries, unmade, strict=True):
+        tables[spec.table_name] = _made(emit, query, spec, tables)
+    made = {query.decl.name: tables[query.decl.name] for query in queries}
+    for spec in made.values():
+        _check_links(emit, spec, tables, columns)
+    return made
+
+
+def _refuse(name: str, reason: str) -> NoReturn:
+    """Refuse the query table `name`.
+
+    Raises:
+        QueryTableRefused: Always.
+    """
+    raise QueryTableRefused(f"query table '{name}': {reason}")
+
+
+def _found(written: str, names: "Iterable[str]") -> str | None:
+    """`written` as `names` spell it: the same name, else the only one that differs
+    in upper and lower case alone, as DuckDB finds it; None if there is none."""
+    known = list(names)
+    if written in known:
+        return written
+    alike = [name for name in known if name.lower() == written.lower()]
+    return alike[0] if len(alike) == 1 else None
+
+
+def _links(
+    decl: "QueryTableDecl", finished: "Sequence[str]"
+) -> dict[str, tuple[str, str]]:
+    """The declaration's links, their tables found (`QueryTable.links`).
+
+    Raises:
+        QueryTableRefused: A link names a table the export does not have.
+    """
+    links: dict[str, tuple[str, str]] = {}
+    for column, target in (decl.references or {}).items():
+        written, target_column = target.split(".")
+        table = _found(written, finished)
+        if table is None:
+            _refuse(
+                decl.name,
+                f"references: '{column}' links to '{target}', and this export has no"
+                f" table '{written}'; it has {', '.join(finished)}",
+            )
+        links[column] = (table, target_column)
+    return links
+
+
+def _described(emit: "Emit", statement: str) -> list[tuple[str, str]]:
+    """The (name, DuckDB type) of each column a DESCRIBE answers with."""
+    return [(str(row[0]), str(row[1])) for row in emit.probe(statement, ())]
+
+
+def _over(names: "Iterable[str]", relation_of: "Mapping[str, str]") -> str:
+    """The `WITH` that gives a query its tables under their published names, on one
+    line, so that the author's first line is always the second; empty for none."""
+    tables = ", ".join(
+        f"{quote_identifier(name)} AS ({relation_of[name]})" for name in names
+    )
+    return f"WITH {tables} " if tables else ""
+
+
+def _empty_relation(columns: "Sequence[tuple[str, str]]") -> str:
+    """A SELECT of no rows with these columns."""
+    nulls = ", ".join(
+        f"{cast_to_declared_type('NULL', sql_type, try_cast=False)}"
+        f" AS {quote_identifier(name)}"
+        for name, sql_type in columns
+    )
+    return f"SELECT {nulls} WHERE false"
+
+
+@contextmanager
+def _author_mistakes(name: str) -> "Generator[None, None, None]":
+    """Refuse the query table `name` for whatever DuckDB finds wrong in the body,
+    which runs nothing but its query over tables that are there already.
+
+    Raises:
+        QueryTableRefused: DuckDB refuses the query or fails on a value; its message,
+            on the lines of the author's text.
+        RunDatabaseError: Memory or disk ran out, which is not the query's mistake.
+    """
+    import duckdb
+
+    try:
+        yield
+    except RunDatabaseError as exc:
+        cause = exc.__cause__
+        if not isinstance(cause, duckdb.Error) or isinstance(
+            cause, (duckdb.OutOfMemoryException, duckdb.IOException)
+        ):
+            raise
+        message = _QUOTED_LINE_RE.sub(_on_author_line, str(cause))
+        raise QueryTableRefused(f"query table '{name}': {message}") from exc
+
+
+def _on_author_line(quoted: "re.Match[str]") -> str:
+    """The quoted line with its number in the author's text, one less than in the
+    statement (`_over`), and the mark still under the same character."""
+    number, line, mark = quoted.groups()
+    own = str(int(number) - 1)
+    return f"LINE {own}: {line}{mark[len(number) - len(own) :]}"
+
+
+def _result_columns(
+    emit: "Emit",
+    query: QueryTable,
+    columns: "Mapping[str, Sequence[tuple[str, str]]]",
+) -> list[tuple[str, str]]:
+    """A query's result columns, found without running it.
+
+    The query stands in a `UNION ALL` with itself: there its columns keep their
+    names, where a subquery would number two of the same name.
+
+    Raises:
+        QueryTableRefused: DuckDB refuses the query, or a column's name or type
+            cannot be exported.
+    """
+    name, select = query.decl.name, query.text.select
+    empty = {read: _empty_relation(columns[read]) for read in query.text.reads}
+    with _author_mistakes(name):
+        found = _described(
+            emit,
+            f"DESCRIBE {_over(empty, empty)}(\n{select})"
+            f" UNION ALL SELECT * FROM (\n{select})",
+        )
+    seen: set[str] = set()
+    for column, sql_type in found:
+        if not _COLUMN_NAME_RE.fullmatch(column):
+            _refuse(
+                name,
+                f"result column '{column}' has no usable name; name it with AS"
+                " (letters, digits and underscores, not starting with a digit)",
+            )
+        if is_reserved_column_name(column.lower()):
+            _refuse(
+                name,
+                f"result column '{column}' has a reserved name; give it another one"
+                " with AS",
+            )
+        if column.lower() in seen:
+            _refuse(
+                name,
+                f"two result columns are named '{column}'; rename one with AS, or"
+                " leave it out: SELECT a.*, b.* EXCLUDE (…)",
+            )
+        seen.add(column.lower())
+        try:
+            survives_arrow(sql_type)
+        except SidecarStructureError:
+            _refuse(
+                name,
+                f"result column '{column}' is a {sql_type}, which cannot be exported;"
+                " cast it to another type",
+            )
+    return found
+
+
+def _documented(
+    query: QueryTable,
+    columns: "Mapping[str, Sequence[tuple[str, str]]]",
+    write_mode: Literal["create", "replace"],
+) -> QuerySpec:
+    """The compiled table but for its rows: what the author says of its columns, each
+    name spelled as the export spells it.
+
+    Raises:
+        QueryTableRefused: `key`, `descriptions` or `references` names a column that
+            does not exist, or one column twice.
+    """
+    decl = query.decl
+    own = [column for column, _ in columns[decl.name]]
+
+    def spelled(entry: str, written: "Iterable[str]") -> dict[str, str]:
+        """Each name `entry` gives a result column -> the column's own."""
+        found: dict[str, str] = {}
+        for name in written:
+            column = _found(name, own)
+            if column is None:
+                _refuse(
+                    decl.name,
+                    f"{entry}: the query's result has no column '{name}'; it has"
+                    f" {', '.join(own)}",
+                )
+            if column in found.values():
+                _refuse(decl.name, f"{entry}: names column '{column}' twice")
+            found[name] = column
+        return found
+
+    spelled("key", decl.key)
+    descriptions = decl.descriptions or {}
+    described = spelled("descriptions", descriptions)
+    linking = spelled("references", query.links)
+    references: dict[str, tuple[ColumnReference, ...]] = {}
+    for written, (table, target) in query.links.items():
+        there = [column for column, _ in columns[table]]
+        column = _found(target, there)
+        if column is None:
+            _refuse(
+                decl.name,
+                f"references: '{written}' links to '{table}.{target}', and '{table}'"
+                f" has no column '{target}'; it has {', '.join(there)}",
+            )
+        references[linking[written]] = (
+            ColumnReference(table=table, column=column, when=None, partial=False),
+        )
+    return QuerySpec(
+        table_name=decl.name,
+        parts=(),
+        write_mode=write_mode,
+        shape=TableShape(form="query_table", start=None, end=None, selected=False),
+        author_descriptions={
+            described[written]: text for written, text in descriptions.items()
+        },
+        author_table_description=decl.description,
+        references=references,
+        query=QuerySource(sql=decl.query, tables=query.text.reads),
+    )
+
+
+def _made(
+    emit: "Emit",
+    query: QueryTable,
+    unmade: QuerySpec,
+    tables: "Mapping[str, QuerySpec]",
+) -> QuerySpec:
+    """Run a query and keep its answer.
+
+    The rows stand as the query orders them, or by the key where it ends in no
+    order. The answer belongs to the moment of the tables it reads; over tables that
+    are the same at every moment it does too.
+
+    Args:
+        emit: The open emit.
+        query: The query table.
+        unmade: Its compiled table but for the rows.
+        tables: Every table it reads, stored, the query tables before it included.
+
+    Returns:
+        `unmade` over the stored answer.
+
+    Raises:
+        QueryTableRefused: The query fails on a value, or its key repeats.
+    """
+    name, text = query.decl.name, query.text
+    key = ", ".join(map(quote_identifier, query.decl.key))
+    order = "" if text.ordered else f" ORDER BY {key}"
+    read = tuple(
+        dict.fromkeys(relation for n in text.reads for relation in tables[n].staged)
+    )
+    prefix = _over(text.reads, {n: tables[n].sql for n in text.reads})
+    answer = staged_relation(
+        partial(
+            create_temp_table_from,
+            f"{prefix}SELECT * FROM (\n{text.select}){order}",
+        ),
+        next((r.horizon for r in read if r.horizon is not None), None),
+        single_read=False,
+        one_thread=True,
+    )
+    made = replace(unmade, parts=(staged_reference(answer),), staged=(*read, answer))
+    register_spec_staging(emit, (made,))
+    values = ", ".join(
+        f"CAST({quote_identifier(column)} AS VARCHAR)" for column in query.decl.key
+    )
+    with _author_mistakes(name):
+        repeated = emit.probe(
+            f"SELECT count(*) OVER (), {values} FROM ({made.sql})"
+            f" GROUP BY {key} HAVING count(*) > 1 ORDER BY ALL LIMIT 1",
+            (),
+        )
+    if repeated:
+        count, *example = repeated[0]
+        shown = ", ".join("NULL" if v is None else repr(v) for v in example)
+        _refuse(
+            name,
+            f"key ({', '.join(query.decl.key)}) does not name one row: {count}"
+            f" value(s) repeat, such as ({shown})",
+        )
+    return made
+
+
+def _check_links(
+    emit: "Emit",
+    spec: QuerySpec,
+    tables: "Mapping[str, QuerySpec]",
+    columns: "Mapping[str, Sequence[tuple[str, str]]]",
+) -> None:
+    """Refuse a link with values that have no row in its target, a missing value
+    aside. Columns of different types are compared as text, as the README tells its
+    reader to. How many rows a value finds is not looked at.
+
+    Args:
+        emit: The open emit.
+        spec: The query table, made.
+        tables: Every table it links to, whole at the moment.
+        columns: Every table's columns and types.
+
+    Raises:
+        QueryTableRefused: Such a value; the message counts them.
+    """
+    own_types = dict(columns[spec.table_name])
+    for column, (reference,) in spec.references.items():
+        assert reference.column is not None
+        target = tables[reference.table]
+        register_spec_staging(emit, (spec, target))
+        value, there = quote_identifier(column), quote_identifier(reference.column)
+        if own_types[column] != dict(columns[reference.table])[reference.column]:
+            value, there = f"CAST({value} AS VARCHAR)", f"CAST({there} AS VARCHAR)"
+        lost = emit.probe(
+            "SELECT count(*) OVER (), CAST(v AS VARCHAR) FROM"
+            f" (SELECT DISTINCT {value} AS v FROM ({spec.sql})) AS own"
+            f" ANTI JOIN (SELECT {there} AS t FROM ({target.sql})) AS target"
+            " ON own.v = target.t WHERE v IS NOT NULL ORDER BY ALL LIMIT 1",
+            (),
+        )
+        if lost:
+            count, example = lost[0]
+            _refuse(
+                spec.table_name,
+                f"references: '{column}' links to"
+                f" '{reference.table}.{reference.column}', but {count} value(s) have no"
+                f" row there, such as {example!r}",
+            )

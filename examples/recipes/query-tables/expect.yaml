@@ -1,0 +1,49 @@
+# The three query tables, each row traced by hand from the four status changes.
+# status_summary.hours: pending is Alice's one day (Bob still waits), active her
+# next; nobody's discharged stretch has ended.
+tables:
+  dim_patient:
+    columns: [patient_id, full_name, birth_date]
+    row_count: 2
+  fact_status_stay:
+    columns: [patient_id, status, started_at, ended_at]
+    row_count: 4
+  patient_now:
+    columns: [patient_id, full_name, status, since]
+    row_count: 2
+    contains_rows:
+      - patient_id: p001
+        full_name: Alice
+        status: discharged
+        since: "2024-01-04 00:00:00"
+      - patient_id: p002
+        full_name: Bob
+        status: pending
+        since: "2024-01-03 00:00:00"
+  status_stay_wide:
+    columns: [patient_id, status, started_at, ended_at, full_name, birth_date]
+    row_count: 4
+    contains_rows:
+      - patient_id: p001
+        status: active
+        started_at: "2024-01-03 00:00:00"
+        ended_at: "2024-01-04 00:00:00"
+        full_name: Alice
+        birth_date: "1990-05-14"
+      - patient_id: p002
+        status: pending
+        ended_at: null
+        full_name: Bob
+  status_summary:
+    columns: [status, stays, hours]
+    row_count: 3
+    contains_rows:
+      - status: pending
+        stays: 2
+        hours: 24
+      - status: active
+        stays: 1
+        hours: 24
+      - status: discharged
+        stays: 1
+        hours: null

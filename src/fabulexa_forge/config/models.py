@@ -34,7 +34,7 @@ from fabulexa_forge._sql import (
     validate_date_parse_format,
 )
 from fabulexa_forge.anchor import TemporalGrain, TemporalRender
-from fabulexa_forge.query_text import evaluation_order, read_query
+from fabulexa_forge.query_text import QueryText, evaluation_order, read_query
 from fabulexa_forge.written_time import (
     CELL_FORMS,
     DAY,
@@ -3156,20 +3156,31 @@ class ExportConfig(StrictBaseModel):
             ValueError: A text is refused, named by its table; or queries read
                 each other in a circle.
         """
-        if self.query_tables is None:
-            return self
-        finished = [
-            *self._tables_before_queries(),
-            *(decl.name for decl in self.query_tables),
-        ]
-        reads: dict[str, tuple[str, ...]] = {}
-        for decl in self.query_tables:
+        self.query_texts()
+        return self
+
+    def table_names(self) -> list[str]:
+        """Every table of a dimensional export, in export order: the declared ones,
+        the calendar, the supplements, the query tables."""
+        queries = [decl.name for decl in self.query_tables or []]
+        return [*self._tables_before_queries(), *queries]
+
+    def query_texts(self) -> dict[str, QueryText]:
+        """What the text of each query table's query says, in the order in which
+        the queries can run, each after those it reads; empty without query tables.
+
+        Raises:
+            ValueError: As `query_tables_readable`; never on a loaded config.
+        """
+        finished = self.table_names()
+        texts: dict[str, QueryText] = {}
+        for decl in self.query_tables or []:
             try:
-                reads[decl.name] = read_query(decl.query, finished).reads
+                texts[decl.name] = read_query(decl.query, finished)
             except ValueError as exc:
                 raise ValueError(f"query table '{decl.name}': {exc}") from None
-        evaluation_order(reads)
-        return self
+        order = evaluation_order({name: text.reads for name, text in texts.items()})
+        return {name: texts[name] for name in order}
 
 
 def _validate_stream_name(name: str) -> None:

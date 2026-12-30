@@ -19,6 +19,7 @@ is whole all the same.
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -149,8 +150,8 @@ def _anchor_for(emit: Emit) -> EffectiveAnchor | None:
 
 def _warehouse(
     emit: Emit, config: ExportConfig, sink: NoticeSink = discard_notice_sink
-) -> Warehouse:
-    return Warehouse(
+) -> _Asked:
+    return _Asked(
         emit,
         config,
         _anchor_for(emit),
@@ -158,6 +159,33 @@ def _warehouse(
         sink,
         lambda: load_supplements(config, Path()),
     )
+
+
+class _Asked(Warehouse):
+    """A warehouse asked for tables whole, as its query tables ask for theirs."""
+
+    def full_with(self, whole: WholeTables | None) -> list[QuerySpec]:
+        return self._assemble(
+            partial(self._compile_tape, None), None, "create", None, _asked(whole)
+        )
+
+    def window_with(
+        self, window: Window, tables: frozenset[str] | None, whole: WholeTables | None
+    ) -> list[QuerySpec]:
+        return self._assemble(
+            partial(self._compile_tape, window), tables, "replace", None, _asked(whole)
+        )
+
+    def state_with(
+        self, at: int, tables: frozenset[str] | None, whole: WholeTables | None
+    ) -> list[QuerySpec]:
+        return self._assemble(
+            partial(self._compile_state, at), tables, "create", None, _asked(whole)
+        )
+
+
+def _asked(whole: WholeTables | None) -> WholeTables:
+    return WholeTables(frozenset()) if whole is None else whole
 
 
 def _window(start_ns: int, end_ns: int) -> Window:
@@ -191,7 +219,7 @@ def _assert_window_with_whole(
     sink, plain_sink = RecordingNoticeSink(), RecordingNoticeSink()
     whole = WholeTables(wanted)
     with open_emit(emit_dir) as emit:
-        specs = _warehouse(emit, config, sink).window(window, tables, None, whole)
+        specs = _warehouse(emit, config, sink).window_with(window, tables, whole)
         delivered = _rows(emit, specs)
         handed_out = {
             name: query_spec_arrow(emit, spec) for name, spec in whole.specs.items()
@@ -245,7 +273,7 @@ def test_the_whole_table_is_not_the_days_changes(recipe_dir: Path) -> None:
         counts = []
         for bounds in ((0, 0), (2 * DAY + 1, 3 * DAY + 1)):
             whole = WholeTables(frozenset({name}))
-            (spec,) = warehouse.window(_window(*bounds), frozenset({name}), None, whole)
+            (spec,) = warehouse.window_with(_window(*bounds), frozenset({name}), whole)
             tables = [query_spec_arrow(emit, s) for s in (spec, whole.specs[name])]
             assert tables[0].schema == tables[1].schema
             counts.append(tuple(table.num_rows for table in tables))
@@ -259,9 +287,9 @@ def test_a_full_export_and_a_state_hand_out_what_they_deliver(
     """At the tape's end and at a moment, a wanted table is what is delivered, and
     that is what is delivered without the ask."""
     config, names = _recipe_config(), frozenset(_RECIPE_TABLES)
-    asks: list[Callable[[Warehouse, WholeTables | None], list[QuerySpec]]] = [
-        lambda warehouse, whole: warehouse.full(lambda _: None, whole),
-        lambda warehouse, whole: warehouse.state(2 * DAY, None, whole),
+    asks: list[Callable[[_Asked, WholeTables | None], list[QuerySpec]]] = [
+        lambda warehouse, whole: warehouse.full_with(whole),
+        lambda warehouse, whole: warehouse.state_with(2 * DAY, None, whole),
     ]
     for ask in asks:
         whole = WholeTables(names)
@@ -332,11 +360,11 @@ def test_each_tables_own_query_runs_once(
     with open_emit(recipe_dir) as emit:
         warehouse, whole = _warehouse(emit, config), WholeTables(names)
         if moment == "full":
-            specs = warehouse.full(lambda _: None, whole)
+            specs = warehouse.full_with(whole)
         elif moment == "window":
-            specs = warehouse.window(_window(DAY, end + 1), None, None, whole)
+            specs = warehouse.window_with(_window(DAY, end + 1), None, whole)
         else:
-            specs = warehouse.state(end, None, whole)
+            specs = warehouse.state_with(end, None, whole)
         for spec in (*specs, *whole.specs.values(), *whole.specs.values()):
             query_spec_arrow(emit, spec)
     assert own.keys() == names
@@ -382,10 +410,10 @@ def test_a_table_only_wanted_is_not_held_to_delivery(recipe_dir: Path) -> None:
             only = frozenset({name})
             for whole in (None, WholeTables(only)):
                 with pytest.raises(refusal):
-                    _warehouse(emit, case).window(window, only, None, whole)
+                    _warehouse(emit, case).window_with(window, only, whole)
             whole = WholeTables(only)
-            delivered = _warehouse(emit, case).window(
-                window, frozenset({"region_code"}), None, whole
+            delivered = _warehouse(emit, case).window_with(
+                window, frozenset({"region_code"}), whole
             )
             assert [spec.table_name for spec in delivered] == ["region_code"]
             assert query_spec_arrow(emit, whole.specs[name]).num_rows > 0
@@ -396,7 +424,7 @@ def test_a_name_no_table_has_is_no_entry(recipe_dir: Path) -> None:
     whole = WholeTables(frozenset({"nobody"}))
     with open_emit(recipe_dir) as emit:
         warehouse = _warehouse(emit, _recipe_config())
-        assert warehouse.state(DAY, frozenset({"dim_date"}), whole)
+        assert warehouse.state_with(DAY, frozenset({"dim_date"}), whole)
         assert whole.specs == {}
         assert emit._staging.registered == {}
 
@@ -419,9 +447,9 @@ def test_stored_rows_go_with_their_moment(recipe_dir: Path) -> None:
             for ask in ("window", "state"):
                 whole = WholeTables(names)
                 if ask == "window":
-                    specs = warehouse.window(_window(DAY, end), None, None, whole)
+                    specs = warehouse.window_with(_window(DAY, end), None, whole)
                 else:
-                    specs = warehouse.state(end - 1, None, whole)
+                    specs = warehouse.state_with(end - 1, None, whole)
                 _rows(emit, specs)
                 rows = _rows(emit, list(whole.specs.values()))
                 static.append([rows["dim_date"][1], rows["region_code"][1]])
@@ -442,7 +470,7 @@ def test_a_supplement_follows_the_sessions_zone(recipe_dir: Path) -> None:
 
     def stored(emit: Emit) -> pa.Table:
         whole = WholeTables(frozenset({"region_code"}))
-        _warehouse(emit, config).state(DAY, frozenset({"region_code"}), whole)
+        _warehouse(emit, config).state_with(DAY, frozenset({"region_code"}), whole)
         return query_spec_arrow(emit, whole.specs["region_code"])
 
     def open_in(emit: Emit, zone: str) -> None:
@@ -494,9 +522,9 @@ def test_both_writers_write_the_same_from_stored_rows(
             for fmt in ("csv", "duckdb"):
                 # The guarded parts are read once, so each writer has its own compile.
                 specs = (
-                    warehouse.full(lambda _: None, whole)
+                    warehouse.full_with(whole)
                     if moment == "full"
-                    else warehouse.window(window, None, None, whole)
+                    else warehouse.window_with(window, None, whole)
                 )
                 target = out if fmt == "csv" else out / "warehouse.duckdb"
                 write_query_specs(emit, specs, target, fmt)
