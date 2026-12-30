@@ -357,12 +357,13 @@ class QuerySpec:
     `staged` is every staged relation (`reader.staging`) the parts read: the
     truncated tape's relations a horizon compile's parts (or the log's arms)
     read, stamped by every horizon compile (`with_staged_reads`; a window's
-    delta carries both horizons'), and the source event log's arms, set by the
-    source compile; empty for a spec reading no staged relation. Every site
-    that runs a spec's parts registers `staged` on its emit immediately before
-    (`register_spec_staging`, `query_spec_arrow`; idempotent), so a spec held
-    while any number of other asks evict its horizon answers when run: its
-    relations are registered again and rebuilt.
+    delta carries both horizons'), the source event log's arms, set by the
+    source compile, and the rows of a warehouse table stored whole
+    (`WholeTables.store`) or for the range guard; empty for a spec reading no
+    staged relation. Every site that runs a spec's parts registers `staged` on
+    its emit immediately before (`register_spec_staging`, `query_spec_arrow`;
+    idempotent), so a spec held while any number of other asks evict its horizon
+    answers when run: its relations are registered again and rebuilt.
     """
 
     table_name: str
