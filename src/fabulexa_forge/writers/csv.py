@@ -312,14 +312,11 @@ def _offset_text(offset: "_datetime.timedelta") -> str:
 
 
 def _format_interval(value: "pa.MonthDayNano") -> str:
-    """Render an INTERVAL value in the pinned CSV text form.
-
-    Assumes the mode-definitional shape of every INTERVAL this codebase
-    renders (`build_elapsed_expr`'s `interval` branch): a pure microsecond
-    duration with no month/day calendar components.
+    """Render an INTERVAL value without months or days in the pinned CSV text
+    form.
 
     Args:
-        value: The materialized month/day/nanosecond interval.
+        value: The materialized interval; its months and days are 0.
 
     Returns:
         The signed microsecond delta as `[-]H:MM:SS.ffffff` — unbounded
@@ -331,6 +328,26 @@ def _format_interval(value: "pa.MonthDayNano") -> str:
     hours, remainder = divmod(total_seconds, 3600)
     minutes, seconds = divmod(remainder, 60)
     return f"{sign}{hours}:{minutes:02d}:{seconds:02d}.{microseconds:06d}"
+
+
+def _interval_texts(cells: "pa.ChunkedArray") -> list[str | None]:
+    """An INTERVAL column's CSV texts: `_format_interval`'s form, or DuckDB's
+    text (`109 days 09:52:07.299783`) of a value with months or days, which
+    have no fixed number of hours.
+
+    Args:
+        cells: The column.
+
+    Returns:
+        The texts in row order; None for NULL.
+    """
+    values = cells.to_pylist()
+    if not any(value is not None and (value.months or value.days) for value in values):
+        return [None if value is None else _format_interval(value) for value in values]
+    return [
+        text if value is None or value.months or value.days else _format_interval(value)
+        for value, text in zip(values, duckdb_texts(cells), strict=True)
+    ]
 
 
 def _format_decimal(value: "Decimal") -> str:
@@ -362,7 +379,8 @@ def _format_column(column: "pa.Array") -> "Sequence[object]":
     """Convert one Arrow column to the Python values CSV writing renders.
 
     DATE / TIME / TIMESTAMPTZ / INTERVAL / DECIMAL / BLOB format by the
-    pinned per-type text forms (§ Serialization). A nested type (list,
+    pinned per-type text forms (§ Serialization), an INTERVAL with months or
+    days as DuckDB's text of it (`_interval_texts`). A nested type (list,
     struct, map) is DuckDB's text of the whole cell in the session's zone,
     which casts back to the type: no pinned form applies inside it. Every
     other type is its `.as_py()` representation, the DuckDB text of a type
@@ -381,6 +399,8 @@ def _format_column(column: "pa.Array") -> "Sequence[object]":
     cells = pa.chunked_array([column])
     if pa.types.is_nested(column.type):
         return duckdb_texts(cells)
+    if pa.types.is_interval(column.type):
+        return _interval_texts(cells)
     values = column_values_or_text(cells)
     formatter = _formatter(column.type)
     if formatter is None:
@@ -408,8 +428,6 @@ def _formatter(arrow_type: "pa.DataType") -> "Callable[[Any], str] | None":
         return _format_time
     if pa.types.is_timestamp(arrow_type) and arrow_type.tz is not None:
         return _format_timestamptz
-    if pa.types.is_interval(arrow_type):
-        return _format_interval
     if pa.types.is_decimal(arrow_type):
         return _format_decimal
     if pa.types.is_binary(arrow_type):

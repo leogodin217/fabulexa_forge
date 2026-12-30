@@ -221,6 +221,48 @@ def test_write_csv_interval_form_negative(tmp_path: Path) -> None:
     assert _rows(out_dir / "t.csv") == [["iv"], ["-25:00:00.123456"]]
 
 
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        ("109 days 09:52:07.299783", "109 days 09:52:07.299783"),
+        ("-109 days -09:52:07.299783", "-109 days -09:52:07.299783"),
+        ("1 day -00:00:01", "1 day -00:00:01"),
+        ("14 months 3 days", "1 year 2 months 3 days"),
+        ("-1 month 2 hours", "-1 month 02:00:00"),
+        ("33 hours", "33:00:00.000000"),
+        ("0 days", "0:00:00.000000"),
+    ],
+)
+def test_write_csv_interval_keeps_days_and_months(
+    tmp_path: Path, value: str, text: str
+) -> None:
+    """A length with days or months is DuckDB's text, one without keeps the
+    hours form, in one column beside a NULL; each casts back to the value, its
+    months, days and time apart (`=` alone takes 24 hours for a day)."""
+    sql = (
+        f"SELECT * FROM (VALUES (0, INTERVAL '{value}'), (1, NULL),"
+        " (2, INTERVAL '5 hours'), (3, INTERVAL '2 days')) AS t(k, v) ORDER BY k"
+    )
+    with open_emit(build_test_emit(tmp_path)) as emit:
+        write_csv(emit, "t", (sql,), tmp_path)
+
+    assert _rows(tmp_path / "t.csv") == [
+        ["k", "v"],
+        ["0", text],
+        ["1", ""],
+        ["2", "5:00:00.000000"],
+        ["3", "2 days"],
+    ]
+    with duckdb.connect(":memory:") as conn:
+        answer = conn.execute(
+            f"SELECT CAST(CAST(? AS INTERVAL) AS VARCHAR),"
+            f" CAST(INTERVAL '{value}' AS VARCHAR)",
+            [text],
+        ).fetchone()
+    assert answer is not None
+    assert answer[0] == answer[1]
+
+
 def test_write_csv_new_types_null_renders_empty_field(tmp_path: Path) -> None:
     """NULL DATE / TIME / TIMESTAMPTZ / INTERVAL render as today's empty
     NULL field, exactly like every other type's NULL."""

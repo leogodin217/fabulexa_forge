@@ -182,7 +182,7 @@ never by shared import (§ Rationale).
 | date | `YYYY-MM-DD` |
 | time | `HH:MM:SS.ffffff` at microsecond precision — the writers' pinned CSV text form |
 | timestamptz | the absolute instant normalized to UTC, `YYYY-MM-DD HH:MM:SS.ffffff+00:00` at microsecond precision — equality is instant equality, so the representation zone either side stored or displayed is irrelevant |
-| interval | the signed microsecond delta as `[-]H:MM:SS.ffffff` — unbounded hours, fixed six-digit µs field, no calendar components (the writers' pinned CSV text form) |
+| interval | the signed microsecond delta as `[-]H:MM:SS.ffffff` — unbounded hours, fixed six-digit µs field, no calendar components (the writers' CSV text form of a length without days or months) |
 | decimal | the exact decimal value, scale-normalized — trailing fractional zeros strip — so equal values at different declared scales encode identically |
 | blob | lowercase hex of the bytes |
 
@@ -191,8 +191,9 @@ A temporal value Python's types do not reach (`infinity`, a year outside 1 to 99
 digits below the microsecond cut.
 
 The interval family carries a storage rule: DuckDB stores an `INTERVAL` as a
-(months, days, microseconds) triple, and only forge's own renders are
-guaranteed pure-µs values — an actual side may carry calendar components. The
+(months, days, microseconds) triple, and only forge's own `elapsed` columns are
+guaranteed pure-µs values — any other may carry calendar components, on either
+side. The
 canonical encoding folds a nonzero days field into the delta at exactly
 24 hours per day, the shape Postgres-lineage timestamp subtraction produces
 (`1 day 02:00:00` for a 26-hour gap), so a correct duration compares equal
@@ -219,8 +220,9 @@ family reference type, and the cast authority is pinned — DuckDB's `TRY_CAST`
 in the (zone-pinned) compare session for every family except three with
 bespoke parses: blob (a hex-decode), interval (a parse of the pinned
 `[-]H:MM:SS.ffffff` writer form — sign, unbounded hours, fixed six-digit µs
-field — tried first, then `TRY_CAST` for other interval vocabularies, whose
-result the calendar-component rule above encodes), and decimal (an exact
+field — tried first, then `TRY_CAST` for DuckDB's text, which the writer gives a
+length with days or months, and other interval vocabularies; the
+calendar-component rule above encodes the result), and decimal (an exact
 Python-side `decimal.Decimal` parse — the family admits any precision/scale,
 and no single DuckDB reference type carries that: a bare `DECIMAL` is
 `DECIMAL(18, 3)` and would silently round or overflow; non-finite text such
