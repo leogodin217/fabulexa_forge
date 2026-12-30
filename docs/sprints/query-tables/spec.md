@@ -8,7 +8,7 @@
 | Step | What | Needs | State | Commit |
 |---|---|---|---|---|
 | 1 | One place turns a compiled table into its report | – | done | e9998060 |
-| 2 | One place puts a warehouse together | 1 | building | |
+| 2 | One place puts a warehouse together | 1 | done | 3e347a9f |
 | 3 | CSV: empty texts, and lengths with days | – | done | 1725bb62 |
 | 4 | The config takes query tables and refuses what their text shows | – | done | 24da0c47 |
 | 5 | README and manifest can describe a query table | 1 | done | b155c9e0 |
