@@ -190,12 +190,11 @@ have; a `key`, `descriptions` or `references` entry naming a column or a target 
 - A link has values with no row in its target, `NULL` aside. The count decides, whatever the
   target is: a link that holds only for some values is not declared. In a range a link is marked
   `partial` as every reference is today.
-- A link leads to a column whose values name one row of the target, or one thing in a table with
-  history: a target value that stands in several rows is refused, the versions of one thing
-  aside (on a corrupted bundle a notice). In a table with history one thing is the declared key
-  without its `valid_from` column. Every value of the whole target column counts, linked or not;
-  a missing one does not. The README marks a link into a table with history "(one row per
-  version)", as for a declared table.
+
+A link may lead to a column that is not unique (owner): a join may well be meant to find several
+rows. Forge neither refuses nor counts it, and README and manifest say nothing that would be
+untrue of such a target: they do not call it a key. A link into a table with history is marked
+"(one row per version)", as for a declared table.
 
 A full export that passes does not prove every portion. A share cast to `DECIMAL` fails on the
 first day that divides by zero (retail: "checkouts that bought, per month", from 5 March on, at

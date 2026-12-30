@@ -13,15 +13,16 @@
 | 4 | The config takes query tables and refuses what their text shows | – | done | 24da0c47 |
 | 5 | README and manifest can describe a query table | 1 | done | b155c9e0 |
 | 6 | The compile hands out whole tables beside what it delivers | 2 | building | |
-| 7 | Query tables in an export: whole, in portions, as a range | 3, 4, 5, 6 | open | |
+| 7 | Query tables in an export: whole, in portions, as a range | 3, 4, 5, 6, 12 | open | |
 | 8 | Query tables in playback | 7 | open | |
 | 9 | Query tables on a corrupted bundle | 8 | open | |
 | 10 | `CLAUDE.md`, the author documentation, the lists of features | 7, 11 | open | |
 | 11 | A supplement's CSV file is read by the same rule | 3 | done | 882aefe8 |
+| 12 | The README says of a link only what is true of every link | 5 | building | |
 
 **Side by side:** first 1, 3 and 4; then 2 and 5; then 6; then 7; then 8 followed by 9, with 10 beside them. No two that run together change the same source or test file. Of the documents, `dimensional.md` is changed by 2 and 3 and `incremental.md` by 2 and 4, in passages far apart. Each gets a worktree `~/projects/worktrees/warehouse-queries-step-<n>` and `uv sync`. Nothing is generated again after a merge.
 
-**Step 11** came from the owner during the build; it runs beside 2 and 5.
+**Steps 11 and 12** came from the owner during the build; 11 runs beside 2 and 5, 12 beside 6.
 
 **Between 4 and 9** the branch is halfway: the config takes a query table that the export (until 7) or playback (until 8) leaves out, and a corrupted bundle gets the refusals of a clean one (until 9). The branch lands whole, so nobody meets this. No step adds a temporary refusal for it.
 
@@ -46,7 +47,7 @@ Found while building and reviewing.
 11. **The first part of `WITH RECURSIVE t` reads the finished `t`**, only the repeated part reads itself; `USING KEY`, bare `current_schema`, `current_setting()`, `$1` and `PIVOT … IN` a type are refused as well. (Step 4)
 12. **Two finished tables whose names differ only in case**: a query that reads one is refused as ambiguous. (Step 4)
 13. **A link to `dim_date.date_key` stopped README and manifest**, because forge's text for such a key looks up a source column that a query table has not. (Step 5)
-14. **A link could lead to a column that is no key**, and the README would call it one. It leads to a column whose values name one row of the target, or one thing in a table with history. In such a table one thing is the declared `key` without its `valid_from` column; every value of the whole target column counts, linked or not. More than one is refused, on a corrupted bundle a notice. The rule is in the design with step 5. (Steps 7, 9)
+14. **A link may lead to a column that is no key, but the README calls every such column one.** The link is allowed and nothing is counted (the owner, 30 December; a rule of the coordinator that refused it is withdrawn). The text is put right. (Step 12)
 
 ## For every step
 
@@ -226,7 +227,7 @@ These hold today; look for the test of each and add the one that is missing.
 - Rows that leave: "carts left open in the last 7 days" ended with 272 rows on retail in the design's run, and with 5,377 by difference and key. The small world has such a query as well.
 - **Left untried so far: a CSV drip of something other than retail.** The marketplace of ride-sharing, 31 daily portions as CSV with two query tables: the newest folder equals the full export.
 - **Left untried so far: the link check.** A link that holds; one value without a row is refused and counted; a missing value is none; a supplement whose rows name customers who arrive later is refused in the first portion and passes in the full export.
-- **A link to a column that is no key** ("What the design missed", 14): `region: dim_customer.region` is refused with the number of values that stand for several rows; `day: dim_date.date` holds, and so does `customer_id` of a table with several versions of each customer. Would catch: a join that counts twice because the README called the column a key.
+- A link to a column that is not unique, `region: dim_customer.region`, passes without a word. Would catch: a refusal of a join that is meant to find several rows.
 - The key: repeated values are refused with their number; `keys` stays empty, so the DuckDB file gets no `PRIMARY KEY`.
 - The order of the rows: the author's where the query ends in one, else by key. A top 10 stands in its own order. Two exports give the same bytes in CSV.
 - An entry in `key`, `descriptions` or `references` that names a column, a table or a target column that does not exist: refused before a query runs. Would catch: a mistyped link that is counted as broken.
@@ -278,7 +279,7 @@ These hold today; look for the test of each and add the one that is missing.
 
 **Afterwards** the queries read the damaged tables, and an export fails only where it fails today. The design's "On a corrupted bundle".
 
-**New:** notices, with codes: a repeated key, a broken link, a link to a column that is no key, a table left out. Used by the CLI and by playback's caller.
+**New:** notices, with codes: a repeated key, a broken link, a table left out. Used by the CLI and by playback's caller.
 
 **Cases**
 - Retail, corrupted with its own config: `fact_session` shows 48,782 product views, 48,689 on the clean bundle.
@@ -325,6 +326,23 @@ These hold today; look for the test of each and add the one that is missing.
 **Moves** nothing: two files ship, `docs/examples/saas-billing/custom_tier.csv` (28 rows with fields left empty, none quoted) and `examples/recipes/supplement-tables/region_code.csv` (no empty field), counted on 30 December. The builder counts again, the member of the published pack included if a copy lies on this machine, and exports both before and after.
 **Files:** where a supplement's file is read, its tests, `docs/architecture/supplements.md` (103, 345-347 and what else says that a file cannot carry an empty text), `docs/migrations/csv-empty-texts-and-lengths.md` (45), `docs/recipes/README.md` or the export-config skill where an author reads how to write a supplement. If step 2 or 5 changes one of these files as well, say so before the merge.
 **Tests:** the supplement tests under `tests/config` and `tests/exporters`, `tests/recipes`; then `outputs.py` with `saas-billing`.
+
+## Step 12. The README says of a link only what is true of every link
+
+**Afterwards** an author may link to any column of a finished table, unique or not, and no sentence of README or manifest calls the target a key where it may not be one. The page's last decision (the owner, 30 December), the design's "From the rows".
+
+**New:** nothing with a name of its own; something goes. Step 5 built a sentence of the calendar's paragraph that looks at which column a link names (`_calendar_paragraph` in `reading_guide.py`): "names one day" is untrue as well, of `month: dim_date.month`.
+
+**How:** simple. One condition for the whole README, whether a query table declares a link, and then sentences that hold for any target; or none, if a sentence can be found that is as good for today's exports. No look at the data, none at which column is a key.
+
+**Cases** (on hand-built reports)
+- `region: dim_customer.region`, `month: dim_date.month`, `day: dim_date.date`, `customer_id` of a table with history, and a link to a real key: every sentence is true of each, read from the top of the README down to the column's own line. Would catch: a learner who is told that `region` is the key of the customers.
+- "(one row per version)" stays.
+- The manifest: look whether anything there says key of a link's target.
+- An export without a query table, and one whose query tables have no link: the README as before.
+
+**Moves** nothing. **Files:** `exporters/companion/reading_guide.py`, `readme.py` if needed, `tests/exporters/companion/`, `docs/architecture/companion-artifacts.md` (310-312).
+**Tests:** those of step 5.
 
 ---
 
