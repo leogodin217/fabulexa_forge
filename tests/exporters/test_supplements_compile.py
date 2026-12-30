@@ -221,6 +221,30 @@ def test_bad_cell_raises_supplement_value_invalid(tmp_path: "Path") -> None:
     assert "not-a-number" in message
 
 
+@pytest.mark.parametrize("sql_type", ["BIGINT", "DECIMAL(5,2)", "DATE", "BOOLEAN"])
+@pytest.mark.parametrize(
+    ("file", "hint"),
+    [
+        ("widgets.csv", 'a missing value is written as nothing, not as ""'),
+        (None, "a missing value is written as null"),
+    ],
+)
+def test_empty_text_in_a_column_that_is_no_text_is_refused(
+    tmp_path: "Path", sql_type: str, file: str | None, hint: str
+) -> None:
+    """An empty text is no number and no date: it is refused like any other
+    text, with how the source at hand writes a missing value."""
+    decl = _decl("widgets", {"n": sql_type}, file=file)
+    resolved = (_resolved(decl, ((None,), ("",))),)
+    with open_emit(build_test_emit(tmp_path)) as emit:
+        with pytest.raises(SupplementValueInvalid) as exc_info:
+            compile_supplement_specs(emit, resolved, None, "create")
+
+    message = str(exc_info.value)
+    assert "supplement 'widgets': column 'n', data row 2: value ''" in message
+    assert message.endswith(hint)
+
+
 def test_first_bad_cell_by_column_then_row_order(tmp_path: "Path") -> None:
     """Among several bad cells, the reported one is the first in
     column-then-row declared order — column a's own first bad row (2), even
