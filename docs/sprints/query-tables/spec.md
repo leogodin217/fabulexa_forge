@@ -43,11 +43,11 @@ Found while building and reviewing.
 
 ## For every step
 
-**Has anything moved?** [`outputs.py`](outputs.py) runs every example config with the checkout it is started in: full export, three portions and a range, as CSV and as DuckDB, and playback at three moments. What `main` gives lies ready in `~/.claude/handoffs/warehouse-queries/main-outputs/` (`outputs.tsv`, and `cost.tsv` with seconds and peak memory). It was made on 2026-12-30: 134 runs, 3,978 outputs, 10 minutes, 2.1 GB of exports. Two runs give the same list (tried on two examples). Four lines read `drained`: the bundle of parent-child has only one portion.
+**Has anything moved?** [`outputs.py`](outputs.py) runs every example config with the checkout it is started in: full export, three portions and a range, as CSV and as DuckDB, and playback at three moments. What `main` gives lies ready in `~/.claude/handoffs/warehouse-queries/main-outputs-2/outputs.tsv`. It was made on 2026-12-30: 134 runs, 3,978 outputs, 10 minutes, 2.1 GB of exports. Two runs give the same list (tried on two examples). A drip's stored fingerprint is left out of it: it covers the whole config, so step 4's new key changes every one. Four lines read `drained`: the bundle of parent-child has only one portion.
 
 ```bash
 ~/.claude/handoffs/warehouse-queries/outputs-there <a new file>
-diff ~/.claude/handoffs/warehouse-queries/main-outputs/outputs.tsv <the new file>
+diff ~/.claude/handoffs/warehouse-queries/main-outputs-2/outputs.tsv <the new file>
 ```
 
 With `retail ride-sharing-marketplace` behind the file, it runs those two alone. "Nothing moves" below means that this `diff` is empty for all examples; in steps 2, 3, 6 and 7 the builder runs all of them, elsewhere the two are enough. The bundles are read, never written.
