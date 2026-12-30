@@ -55,14 +55,14 @@ With `retail ride-sharing-marketplace` behind the file, it runs those two alone.
 The recipes, the other shipped configs, are run by `tests/recipes`. No dataset pack changes.
 
 **Where things run** (the owner, 30 December: this PC stays quiet). Two commands in `~/.claude/handoffs/warehouse-queries/`; their first lines say how they work.
-- **On the second PC:** every test command that a step names, every run over examples, `make check`, and anything else that takes about a minute or more or uses parallel workers. `there uv run pytest -n 6 -q …` runs at the *commit* of the folder it is called in, so commit first; a work-in-progress commit will do, tidied before the hand-in. Runs wait their turn by themselves; the gate is not needed.
+- **On the second PC:** every test command that a step names, every run over examples, `make check`, and anything else that takes about a minute or more or uses parallel workers. `there uv run pytest -n 6 -q …` runs at the *commit* of the folder it is called in, so commit first; a work-in-progress commit will do, tidied before the hand-in. Three runs go side by side there, further ones wait by themselves; only `make check` is one at a time. The gate is not needed.
 - **Here:** only what takes less than about a minute, without `-n`: single tests, a small trial.
 - **A reviewer commits nothing.** Its own cases run here if they are small, else as text: `there uv run python -c "$(cat case.py)"`. The bundles are in `~/forge-examples` there.
 - **Exit codes:** 75, it did not start; 74, it still runs (`~/.claude/skills/control/factory remote wait <id>`); 76, it was lost, run it again. None is a test result. After a 75 no heavy run is made here instead: hold it back and tell the coordinator.
 
 The whole suite runs once, at the very end. "Heavy" beside a step's tests means that they take long.
 
-**Measuring** (7 and 8): against `main` (d92e1f0c), both sides in one call of `there`, one after the other: files written there do not come back, and times of two machines are never compared, `cost.tsv` included. More than half again in time or memory is mended before the step ends.
+**Measuring** (7 and 8): against `main` (d92e1f0c), both sides in one call of `there --exclusive <command>`, one after the other, so that nothing else runs beside them: files written there do not come back, and times of two machines are never compared, `cost.tsv` included. More than half again in time or memory is mended before the step ends.
 
 ---
 
