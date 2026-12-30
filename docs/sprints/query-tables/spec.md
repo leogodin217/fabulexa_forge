@@ -7,11 +7,11 @@
 
 | Step | What | Needs | State | Commit |
 |---|---|---|---|---|
-| 1 | One place turns a compiled table into its report | – | open | |
-| 2 | One place puts a warehouse together | 1 | open | |
+| 1 | One place turns a compiled table into its report | – | done | e9998060 |
+| 2 | One place puts a warehouse together | 1 | building | |
 | 3 | CSV: empty texts, and lengths with days | – | done | 1725bb62 |
 | 4 | The config takes query tables and refuses what their text shows | – | open | |
-| 5 | README and manifest can describe a query table | 1 | open | |
+| 5 | README and manifest can describe a query table | 1 | building | |
 | 6 | The compile hands out whole tables beside what it delivers | 2 | open | |
 | 7 | Query tables in an export: whole, in portions, as a range | 3, 4, 5, 6 | open | |
 | 8 | Query tables in playback | 7 | open | |
