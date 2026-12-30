@@ -50,7 +50,7 @@ from fabulexa_forge.exporters.output_target import (
 )
 from fabulexa_forge.exporters.query_spec import (
     ExportReport,
-    TableReport,
+    build_table_report,
     declare_keys_active,
     keys_not_declarable_csv_notice,
     register_spec_staging,
@@ -279,30 +279,23 @@ def mark_range_partials(report: ExportReport) -> ExportReport:
 def _build_windowed_report(
     specs: "list[QuerySpec]",
     written: "Mapping[str, WrittenRelation]",
+    fmt: Literal["csv", "duckdb"],
     *,
-    include_keys: bool,
     is_range: bool,
 ) -> WindowedExport:
     """Assemble a windowed invocation's `WindowedExport` from its written relations.
 
     `written` is keyed by each spec's `table_name` (the writers' own dict
-    shape), which is also the author-facing output name. The report's
-    `row_count` is always None — a windowed row count is never a manifest
-    fact — while `row_counts` carries the writer's
-    real `WrittenRelation.row_count` for CLI presentation. `keys` follows
-    the CSV/DuckDB constraint-surface split `write_query_specs` uses for
-    full exports: DuckDB carries the spec's declared keys, CSV always None.
-    `shape`, `write_mode`, `upsert_key`, `provenance`, `kind_values`,
-    `author_descriptions`, `author_table_description`, `supplement`,
-    `calendar`, `references`, `window_bounds`, `computed_docs` and
-    `counted_instants` are forwarded from each spec verbatim, but for a range's
-    `references`, whose entries into a table delivered in part are marked
+    shape), which is also the author-facing output name. Each table's report
+    is `build_table_report`'s, without a row count; `row_counts` carries the
+    writer's real `WrittenRelation.row_count` for CLI presentation. A range's
+    `references` into a table delivered in part are marked
     (`mark_range_partials`).
 
     Args:
         specs: The compiled windowed QuerySpecs, in plan iteration order.
         written: table_name -> its written relation.
-        include_keys: True for a DuckDB target, False for CSV.
+        fmt: The output format.
         is_range: True for a --from/--to range, False for --next.
 
     Returns:
@@ -311,26 +304,7 @@ def _build_windowed_report(
     """
     report = ExportReport(
         tables=tuple(
-            TableReport(
-                name=spec.table_name,
-                columns=written[spec.table_name].columns,
-                row_count=None,
-                keys=spec.keys if include_keys else None,
-                shape=spec.shape,
-                write_mode=spec.write_mode,
-                upsert_key=spec.upsert_key,
-                provenance=spec.provenance,
-                kind_values=spec.kind_values,
-                author_descriptions=spec.author_descriptions,
-                author_table_description=spec.author_table_description,
-                supplement=spec.supplement,
-                calendar=spec.calendar,
-                references=spec.references,
-                window_bounds=spec.window_bounds,
-                computed_docs=spec.computed_docs,
-                counted_instants=spec.counted_instants,
-                counted_changes=spec.counted_changes,
-            )
+            build_table_report(spec, written[spec.table_name], fmt, windowed=True)
             for spec in specs
         )
     )
@@ -603,7 +577,7 @@ def export_window(
                 emit, all_specs, out, window, fingerprint
             )
             windowed_export = _build_windowed_report(
-                all_specs, written_relations, include_keys=True, is_range=is_range
+                all_specs, written_relations, fmt, is_range=is_range
             )
             if is_range:
                 _write_windowed_artifacts(
@@ -645,7 +619,7 @@ def export_window(
             [(f"files in the directory {out}", partial(shutil.rmtree, out))]
         ):
             windowed_export = _build_windowed_report(
-                all_specs, written, include_keys=False, is_range=True
+                all_specs, written, fmt, is_range=True
             )
             _write_windowed_artifacts(
                 emit, config, fmt, anchor, windowed_export.report, overlay, out, window
@@ -676,9 +650,7 @@ def export_window(
             f"failed to rename staging dir {staging_dir} to {drop_dir}: {exc}"
         ) from exc
 
-    return _build_windowed_report(
-        all_specs, written, include_keys=False, is_range=False
-    )
+    return _build_windowed_report(all_specs, written, fmt, is_range=False)
 
 
 def _write_csv_specs(

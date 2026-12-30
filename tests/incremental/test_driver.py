@@ -2191,8 +2191,7 @@ def test_windowed_report_forwards_dimensional_provenance_verbatim(
     tmp_path: Path,
 ) -> None:
     """A windowed drip's `TableReport` carries the compiled spec's
-    `provenance` map unchanged (`_build_windowed_report` forwards, never
-    re-derives)."""
+    `provenance` map unchanged (forwarded, never re-derived)."""
     emit_dir = _build_emit(tmp_path)
     config = _simple_config()
     out = tmp_path / "wh.duckdb"

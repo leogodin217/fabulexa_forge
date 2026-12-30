@@ -20,7 +20,7 @@ from _support.sidecar_builder import (
     write_emit,
 )
 from _support.spanning import write_spanning
-from _support.table_shapes import bare_shape
+from _support.table_reports import plain_table_report
 
 from exporters.companion._fixtures import (
     titled_config,
@@ -76,25 +76,12 @@ _CALENDAR_KEY_JSON = {
 def _dim_date_table_report(*, row_count: int | None = 14610) -> TableReport:
     """The generated calendar's own `TableReport`, over the pinned columns
     and a declared range."""
-    return TableReport(
-        name=DATE_DIMENSION_TABLE_NAME,
-        columns=DATE_DIMENSION_COLUMNS,
+    return replace(
+        plain_table_report(
+            DATE_DIMENSION_TABLE_NAME, DATE_DIMENSION_COLUMNS, "calendar"
+        ),
         row_count=row_count,
-        keys=None,
-        write_mode="create",
-        shape=bare_shape("calendar"),
-        upsert_key=None,
-        provenance={},
-        kind_values={},
-        author_descriptions={},
-        author_table_description=None,
-        supplement=None,
         calendar=CalendarSource(from_=_CALENDAR_FROM, to=_CALENDAR_TO),
-        references={},
-        window_bounds={},
-        computed_docs={},
-        counted_instants={},
-        counted_changes=(),
     )
 
 
@@ -104,18 +91,16 @@ def _fk_and_date_ref_table_report(
     """One dimensional table carrying a plain carried column, an instant-shape
     `date_ref` column (sourced from `created_sim_time`), and an `fk` column
     (`doctor_fk` -> `dim_doctor`)."""
-    return TableReport(
-        name="dim_patient",
-        columns=(
-            ("full_name", "VARCHAR"),
-            ("event_date_key", "INTEGER"),
-            ("doctor_fk", "VARCHAR"),
+    return replace(
+        plain_table_report(
+            "dim_patient",
+            (
+                ("full_name", "VARCHAR"),
+                ("event_date_key", "INTEGER"),
+                ("doctor_fk", "VARCHAR"),
+            ),
+            "dimension",
         ),
-        row_count=1,
-        keys=None,
-        write_mode="create",
-        shape=bare_shape("dimension"),
-        upsert_key=None,
         provenance={
             "full_name": ColumnProvenance(_DATE_REF_SOURCE_TABLE, "prop__full_name"),
             "event_date_key": ColumnProvenance(
@@ -123,70 +108,30 @@ def _fk_and_date_ref_table_report(
             ),
             "doctor_fk": ColumnProvenance(_DATE_REF_SOURCE_TABLE, "prop__team_id"),
         },
-        kind_values={},
         author_descriptions=author_descriptions or {},
-        author_table_description=None,
-        supplement=None,
-        calendar=None,
         references={
             "event_date_key": (_CALENDAR_KEY,),
             "doctor_fk": (ColumnReference("dim_doctor", "doctor_id", None, False),),
         },
-        window_bounds={},
-        computed_docs={},
-        counted_instants={},
-        counted_changes=(),
     )
 
 
 def _dim_doctor_table_report() -> TableReport:
     """The dimension `_fk_and_date_ref_table_report`'s `doctor_fk` points at."""
-    return TableReport(
-        name="dim_doctor",
-        columns=(("doctor_id", "VARCHAR"),),
-        row_count=1,
-        keys=None,
-        write_mode="create",
-        shape=bare_shape("dimension"),
-        upsert_key=None,
-        provenance={},
-        kind_values={},
-        author_descriptions={},
-        author_table_description=None,
-        supplement=None,
-        calendar=None,
-        references={},
-        window_bounds={},
-        computed_docs={},
-        counted_instants={},
-        counted_changes=(),
-    )
+    return plain_table_report("dim_doctor", (("doctor_id", "VARCHAR"),), "dimension")
 
 
 def _parse_shape_date_ref_table_report() -> TableReport:
     """One table with a parse-shape `date_ref` column sourced from a
     `prop__` string column."""
-    return TableReport(
-        name="dim_patient",
-        columns=(("birth_date_key", "INTEGER"),),
-        row_count=1,
-        keys=None,
-        write_mode="create",
-        shape=bare_shape("dimension"),
-        upsert_key=None,
+    return replace(
+        plain_table_report(
+            "dim_patient", (("birth_date_key", "INTEGER"),), "dimension"
+        ),
         provenance={
             "birth_date_key": ColumnProvenance(_DATE_REF_SOURCE_TABLE, "prop__dob")
         },
-        kind_values={},
-        author_descriptions={},
-        author_table_description=None,
-        supplement=None,
-        calendar=None,
         references={"birth_date_key": (_CALENDAR_KEY,)},
-        window_bounds={},
-        computed_docs={},
-        counted_instants={},
-        counted_changes=(),
     )
 
 
@@ -199,25 +144,13 @@ def _bound_shape_date_ref_table_report(
     carries no provenance entry (it reads no base column) and a
     `window_bounds` entry naming `bound`."""
     column_name = f"{bound}_key"
-    return TableReport(
-        name="dim_patient_scd",
-        columns=((column_name, "INTEGER"),),
-        row_count=1,
-        keys=None,
-        write_mode="create",
-        shape=bare_shape("dimension_history"),
-        upsert_key=None,
-        provenance={},
-        kind_values={},
+    return replace(
+        plain_table_report(
+            "dim_patient_scd", ((column_name, "INTEGER"),), "dimension_history"
+        ),
         author_descriptions=author_descriptions or {},
-        author_table_description=None,
-        supplement=None,
-        calendar=None,
         references={column_name: (_CALENDAR_KEY,)},
         window_bounds={column_name: bound},
-        computed_docs={},
-        counted_instants={},
-        counted_changes=(),
     )
 
 
