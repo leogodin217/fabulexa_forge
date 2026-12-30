@@ -65,6 +65,56 @@ _RULES = [
         "SELECT age(TIMESTAMP '2024-01-01', ts) AS r FROM fact_action",
     ),
     (
+        "SELECT ts.age() AS r FROM fact_action",
+        "age(later, x)",
+        "SELECT ts.age(started) AS r FROM fact_action",
+    ),
+    (
+        "SELECT fact_action.ts.age() AS r FROM fact_action",
+        "age(later, x)",
+        "SELECT main.age(ts, started) AS r FROM fact_action",
+    ),
+    (
+        "SELECT main.age(ts) AS r FROM fact_action",
+        "age(later, x)",
+        "SELECT ts.year() AS r FROM fact_action",
+    ),
+    (
+        "SELECT a.first() AS r FROM fact_action",
+        "first()",
+        "SELECT a.max() AS r FROM fact_action",
+    ),
+    (
+        "SELECT a FROM fact_action ORDER BY NULL LIMIT 5",
+        "names a column",
+        "SELECT a FROM fact_action ORDER BY 1 LIMIT 5",
+    ),
+    (
+        "SELECT a FROM fact_action ORDER BY 1 + 0 LIMIT 5",
+        "names a column",
+        "SELECT a FROM fact_action ORDER BY ALL LIMIT 5",
+    ),
+    (
+        "SELECT DISTINCT ON (a) a, b FROM fact_action ORDER BY 'a'",
+        "names a column",
+        "SELECT DISTINCT ON (a) a, b FROM fact_action ORDER BY 1, 2",
+    ),
+    (
+        "SELECT a FROM fact_action UNION SELECT a FROM dim_date ORDER BY NULL LIMIT 1",
+        "names a column",
+        "SELECT a FROM fact_action UNION SELECT a FROM dim_date ORDER BY 1 LIMIT 1",
+    ),
+    (
+        "SELECT * FROM (SELECT a FROM fact_action LIMIT 1) WHERE EXISTS (FROM dim_date)",
+        "LIMIT",
+        "SELECT a FROM fact_action WHERE NOT EXISTS (SELECT 1 FROM dim_date LIMIT 1)",
+    ),
+    (
+        "SELECT a FROM fact_action WHERE EXISTS (FROM dim_date LIMIT (FROM history))",
+        "'history'",
+        "SELECT a FROM fact_action WHERE EXISTS (FROM dim_date LIMIT 1)",
+    ),
+    (
         "SELECT * FROM fact_action USING SAMPLE 10",
         "sample",
         "SELECT * FROM fact_action",
@@ -314,6 +364,30 @@ def test_a_window_function_by_position_needs_an_order(call: str) -> None:
     _read(f"SELECT {call} OVER (PARTITION BY b ORDER BY a) FROM fact_action")
 
 
+@pytest.mark.parametrize("order", ["1", "NULL", "'a'", "1 + 1", "(SELECT NULL)"])
+@pytest.mark.parametrize(
+    "call",
+    [
+        "row_number() OVER (ORDER BY {})",
+        "lag(a) OVER (PARTITION BY b ORDER BY {})",
+        "first(a) OVER (ORDER BY {})",
+        "list(a ORDER BY {}) OVER ()",
+        "sum(a) OVER (ORDER BY {} ROWS 2 PRECEDING)",
+        "first(a ORDER BY {})",
+        "list(a ORDER BY {})",
+        "string_agg(a, ',' ORDER BY {})",
+    ],
+)
+def test_an_order_that_names_no_column_is_no_order(call: str, order: str) -> None:
+    """An author reads `ORDER BY 1` as the first column; inside a call it is the
+    number, the same for every row. Would catch a numbering that follows the rows
+    as they come."""
+    refusal = _refusal(f"SELECT {call.format(order)} AS r FROM fact_action")
+    assert "here it is the number 1" in refusal
+    _read(f"SELECT {call.format(order + ', b')} AS r FROM fact_action")
+    _read(f"SELECT {call.format('b % 7')} AS r FROM fact_action")
+
+
 # ---------------------------------------------------------------------------
 # The lists of functions, held against the DuckDB that runs
 # ---------------------------------------------------------------------------
@@ -540,6 +614,8 @@ def test_a_with_name_hides_a_finished_table_where_duckdb_says_so(
         ("SELECT a FROM fact_action", False),
         ("SELECT a FROM fact_action ORDER BY a", True),
         ("SELECT a FROM fact_action ORDER BY ALL", True),
+        ("SELECT a FROM fact_action ORDER BY 1", True),
+        ("SELECT a FROM fact_action ORDER BY NULL", False),
         ("(SELECT a FROM fact_action ORDER BY a)", True),
         ("WITH x AS (FROM fact_action ORDER BY a) FROM x", False),
         ("WITH x AS (FROM fact_action) FROM x ORDER BY a", True),
@@ -588,6 +664,34 @@ def test_a_name_that_is_no_table_is_answered_with_those_that_are() -> None:
         "reads 'fact_actions'; a query reads the finished tables of this export by"
         " name: fact_action, dim_customer, dim_date"
     )
+
+
+@pytest.mark.parametrize("read", ["fact", "Fact", "FACT"])
+def test_a_name_that_several_tables_share_but_for_case_is_refused(read: str) -> None:
+    """Would catch a query that silently reads the later of two tables. A query
+    that names neither is not concerned."""
+    finished = ["fact", "Fact", "dim"]
+    with pytest.raises(ValueError, match="could be any of 'fact', 'Fact'"):
+        read_query(f"SELECT * FROM {read}", finished)
+    assert read_query("SELECT * FROM Dim", finished).reads == ("dim",)
+    own = "WITH fact AS (FROM dim) SELECT * FROM fact"
+    assert read_query(own, finished).reads == ("dim",)
+
+
+@pytest.mark.parametrize("times", [450, 1_500])
+@pytest.mark.parametrize(
+    ("piece", "between"), [("SELECT 1 AS a", " UNION ALL "), ("'a'", " || ")]
+)
+def test_a_text_nested_too_deeply_is_refused_in_words(
+    times: int, piece: str, between: str
+) -> None:
+    """Python's limit and, further on, DuckDB's own end in the same refusal, not in
+    a traceback or in a DuckDB setting that the author cannot change."""
+    text = between.join([piece] * times)
+    refusal = _refusal(text if piece.startswith("SELECT") else f"SELECT {text}")
+    assert refusal.startswith("the query is nested too deeply to be read")
+    rows = ", ".join(["(1)"] * times)
+    _read(f"SELECT * FROM (VALUES {rows}) v(a)")
 
 
 # ---------------------------------------------------------------------------

@@ -38,15 +38,10 @@ _BARE_WORDS = {
     "current_catalog": "the open database",
     "current_schema": "the open database",
 }
-#: Functions, by name and number of arguments, that read the clock or the machine
-#: though DuckDB marks them as always giving the same. `age(x)` is one more, with a
-#: message of its own.
+#: Functions that read the clock or the machine though DuckDB marks them as always
+#: giving the same. `age(x)`, of one argument, is one more (`_check_function`).
 _UNMARKED_CHANGING = frozenset(
-    {
-        ("current_localtime", 0),
-        ("current_localtimestamp", 0),
-        ("current_setting", 1),
-    }
+    {"current_localtime", "current_localtimestamp", "current_setting"}
 )
 #: Aggregates whose answer is decided by which row comes first, unless they are
 #: told an order.
@@ -90,6 +85,11 @@ _ROW_FUNCTIONS = frozenset(
         "json_tree",
     }
 )
+#: Each `UNION ALL` or `||` in a row lies one level deeper in the tree.
+_TOO_DEEP = (
+    "the query is nested too deeply to be read, as by several hundred UNION ALL or ||"
+    " in a row; write fixed rows as VALUES, or split it into several query tables"
+)
 _QUERY_NODES = frozenset(
     {"SELECT_NODE", "SET_OPERATION_NODE", "RECURSIVE_CTE_NODE", "CTE_NODE"}
 )
@@ -127,13 +127,18 @@ def read_query(text: str, finished: Iterable[str]) -> QueryText:
             finished tables, or would give another answer another time. The message
             is worded to follow "query table '<name>': ".
     """
-    tree = _syntax_tree(text)
-    reading = _Reading({name.lower(): name for name in finished})
-    reading.visit(tree, frozenset())
+    spellings: dict[str, list[str]] = {}
+    for name in finished:
+        spellings.setdefault(name.lower(), []).append(name)
+    reading = _Reading(spellings)
+    try:
+        tree = _syntax_tree(text)
+        reading.visit(tree, frozenset())
+        ordered = _is_ordered(_without_materialized(tree))
+    except RecursionError:
+        raise ValueError(_TOO_DEEP) from None
     return QueryText(
-        reads=tuple(reading.reads),
-        ordered=_is_ordered(_without_materialized(tree)),
-        select=_bracketable(text),
+        reads=tuple(reading.reads), ordered=ordered, select=_bracketable(text)
     )
 
 
@@ -220,6 +225,8 @@ def _syntax_tree(text: str) -> dict[str, Any]:
 def _parse_error(text: str, answer: Mapping[str, Any]) -> str:
     """DuckDB's message for a text that does not parse, with the author's line."""
     message = str(answer["error_message"])
+    if message.startswith("Max expression depth"):
+        return _TOO_DEEP
     if "position" not in answer:
         return message
     line = text.count("\n", 0, int(answer["position"])) + 1
@@ -246,8 +253,44 @@ def _without_materialized(node: dict[str, Any]) -> dict[str, Any]:
 
 
 def _is_ordered(node: Mapping[str, Any]) -> bool:
-    """Whether a query node has an `ORDER BY` of its own."""
-    return any(modifier["type"] == "ORDER_MODIFIER" for modifier in node["modifiers"])
+    """Whether a query node has an `ORDER BY` of its own that orders its rows. Here,
+    and nowhere else, a whole number is a column by its place."""
+    orders = [
+        order
+        for modifier in node["modifiers"]
+        if modifier["type"] == "ORDER_MODIFIER"
+        for order in modifier["orders"]
+    ]
+    return _order_rows(orders) or any(
+        order["expression"]["class"] == "CONSTANT"
+        and order["expression"]["value"]["type"]["id"] in ("INTEGER", "BIGINT")
+        for order in orders
+    )
+
+
+def _order_rows(orders: list[Any]) -> bool:
+    """Whether an `ORDER BY` orders rows: one that names no column orders nothing."""
+    return any(_names_column(order["expression"]) for order in orders)
+
+
+def _names_column(part: Any) -> bool:
+    """Whether a column stands anywhere in a part of the tree."""
+    if isinstance(part, list):
+        return any(map(_names_column, part))
+    return isinstance(part, dict) and (
+        part.get("class") in ("COLUMN_REF", "POSITIONAL_REFERENCE", "STAR")
+        or any(map(_names_column, part.values()))
+    )
+
+
+def _constant_order_hint(orders: list[Any]) -> str:
+    """For the end of a refusal: why the `ORDER BY` that is there does not count."""
+    if not orders:
+        return ""
+    return (
+        ". The ORDER BY there names no column: only at the end of a query does"
+        " ORDER BY 1 mean the first column, here it is the number 1"
+    )
 
 
 @dataclass(frozen=True)
@@ -303,7 +346,7 @@ class _Reading:
     finished table at that place.
     """
 
-    def __init__(self, finished: Mapping[str, str]) -> None:
+    def __init__(self, finished: Mapping[str, list[str]]) -> None:
         self._finished = finished
         self.reads: dict[str, None] = {}
 
@@ -342,6 +385,10 @@ class _Reading:
                     return
             case "WINDOW":
                 _check_window(part)
+            case "SUBQUERY" if part["subquery_type"] == "EXISTS":
+                # Whether there is a row does not depend on which one it is.
+                self._query(part["subquery"]["node"], scope, any_row_will_do=True)
+                return
         self._visit_all_but(part, (), scope)
 
     def _visit_all_but(
@@ -352,7 +399,12 @@ class _Reading:
             if key not in done:
                 self.visit(value, scope)
 
-    def _query(self, node: dict[str, Any], scope: frozenset[str]) -> None:
+    def _query(
+        self,
+        node: dict[str, Any],
+        scope: frozenset[str],
+        any_row_will_do: bool = False,
+    ) -> None:
         """One query: its `WITH` list, its order, its `FROM`, and the rest.
 
         In a `WITH` list each query sees all the other names, later ones too. Its
@@ -367,7 +419,7 @@ class _Reading:
             hidden = inner - ({entry["key"].lower()} - scope)
             self.visit(entry["value"]["query"]["node"], hidden)
 
-        self._check_rows_by_position(node)
+        self._check_rows_by_position(node, any_row_will_do)
         done = {"cte_map"}
         if node["type"] == "SELECT_NODE":
             self._from(node["from_table"], inner)
@@ -379,7 +431,7 @@ class _Reading:
         self._visit_all_but(node, done, inner)
 
     @staticmethod
-    def _check_rows_by_position(node: Mapping[str, Any]) -> None:
+    def _check_rows_by_position(node: Mapping[str, Any], any_row_will_do: bool) -> None:
         """Refuse a query node that picks rows with nothing to order them.
 
         Raises:
@@ -393,18 +445,18 @@ class _Reading:
                 "WITH RECURSIVE … USING KEY keeps whichever row of a key comes last;"
                 " leave USING KEY out and pick the row afterwards"
             )
-        if _is_ordered(node):
+        if any_row_will_do or _is_ordered(node):
             return
         for modifier in node["modifiers"]:
             if modifier["type"] in ("LIMIT_MODIFIER", "LIMIT_PERCENT_MODIFIER"):
                 raise ValueError(
-                    "LIMIT or OFFSET without an ORDER BY beside it takes whichever"
-                    " rows come first; order them by a unique column"
+                    "LIMIT or OFFSET takes whichever rows come first where no ORDER BY"
+                    " beside it names a column; order them by a unique column"
                 )
             if modifier.get("distinct_on_targets"):
                 raise ValueError(
-                    "DISTINCT ON without an ORDER BY beside it keeps whichever row"
-                    " comes first; order the rows by a unique column"
+                    "DISTINCT ON keeps whichever row comes first where no ORDER BY"
+                    " beside it names a column; order the rows by a unique column"
                 )
 
     def _from(self, source: Mapping[str, Any], scope: frozenset[str]) -> None:
@@ -456,7 +508,8 @@ class _Reading:
         """A name in `FROM`: a `WITH` name in scope, or a finished table.
 
         Raises:
-            ValueError: It is neither, or has a schema in front.
+            ValueError: It is neither, or has a schema in front, or is the name of
+                several finished tables that differ in case.
         """
         name = source["table_name"]
         path = [source.get("catalog_name"), source.get("schema_name"), name]
@@ -464,15 +517,21 @@ class _Reading:
         if written == name:
             if name.lower() in scope:
                 return
-            finished = self._finished.get(name.lower())
-            if finished is not None:
-                self.reads[finished] = None
+            spellings = self._finished.get(name.lower(), [])
+            if len(spellings) > 1:
+                raise ValueError(
+                    f"reads '{name}', which could be any of"
+                    f" {', '.join(map(repr, spellings))}: to DuckDB, upper and lower"
+                    " case are the same; give the tables different names"
+                )
+            if spellings:
+                self.reads[spellings[0]] = None
                 return
         raise ValueError(f"reads '{written}'; {self._may_read()}")
 
     def _may_read(self) -> str:
         """What a query may read, for the end of a refusal."""
-        names = ", ".join(self._finished.values())
+        names = ", ".join(name for same in self._finished.values() for name in same)
         return f"a query reads the finished tables of this export by name: {names}"
 
 
@@ -517,9 +576,12 @@ def _check_function(call: Mapping[str, Any]) -> None:
         ValueError: It would not, or is a macro that stands for one that would not.
     """
     name = call["function_name"].lower()
-    _check_unchanging(name, len(call["children"]))
-    if name in _POSITIONAL_AGGREGATES and not call["order_bys"]["orders"]:
-        _refuse_positional_aggregate(name)
+    _check_unchanging(name)
+    if name == "age" and len(call["children"]) + _is_dotted(call) == 1:
+        raise ValueError("age(x) counts from today; write age(later, x)")
+    orders = call["order_bys"]["orders"]
+    if name in _POSITIONAL_AGGREGATES and not _order_rows(orders):
+        _refuse_positional_aggregate(name, orders)
     if name in _duckdb_functions().macros:
         reason = _macro_refusal(name)
         if reason is not None:
@@ -532,6 +594,12 @@ def _check_function(call: Mapping[str, Any]) -> None:
                 f"{name}() stands for a longer expression, and in that"
                 f" {reason.split('; ')[0]}{hint}"
             )
+
+
+def _is_dotted(call: Mapping[str, Any]) -> bool:
+    """Whether a call is written `x.f()`, which DuckDB runs as `f(x)`: its tree has
+    `x` as the function's schema, and `main` is the only schema that has any."""
+    return call.get("schema", "").lower() not in ("", "main")
 
 
 def _list_sorted_at_once(call: Mapping[str, Any]) -> Mapping[str, Any] | None:
@@ -551,19 +619,16 @@ def _list_sorted_at_once(call: Mapping[str, Any]) -> Mapping[str, Any] | None:
     return None
 
 
-def _check_unchanging(name: str, arguments: int) -> None:
+def _check_unchanging(name: str) -> None:
     """Refuse the clock, chance, the session and estimates.
 
     Args:
         name: The function's name in lower case.
-        arguments: How many arguments it is given.
 
     Raises:
         ValueError: It is one of them.
     """
-    if (name, arguments) == ("age", 1):
-        raise ValueError("age(x) counts from today; write age(later, x)")
-    if name in _duckdb_functions().changing or (name, arguments) in _UNMARKED_CHANGING:
+    if name in _duckdb_functions().changing or name in _UNMARKED_CHANGING:
         raise ValueError(
             f"{name}() gives another answer another time or on another machine"
         )
@@ -574,8 +639,12 @@ def _check_unchanging(name: str, arguments: int) -> None:
         )
 
 
-def _refuse_positional_aggregate(name: str) -> NoReturn:
+def _refuse_positional_aggregate(name: str, orders: list[Any]) -> NoReturn:
     """Refuse an aggregate that nothing orders.
+
+    Args:
+        name: The aggregate's name in lower case.
+        orders: The `ORDER BY` inside it, if there is one that orders nothing.
 
     Raises:
         ValueError: Always.
@@ -587,6 +656,7 @@ def _refuse_positional_aggregate(name: str) -> NoReturn:
         hint += ", or ARRAY(SELECT x … ORDER BY y)"
     raise ValueError(
         f"{name}() without an ORDER BY inside depends on which rows come first; {hint}"
+        + _constant_order_hint(orders)
     )
 
 
@@ -601,16 +671,20 @@ def _check_window(call: Mapping[str, Any]) -> None:
             `ORDER BY`; or the function would not always answer the same.
     """
     name = call["function_name"].lower()
-    _check_unchanging(name, len(call["children"]))
-    if call["orders"]:
+    _check_unchanging(name)
+    if _order_rows(call["orders"]):
         return
-    if name in _POSITIONAL_AGGREGATES | _POSITIONAL_WINDOWS and not call["arg_orders"]:
+    if name in _POSITIONAL_AGGREGATES | _POSITIONAL_WINDOWS and not _order_rows(
+        call["arg_orders"]
+    ):
         raise ValueError(
             f"{name}() OVER a window without ORDER BY depends on which rows come"
             " first; write OVER (ORDER BY y)"
+            + _constant_order_hint([*call["orders"], *call["arg_orders"]])
         )
     if call["start"].endswith("_ROWS") or call["end"].endswith("_ROWS"):
         raise ValueError(
             f"{name}() OVER a frame counted in ROWS, without ORDER BY, depends on"
             " which rows come first; write OVER (ORDER BY y ROWS …)"
+            + _constant_order_hint(call["orders"])
         )

@@ -95,6 +95,25 @@ def test_a_refused_text_names_its_table(tmp_path: Path) -> None:
         load_export_config(path)
 
 
+def test_a_text_nested_too_deeply_names_its_table(tmp_path: Path) -> None:
+    """Would catch a bare `RecursionError` from the loader."""
+    path = tmp_path / "warehouse.yaml"
+    long = " UNION ALL ".join(["SELECT 1 AS id"] * 600)
+    path.write_text(yaml.safe_dump(_config(_query_table(query=long))))
+    with pytest.raises(ConfigError, match="'fact_session': the query is nested too"):
+        load_export_config(path)
+
+
+def test_a_query_cannot_choose_between_a_table_and_a_supplement() -> None:
+    """`region` and `Region` may both be declared today; no query may guess."""
+    supplements = [_SUPPLEMENT, {**_SUPPLEMENT, "name": "Region"}]
+    reads = _query_table(query="SELECT code AS id FROM region")
+    assert "query table 'fact_session': reads 'region', which could be" in _refusal(
+        _config(reads, supplements=supplements)
+    )
+    ExportConfig.model_validate(_config(_query_table(), supplements=supplements))
+
+
 def test_a_query_reads_every_part_of_the_warehouse_in_any_order() -> None:
     """A declared table, the calendar, a supplement, and a query table that stands
     further down."""
