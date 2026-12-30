@@ -645,6 +645,41 @@ def test_supplement_value_invalid_leaves_output_empty(
     assert list(out_dir.iterdir()) == []
 
 
+def test_empty_text_in_a_number_column_of_a_file_is_refused(
+    spanning_dir: Path, tmp_path: Path
+) -> None:
+    """From the file to the refusal: the unquoted empty field in row 1 is
+    missing, the `""` in row 2 is a text that is no number."""
+    (tmp_path / "tier.csv").write_text(
+        'tier,capacity\nstandard,\nrush,""\n', encoding="utf-8"
+    )
+    columns = {"tier": "VARCHAR", "capacity": "BIGINT"}
+    config = _make_config(
+        [SupplementDecl(name="tier", columns=columns, file="tier.csv")]
+    )
+    out_dir = tmp_path / "out"
+
+    with open_emit(spanning_dir) as emit:
+        supplements = load_supplements(config, tmp_path)
+        with pytest.raises(
+            SupplementValueInvalid,
+            match="column 'capacity', data row 2: value '' is not a BIGINT; a missing"
+            ' value is written as nothing, not as ""',
+        ):
+            export_dimensional(
+                emit,
+                config,
+                out_dir,
+                "csv",
+                None,
+                discard_notice_sink,
+                None,
+                supplements,
+            )
+
+    assert not out_dir.exists()
+
+
 # ---------------------------------------------------------------------------
 # No supplements: unaffected export
 # ---------------------------------------------------------------------------

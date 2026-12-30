@@ -100,6 +100,9 @@ def test_file_supplement_empty_field_is_none(tmp_path: "Path") -> None:
         ('""""', '"'),
         ('","","', ',",'),
         ("NULL", "NULL"),
+        ('x""', 'x""'),
+        (' ""', ' ""'),
+        ('"x\n"",""\n,"",y"', 'x\n","\n,",y'),
     ],
 )
 def test_file_field_is_what_stands_between_the_commas(
@@ -201,6 +204,16 @@ def test_bom_prefixed_header_matches_declaration(tmp_path: "Path") -> None:
     (resolved,) = load_supplements(config, tmp_path)
 
     assert resolved.rows == (("US", "United States"),)
+
+
+def test_bom_does_not_hide_an_empty_text(tmp_path: "Path") -> None:
+    """After a byte-order mark `""` is the empty text and nothing is missing."""
+    (tmp_path / "region_code.csv").write_bytes(b'\xef\xbb\xbf"code",label\n"",\n,""\n')
+    config = ExportConfig.model_validate(_dimensional_config([_region_supplement()]))
+
+    (resolved,) = load_supplements(config, tmp_path)
+
+    assert resolved.rows == (("", None), (None, ""))
 
 
 def test_header_only_csv_yields_no_rows(tmp_path: "Path") -> None:

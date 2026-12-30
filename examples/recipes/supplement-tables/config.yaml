@@ -8,7 +8,9 @@
 # under `supplement`, after the declared table in declaration order.
 #
 # In the file, nothing between the commas is a missing value and "" is an
-# empty text, as null and '' are in rows; spaces stay as they are.
+# empty text, as null and '' are in rows; spaces stay as they are. In a file
+# of one column an empty line is a missing value, the last line too; Python's
+# csv.writer writes "" there, which is an empty text.
 #
 # Fixture world (recipe emit):
 #   records__patient — record_id, prop__name, created_sim_time
