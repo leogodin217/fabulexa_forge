@@ -9,7 +9,7 @@
 |---|---|---|---|---|
 | 1 | One place turns a compiled table into its report | – | open | |
 | 2 | One place puts a warehouse together | 1 | open | |
-| 3 | CSV: empty texts, and lengths with days | – | open | |
+| 3 | CSV: empty texts, and lengths with days | – | done | 1725bb62 |
 | 4 | The config takes query tables and refuses what their text shows | – | open | |
 | 5 | README and manifest can describe a query table | 1 | open | |
 | 6 | The compile hands out whole tables beside what it delivers | 2 | open | |
@@ -32,6 +32,11 @@ Found while planning. 1 and 2 are mended in the design as well, with the four li
 4. **A calendar or a supplement has the same SQL at every moment**, and staging names a table by its SQL and leaves a name it knows as it is. Stored for one moment, it would vanish with that moment while the next one needs it. (Step 6)
 5. **DuckDB's message quotes the line it stumbled on**, which would be forge's own `WITH` in front of the query. The author must see only their own text. (Step 7)
 6. **A link between columns of different types** can fail in DuckDB on a value (`'x'` against a number). The README already tells the reader of such a link to "compare as text"; forge counts it the same way. (Step 7)
+
+Found while building and reviewing.
+
+7. **A length whose time part is over 2,562,047 hours** (about 292 years) comes out wrong, in both formats and on `main` too. A named limit; the way round it is a number of hours. (Step 3; step 10 tells the author)
+8. **`compare` translated line ends inside a text**, so a right CSV differed from its DuckDB twin. Mended. (Step 3)
 
 ## For every step
 
