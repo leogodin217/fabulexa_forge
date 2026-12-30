@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
+from _support.table_reports import plain_table_report
 
 from exporters.companion._fixtures import (
     ACTOR_TABLE_DESCRIPTION,
@@ -24,7 +25,6 @@ from exporters.companion._fixtures import (
     column_lines,
     documented_actor_table_report,
     event_log_table_report,
-    plain_table_report,
     rendered_readme,
     value_mapped_table_report,
     write_documented_emit,

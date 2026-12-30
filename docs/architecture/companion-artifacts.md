@@ -64,16 +64,19 @@ and overlay, never in the generated output.
   ([`supplements.md`](supplements.md)). A supplement reaches the companion
   writer as an ordinary `TableReport` whose `supplement` field carries its
   provenance — a `SupplementSource` (the declared, unresolved file string and
-  the file bytes' SHA-256; both `None` for an inline supplement), stated
-  explicitly at every report-assembly site like its siblings. The overlay's
+  the file bytes' SHA-256; both `None` for an inline supplement). The overlay's
   `table:` slots validate against the union of plan and supplement names, so
   a slot may name a supplement; the README lists a supplement as a "Side table".
 - **Date dimension.** The generated calendar reaches the companion writer as an
   ordinary `TableReport` whose `calendar` field carries its provenance — a
-  `CalendarSource` (the declared inclusive range), stated explicitly at every
-  report-assembly site like `supplement`; every other table states `calendar=None`
+  `CalendarSource` (the declared inclusive range); every other table's is `None`
   ([`date-dimension.md`](date-dimension.md)). The overlay's
   `table:` slots range over plan, `dim_date`, and supplement names alike.
+- **One way from plan to report.** `build_table_report`
+  ([`exporters/query_spec.py`](../../src/fabulexa_forge/exporters/query_spec.py)) makes
+  every `TableReport` from the compiled table and what was written of it, for a full export
+  and a windowed one alike. It adds two rules to what it forwards: a CSV report carries no
+  keys, and a windowed one no row count.
 - **Shape, references and delivery.** Every `TableReport` also carries what the plan knows
   and the companions print: the table's `shape` (§ Table shapes), its `references`
   ([`references.md`](references.md)), and its `write_mode` and `upsert_key`, from which a
