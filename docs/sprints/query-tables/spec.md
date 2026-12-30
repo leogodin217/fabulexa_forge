@@ -10,15 +10,18 @@
 | 1 | One place turns a compiled table into its report | – | done | e9998060 |
 | 2 | One place puts a warehouse together | 1 | building | |
 | 3 | CSV: empty texts, and lengths with days | – | done | 1725bb62 |
-| 4 | The config takes query tables and refuses what their text shows | – | open | |
-| 5 | README and manifest can describe a query table | 1 | building | |
+| 4 | The config takes query tables and refuses what their text shows | – | done | 24da0c47 |
+| 5 | README and manifest can describe a query table | 1 | done | b155c9e0 |
 | 6 | The compile hands out whole tables beside what it delivers | 2 | open | |
 | 7 | Query tables in an export: whole, in portions, as a range | 3, 4, 5, 6 | open | |
 | 8 | Query tables in playback | 7 | open | |
 | 9 | Query tables on a corrupted bundle | 8 | open | |
-| 10 | `CLAUDE.md`, the author documentation, the lists of features | 7 | open | |
+| 10 | `CLAUDE.md`, the author documentation, the lists of features | 7, 11 | open | |
+| 11 | A supplement's CSV file is read by the same rule | 3 | done | 882aefe8 |
 
 **Side by side:** first 1, 3 and 4; then 2 and 5; then 6; then 7; then 8 followed by 9, with 10 beside them. No two that run together change the same source or test file. Of the documents, `dimensional.md` is changed by 2 and 3 and `incremental.md` by 2 and 4, in passages far apart. Each gets a worktree `~/projects/worktrees/warehouse-queries-step-<n>` and `uv sync`. Nothing is generated again after a merge.
+
+**Step 11** came from the owner during the build; it runs beside 2 and 5.
 
 **Between 4 and 9** the branch is halfway: the config takes a query table that the export (until 7) or playback (until 8) leaves out, and a corrupted bundle gets the refusals of a clean one (until 9). The branch lands whole, so nobody meets this. No step adds a temporary refusal for it.
 
@@ -38,23 +41,35 @@ Found while building and reviewing.
 7. **A length whose time part is over 2,562,047 hours** (about 292 years) comes out wrong, in both formats and on `main` too. A named limit; the way round it is a number of hours. (Step 3; step 10 tells the author)
 8. **`compare` translated line ends inside a text**, so a right CSV differed from its DuckDB twin. Mended. (Step 3)
 
+9. **An order made of fixed values is no order**: `row_number() OVER (ORDER BY 1)`, `ORDER BY NULL LIMIT 5`. Refused; whatever may differ from row to row is an order, a count included. The rule is in the design. (Step 4)
+10. **What stands before a dot is an argument**: `ts.age()` is `age(ts)` and read the clock. (Step 4)
+11. **The first part of `WITH RECURSIVE t` reads the finished `t`**, only the repeated part reads itself; `USING KEY`, bare `current_schema`, `current_setting()`, `$1` and `PIVOT … IN` a type are refused as well. (Step 4)
+12. **Two finished tables whose names differ only in case**: a query that reads one is refused as ambiguous. (Step 4)
+13. **A link to `dim_date.date_key` stopped README and manifest**, because forge's text for such a key looks up a source column that a query table has not. (Step 5)
+14. **A link could lead to a column that is no key**, and the README would call it one. It leads to a column whose values name one row of the target, or one thing in a table with history. In such a table one thing is the declared `key` without its `valid_from` column; every value of the whole target column counts, linked or not. More than one is refused, on a corrupted bundle a notice. The rule is in the design with step 5. (Steps 7, 9)
+
 ## For every step
 
-**Has anything moved?** [`outputs.py`](outputs.py) runs every example config with the checkout it is started in: full export, three portions and a range, as CSV and as DuckDB, and playback at three moments. What `main` gives lies ready in `~/.claude/handoffs/warehouse-queries/main-outputs/` (`outputs.tsv`, and `cost.tsv` with seconds and peak memory). It was made on 2026-12-30: 134 runs, 3,978 outputs, 10 minutes, 2.1 GB of exports. Two runs give the same list (tried on two examples). Four lines read `drained`: the bundle of parent-child has only one portion.
+**Has anything moved?** [`outputs.py`](outputs.py) runs every example config with the checkout it is started in: full export, three portions and a range, as CSV and as DuckDB, and playback at three moments. Every step after 1, 3 and 4 compares with what `warehouse-queries` gave when those were in (`24da0c47`), and expects an empty `diff`: `~/.claude/handoffs/warehouse-queries/base-outputs/outputs.tsv`. It was made on 2026-12-30: 134 runs, 3,978 outputs, 10 minutes, 2.1 GB of exports. It differs from `main`'s own list, `main-outputs-2/outputs.tsv` beside it, in the 15 lines of nhs that step 3 announced, and in nothing else. Two runs give the same list (tried on two examples). A drip's stored fingerprint is left out of it: it covers the whole config, so step 4's new key changes every one. Four lines read `drained`: the bundle of parent-child has only one portion.
 
 ```bash
-~/.claude/handoffs/control2/gate --exclusive uv run python docs/sprints/query-tables/outputs.py \
-    --bundles ~/projects/fabulexa_forge/docs/examples --out <a new folder>
-diff ~/.claude/handoffs/warehouse-queries/main-outputs/outputs.tsv <a new folder>/outputs.tsv
+~/.claude/handoffs/warehouse-queries/outputs-there <a new file>
+diff ~/.claude/handoffs/warehouse-queries/base-outputs/outputs.tsv <the new file>
 ```
 
-With `retail ride-sharing-marketplace` behind it, it runs those two alone, without the gate. "Nothing moves" below means that this `diff` is empty for all examples; in steps 2, 3, 6 and 7 the builder runs all of them, elsewhere the two are enough. The bundles are read, never written.
+With `retail ride-sharing-marketplace` behind the file, it runs those two alone. "Nothing moves" below means that this `diff` is empty for all examples; in steps 2, 3, 6 and 7 the builder runs all of them, elsewhere the two are enough. The bundles are read, never written.
 
 The recipes, the other shipped configs, are run by `tests/recipes`. No dataset pack changes.
 
-**Tests:** each step names its own. They run with `~/.claude/handoffs/control2/gate uv run pytest -n 6 -q …`. **Heavy**, so one at a time on this machine: the tests of 2, 6, 7 and 8, and every run over all examples. Light: 1, 3, 4, 5, 10. The whole suite runs once, at the very end.
+**Where things run** (the owner, 30 December: this PC stays quiet). Two commands in `~/.claude/handoffs/warehouse-queries/`; their first lines say how they work.
+- **On the second PC:** every test command that a step names, every run over examples, `make check`, and anything else that takes about a minute or more or uses parallel workers. `there uv run pytest -n 6 -q …` runs at the *commit* of the folder it is called in, so commit first; a work-in-progress commit will do, tidied before the hand-in. Three runs go side by side there, further ones wait by themselves; only `make check` is one at a time. The gate is not needed.
+- **Here:** only what takes less than about a minute, without `-n`: single tests, a small trial.
+- **A reviewer commits nothing.** Its own cases run here if they are small, else as text: `there uv run python -c "$(cat case.py)"`. The bundles are in `~/forge-examples` there.
+- **Exit codes:** 75, it did not start; 74, it still runs (`~/.claude/skills/control/factory remote wait <id>`); 76, it was lost, run it again. None is a test result. After a 75 no heavy run is made here instead: hold it back and tell the coordinator.
 
-**Measuring** (7 and 8): against `main`, on the same machine with nothing else running. More than half again in time or memory is mended before the step ends.
+The whole suite runs once, at the very end. "Heavy" beside a step's tests means that they take long.
+
+**Measuring** (7 and 8): against `main` (d92e1f0c), both sides in one call of `there --exclusive <command>`, one after the other, so that nothing else runs beside them: files written there do not come back, and times of two machines are never compared, `cost.tsv` included. More than half again in time or memory is mended before the step ends.
 
 ---
 
@@ -108,7 +123,7 @@ These hold today; look for the test of each and add the one that is missing.
 - What `main` states as a limit, that the two exports of a table with empty texts differ, is now a test that they are equal.
 
 **Moves** one table of one example: `main_specialty_code`, 8 empty texts in 12 rows, in nhs's `diagnostic_tests.csv` (source and base) and `dim_diagnostic_test.csv` (dimensional). In `outputs.tsv` that is 15 lines: per mode the full export, three portions and the range. No example has a length with days or a table of one column (counted in all exports). Nothing in DuckDB files, READMEs or manifests.
-**Files:** `writers/csv.py`, `tests/writers/test_csv.py`, `test_csv_rendering_parity.py`, `tests/compare/`; and these texts, untrue afterwards: `docs/architecture/writers.md` (lines 80-107), `compare.md` (232-241), `supplements.md` (394, the reason why `INTERVAL` is not declarable: the refusal stays, the reason changes), `dimensional.md` (1269), `source.md` (1126), `.claude/skills/export-config/SKILL.md` (846), `docs/migrations/json-keys-and-csv-cells.md` (50); a page in `docs/migrations/` that tells a consumer what changed and that `read_csv` needs `allow_quoted_nulls = false`. That a supplement's own file reads `""` as missing stays (a finding, the owner's to decide).
+**Files:** `writers/csv.py`, `tests/writers/test_csv.py`, `test_csv_rendering_parity.py`, `tests/compare/`; and these texts, untrue afterwards: `docs/architecture/writers.md` (lines 80-107), `compare.md` (232-241), `supplements.md` (394, the reason why `INTERVAL` is not declarable: the refusal stays, the reason changes), `dimensional.md` (1269), `source.md` (1126), `.claude/skills/export-config/SKILL.md` (846), `docs/migrations/json-keys-and-csv-cells.md` (50); a page in `docs/migrations/` that tells a consumer what changed and that `read_csv` needs `allow_quoted_nulls = false`. A supplement's own file follows in step 11.
 **Tests:** `tests/writers tests/compare tests/test_cli_compare.py tests/exporters/test_bool_parse.py tests/recipes/test_page_queries.py`; then all examples.
 
 ## Step 4. The config takes query tables and refuses what their text shows
@@ -211,6 +226,7 @@ These hold today; look for the test of each and add the one that is missing.
 - Rows that leave: "carts left open in the last 7 days" ended with 272 rows on retail in the design's run, and with 5,377 by difference and key. The small world has such a query as well.
 - **Left untried so far: a CSV drip of something other than retail.** The marketplace of ride-sharing, 31 daily portions as CSV with two query tables: the newest folder equals the full export.
 - **Left untried so far: the link check.** A link that holds; one value without a row is refused and counted; a missing value is none; a supplement whose rows name customers who arrive later is refused in the first portion and passes in the full export.
+- **A link to a column that is no key** ("What the design missed", 14): `region: dim_customer.region` is refused with the number of values that stand for several rows; `day: dim_date.date` holds, and so does `customer_id` of a table with several versions of each customer. Would catch: a join that counts twice because the README called the column a key.
 - The key: repeated values are refused with their number; `keys` stays empty, so the DuckDB file gets no `PRIMARY KEY`.
 - The order of the rows: the author's where the query ends in one, else by key. A top 10 stands in its own order. Two exports give the same bytes in CSV.
 - An entry in `key`, `descriptions` or `references` that names a column, a table or a target column that does not exist: refused before a query runs. Would catch: a mistyped link that is counted as broken.
@@ -262,7 +278,7 @@ These hold today; look for the test of each and add the one that is missing.
 
 **Afterwards** the queries read the damaged tables, and an export fails only where it fails today. The design's "On a corrupted bundle".
 
-**New:** three notices, with codes: a repeated key, a broken link, a table left out. Used by the CLI and by playback's caller.
+**New:** notices, with codes: a repeated key, a broken link, a link to a column that is no key, a table left out. Used by the CLI and by playback's caller.
 
 **Cases**
 - Retail, corrupted with its own config: `fact_session` shows 48,782 product views, 48,689 on the clean bundle.
@@ -292,11 +308,28 @@ These hold today; look for the test of each and add the one that is missing.
 **Moves** nothing. **Files:** the texts above and one test under `tests/recipes`.
 **Tests:** `tests/recipes/test_recipe_index.py tests/recipes/test_page_queries.py` and the new one
 
+## Step 11. A supplement's CSV file is read by the same rule
+
+**Afterwards** what forge writes and what it reads mean the same: nothing between the commas is a missing value, `""` is an empty text, and spaces stay as they are, not trimmed and not made missing. The page's last decision (the owner, 30 December). Inline `rows` do this today already.
+
+**New:** nothing with a name of its own, unless the way to tell `""` from nothing needs one. Everything else about reading the file stays: strict parsing, the header, ragged rows, a byte-order mark, line ends inside a cell.
+
+**Cases**
+- `a,,b`, `a,"",b`, `a," ",b` and `a,   ,b`, first, in the middle and last in a row; LF and CR LF. Would catch: a missing value that becomes an empty text, or the other way round.
+- What forge wrote comes back: a table with empty texts, spaces, missing values, quotes and line ends, exported as CSV and read as a supplement, gives the same table. The same file read by DuckDB with `allow_quoted_nulls = false` agrees.
+- `""` in a column that is no text (a number, a date) is an empty text there too, so it is refused like any text that is no number, naming row and column; the message says that a missing value is written as nothing. An unquoted empty field there is missing, as today.
+- A file of one column: forge writes a missing value as an empty line. How an empty line is read today, in one column and in several, the builder looks up; in one column it is a missing value afterwards, and an empty line at the very end of a hand-made file must not become a surprise. Not plain? Then a question.
+- A file and inline `rows` with the same cells give the same table. Would catch: the "one asymmetry" that `supplements.md` names today.
+- A drip in progress: the fingerprint holds the file's hash, so a file with `""` continues with another meaning. The builder says whether that can happen beside the halt that step 4 brings anyway.
+
+**Moves** nothing: two files ship, `docs/examples/saas-billing/custom_tier.csv` (28 rows with fields left empty, none quoted) and `examples/recipes/supplement-tables/region_code.csv` (no empty field), counted on 30 December. The builder counts again, the member of the published pack included if a copy lies on this machine, and exports both before and after.
+**Files:** where a supplement's file is read, its tests, `docs/architecture/supplements.md` (103, 345-347 and what else says that a file cannot carry an empty text), `docs/migrations/csv-empty-texts-and-lengths.md` (45), `docs/recipes/README.md` or the export-config skill where an author reads how to write a supplement. If step 2 or 5 changes one of these files as well, say so before the merge.
+**Tests:** the supplement tests under `tests/config` and `tests/exporters`, `tests/recipes`; then `outputs.py` with `saas-billing`.
+
 ---
 
 ## Not part of this
 - Moving the design into the permanent documents; taking query tables up in a dataset.
 - What the page leaves out: protection from counting twice, queries over the raw bundle, source, stream and base exports.
-- `""` in a supplement's own file (`~/.claude/handoffs/warehouse-queries/findings.md`, 2).
 
 Findings go into `~/.claude/handoffs/warehouse-queries/findings.md`.

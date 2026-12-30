@@ -1,7 +1,9 @@
 # CSV tells an empty text from a missing value: what a consumer reads
 
 For whoever reads forge's CSV exports. All modes write the new forms. DuckDB exports, READMEs
-and manifests do not change, and no config has to.
+and manifests do not change, and no config has to, but for one that reads a supplement from a
+CSV file with `""` in a column of numbers, dates or booleans: that file is refused now
+([below](#a-supplements-own-csv-file)).
 
 | The value | The CSV now holds | Was |
 |---|---|---|
@@ -42,4 +44,21 @@ those files' bytes sees the change. No example has a length with days or a table
 hold empty texts or `BLOB`s. It also reads a line end inside a quoted text as it is; it took
 `\r\n` and `\r` for `\n`. A file from an older forge still reads as NULL there.
 
-A supplement's own CSV file is read as before: `""` in it is a missing value.
+## A supplement's own CSV file
+
+A config's `supplements` file is now read by the same rule:
+
+| In the file | Is now | Was |
+|---|---|---|
+| nothing between the commas | a missing value | the same |
+| `""` | an empty text | a missing value |
+| spaces, quoted or not | those spaces | the same |
+| an empty line in a file of one column | a row with a missing value | refused |
+
+- In a column of numbers, dates or booleans `""` is refused, with the row and the column: write
+  nothing for a missing value. Some programs quote every field when they save a CSV; there each
+  empty cell is now an empty text.
+- In a file of one column an empty line at the very end counts as a row too, since forge writes a
+  last missing value that way. The line end after the last row does not. Python's `csv.writer`
+  writes a lone missing value as `""`, which is an empty text now: write an empty line for it.
+- In a file of several columns an empty line is refused, as before.

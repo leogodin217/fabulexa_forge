@@ -441,6 +441,41 @@ def test_fingerprint_unaffected_by_base_rename_description() -> None:
     assert _fp(config=with_description) == _fp(config=changed_description)
 
 
+def _config_with_query_table(**overrides: object) -> ExportConfig:
+    """The minimal config with one query table over its `dim_x`."""
+    decl: dict[str, object] = {
+        "name": "per_id",
+        "key": ["id"],
+        "query": "SELECT id FROM dim_x",
+        **overrides,
+    }
+    return _config(query_tables=[decl])
+
+
+def test_fingerprint_unaffected_by_query_table_descriptions() -> None:
+    """A query table's `description` and `descriptions` added or changed -> same
+    fingerprint: prose may be improved while a drip runs."""
+    plain = _fp(config=_config_with_query_table())
+    for prose in ("First prose.", "Second prose."):
+        described = _config_with_query_table(
+            description=prose, descriptions={"id": prose}
+        )
+        assert _fp(config=described) == plain
+
+
+def test_fingerprint_changes_on_what_a_query_table_gives() -> None:
+    """The query, the key, a link and the table itself count. Would catch a drip
+    that goes on under another query than it began with."""
+    configs = [
+        _config(),
+        _config_with_query_table(),
+        _config_with_query_table(query="SELECT id FROM dim_x WHERE id > 1"),
+        _config_with_query_table(key=["id", "day"]),
+        _config_with_query_table(references={"id": "dim_x.id"}),
+    ]
+    assert len({_fp(config=config) for config in configs}) == len(configs)
+
+
 def test_fingerprint_changes_on_config() -> None:
     """Different config (extra table) → different fingerprint."""
     cfg_a = _config()

@@ -25,6 +25,7 @@ from fabulexa_forge.exporters.query_spec import (
     TableKeys,
     write_query_specs,
 )
+from fabulexa_forge.exporters.query_tables import QuerySource
 from fabulexa_forge.reader.documentation import ColumnDoc
 from fabulexa_forge.reader.emit import open_emit
 
@@ -303,6 +304,7 @@ def test_write_query_specs_forwards_empty_maps_by_default(tmp_path: Path) -> Non
     assert table.author_table_description is None
     assert table.upsert_key is None
     assert table.calendar is None
+    assert table.query is None
     assert table.references == {}
     assert table.window_bounds == {}
     assert table.computed_docs == {}
@@ -331,6 +333,30 @@ def test_write_query_specs_forwards_computed_docs_verbatim(
         report = write_query_specs(emit, [spec], tmp_path / out, fmt)
 
     assert report.tables[0].computed_docs == computed_docs
+
+
+@pytest.mark.parametrize(("fmt", "out"), [("csv", "csv_out"), ("duckdb", "o.duckdb")])
+def test_write_query_specs_forwards_the_query_verbatim(
+    tmp_path: Path, fmt: Literal["csv", "duckdb"], out: str
+) -> None:
+    """`write_query_specs` forwards a spec's `query` onto the matching
+    `TableReport` unchanged, under either arm: without it README and manifest
+    would not say what the table is made from."""
+    emit_dir = build_test_emit(tmp_path)
+    (tmp_path / "csv_out").mkdir()
+    query = QuerySource(sql="SELECT record_id FROM dim_entity", tables=("dim_entity",))
+    spec = QuerySpec(
+        table_name="entity_list",
+        parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
+        write_mode="create",
+        shape=bare_shape("query_table"),
+        query=query,
+    )
+
+    with open_emit(emit_dir) as emit:
+        report = write_query_specs(emit, [spec], tmp_path / out, fmt)
+
+    assert report.tables[0].query == query
 
 
 _WINDOW_BOUNDS = {"valid_from_key": "valid_from", "valid_to_key": "valid_to"}

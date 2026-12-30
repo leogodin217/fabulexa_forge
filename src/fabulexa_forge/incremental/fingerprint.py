@@ -47,6 +47,7 @@ _FINGERPRINT_EXCLUDE: "dict[str, Any]" = {
     "supplements": {
         "__all__": {"description", "descriptions", "file"},
     },
+    "query_tables": {"__all__": {"description", "descriptions"}},
 }
 
 #: How an anchored drip's wall-clock bounds become offsets from the anchor:

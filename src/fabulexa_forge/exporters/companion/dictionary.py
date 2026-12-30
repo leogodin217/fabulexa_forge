@@ -38,6 +38,10 @@ elected unit in place of the source's. Neither it nor a column under a
 `bool_parse` election has declared values: the source's are nanoseconds, or the
 texts the column publishes as TRUE and FALSE.
 
+**Query tables.** A table made by an author's query, and each of its columns,
+has the author's description or none: nothing is taken over from the tables the
+query reads.
+
 **Kept-key columns.** A JSON column published under `json_keys.keep`
 (`ColumnProvenance.kept_keys`) inherits nothing: the source column's
 description, unit and declared values speak of the whole payload, so each may
@@ -503,7 +507,7 @@ def _resolve_value_doc(
         "forge" (author entries cannot exist there; nothing inherits there
         today). On the generated calendar (`table.calendar is not None`), a
         column named in the pinned calendar set resolves the same way. On a
-        column one of whose references is `dim_date`'s key: with an
+        declared column one of whose references is `dim_date`'s key: with an
         `author_descriptions` entry, the author's description at origin
         "author"; without one, at origin "forge", `_date_ref_description`
         — either way `unit` is None (a key carries no unit) and the source
@@ -521,7 +525,8 @@ def _resolve_value_doc(
         resolved `ColumnDoc` (`_resolve_source_doc`), unit and `time` dropped
         where `output_type` shows the rendering left the source's
         raw-nanosecond form behind; None for a column with neither carried
-        provenance nor a `computed_docs` entry, or whose source carries
+        provenance nor a `computed_docs` entry (every column of a query
+        table, a link to the calendar too), or whose source carries
         neither description nor unit.
     """
     if table.shape.form == "change_log":
@@ -532,7 +537,7 @@ def _resolve_value_doc(
         pinned_calendar = _DATE_DIMENSION_COLUMN_DESCRIPTIONS.get(column_name)
         if pinned_calendar is not None:
             return ColumnDoc(description=pinned_calendar, unit=None, origin="forge")
-    if is_calendar_key(table.references.get(column_name, ())):
+    if table.query is None and is_calendar_key(table.references.get(column_name, ())):
         date_ref_override = table.author_descriptions.get(column_name)
         if date_ref_override is not None:
             return ColumnDoc(description=date_ref_override, unit=None, origin="author")

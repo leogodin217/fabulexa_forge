@@ -72,6 +72,10 @@ and overlay, never in the generated output.
   `CalendarSource` (the declared inclusive range); every other table's is `None`
   ([`date-dimension.md`](date-dimension.md)). The overlay's
   `table:` slots range over plan, `dim_date`, and supplement names alike.
+- **Query tables.** A table made by an author's query reaches the companion writer as an
+  ordinary `TableReport` whose `query` field holds a `QuerySource`
+  ([`exporters/query_tables.py`](../../src/fabulexa_forge/exporters/query_tables.py)): the
+  query as written, and the tables of the export it reads. Every other table's is `None`.
 - **One way from plan to report.** `build_table_report`
   ([`exporters/query_spec.py`](../../src/fabulexa_forge/exporters/query_spec.py)) makes
   every `TableReport` from the compiled table and what was written of it, for a full export
@@ -279,11 +283,17 @@ the table's heading.
 | `every_record` | base tables |
 | `calendar` | `dim_date` |
 | `side_table` | supplements |
+| `query_table` | tables made by an author's query |
 
 - **Bounds.** A `dimension_history` and a `link_span` table name their start and end columns
   as delivered, after renames, and the line under the heading reads "one row per version" or
   "one row per link, from … until …" with those names. With either bound not delivered, the
   line leaves the clause out.
+- **Query tables.** The line under the heading names the tables the query reads and says that
+  the query is in the manifest, by the file's name; for a query that reads none it names none.
+  In a `--from` / `--to` range it adds that the query read every row there was by the period's
+  end, since the export may hold only some of them. The README never prints the query: the
+  table may be an exercise's check.
 - **Selected rows.** A table whose `where` or `state` selects rows says that it leaves some
   records out. The change log says, when any one of its sources is filtered, that at least one
   `item_type` covers only the records that meet a condition: it does not say that records are
@@ -298,14 +308,17 @@ the table's heading.
   mode, so they may speak of fact tables or of a "joins" mark that this export has none of.
   After them, no form, column or delivery the export lacks is mentioned. The paragraph on
   dimensions with history names the bounds of the first such table that delivers both. The
+  calendar's says that a column that joins it holds the key of one day, or, where a query table
+  links to another of its columns, that it names one day. The
   change log's compares it with current records only when the export holds some, and says how
   to look an item up at an earlier time except in a range, which holds only its own rows. Base's
   paragraph on record numbers appears only when some table has a reference.
 - **The closing notes** say how a `--next` CSV target's folders go together, which tables of a
   `--next` `.duckdb` file only record the deliveries, that a list of values or joins is what is
-  possible and not what occurs, and that a whole-number time counts nanoseconds. Each is
-  written only where it applies. A whole-number time is recognised by what the column carries
-  (a structural instant, a table's bound, a property the sidecar marks `time: instant`,
+  possible and not what occurs, that a whole-number time counts nanoseconds, and, in a CSV
+  export with a query table, how to read `""` as an empty text: the reader may run the query on
+  the files. Each is written only where it applies. A whole-number time is recognised by what
+  the column carries (a structural instant, a table's bound, a property the sidecar marks `time: instant`,
   a history grain's `value` of one), never by its unit: a duration may count nanoseconds too.
   Epoch time is none: beside it the sentence adds "unless this file says that it counts from
   1970". The change log's paragraph says what each date in `changes` counts that the config
@@ -420,7 +433,7 @@ Normative rules the code conforms to:
   manifest carries is added, removed, or changes meaning. An optional key
   written only when its feature is used (`scenario_description_origin`;
   `columns[].time`, on a column that holds the nanoseconds of a time the emit marks or a moment
-  elected as a whole number; `columns[].since`, on one in epoch time)
+  elected as a whole number; `columns[].since`, on one in epoch time; `tables[].query`)
   does not bump it. The embedded config copy follows the config models, so a
   new optional config key appears there (as `null`) without a bump. It is 7: every
   manifest carries `title`, and `columns[].references` is a list of objects or `null`.
@@ -462,6 +475,11 @@ Normative rules the code conforms to:
   `columns[].description` come from the forge-pinned calendar dictionary;
   `unit`, `enum_options`, `primary_key`, `unique`, and `supplement` are `null`.
   The embedded config carries `date_dimension` as declared.
+- **`tables[].query` holds the query of a query table.** `{"sql": <as written>, "tables":
+  [<name>, ...]}`, the tables of the export it reads, an empty list for a query that reads
+  none. The key is on query tables only. Such an entry's descriptions are the author's alone;
+  `unit`, `enum_options`, `primary_key`, `unique`, `supplement` and `calendar` are `null`. The
+  key columns the author names are in the embedded config.
 - **`columns[].references` says where a column's value points.** A list of `{table, column,
   when, partial}` objects in every mode, or `null` for a column that has none to state:
   transcribed from the report, never re-derived from config or SQL. The meaning of an entry is

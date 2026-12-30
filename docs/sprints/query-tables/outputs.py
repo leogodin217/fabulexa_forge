@@ -16,7 +16,8 @@ checkout of `main` and once in the step's, then compare the two:
 and holds the exports too: about 2 GB for all worlds.
 
 A CSV, a README or a manifest counts by its bytes; a DuckDB file, whose bytes differ
-from run to run, by each table's columns, types and rows in order. A failed run is a
+from run to run, by each table's columns, types and rows in order. A drip's stored
+fingerprint is left out: it changes with every config key. A failed run is a
 line of its own (its exit code and last message), so a new refusal shows as well.
 """
 
@@ -42,6 +43,9 @@ _PORTIONS = 3
 _NEW_KEY = b'    "query_tables": null,\n'
 """The one line step 4 adds to every manifest; left out of its digest, so that one
 list from `main` serves every step."""
+_CURSOR = ".fabulexa-forge-cursor.json"
+"""A CSV drip's cursor. Its `fingerprint` covers the whole config, so that key
+changed it for every drip; it is left out here, and in DuckDB's `_export_meta`."""
 
 
 def run(command: list[str], log: Path) -> tuple[int, float, float, str]:
@@ -63,6 +67,10 @@ def digests(target: Path) -> list[tuple[str, str]]:
         name = str(path.relative_to(target))
         if path.suffix != ".duckdb":
             content = path.read_bytes().replace(_NEW_KEY, b"")
+            if path.name == _CURSOR:
+                cursor = json.loads(content)
+                del cursor["fingerprint"]
+                content = json.dumps(cursor).encode()
             found.append((name, hashlib.sha256(content).hexdigest()))
             continue
         with duckdb.connect(str(path), read_only=True) as conn:
@@ -74,7 +82,8 @@ def digests(target: Path) -> list[tuple[str, str]]:
                 digest.update(
                     repr(conn.execute(f"DESCRIBE {quoted}").fetchall()).encode()
                 )
-                rows = conn.execute(f"SELECT * FROM {quoted}")
+                wanted = "* EXCLUDE (fingerprint)" if table == "_export_meta" else "*"
+                rows = conn.execute(f"SELECT {wanted} FROM {quoted}")
                 while batch := rows.fetchmany(50_000):
                     digest.update(repr(batch).encode())
                 found.append((f"{name}:{table}", digest.hexdigest()))

@@ -168,6 +168,9 @@ Every refusal names the query table and comes before anything is written.
   `row_number`, `ntile`, `lag`, `lead`, `first_value`, `last_value`, `nth_value` or a frame
   counted in rows over a window without `ORDER BY`; `rowid`; a positional join; the estimates that
   depend on which rows come first (`approx_quantile`, `approx_top_k`, `reservoir_quantile`).
+  An `ORDER BY` made of fixed values alone (`NULL`, `1 + 1`) is no order, wherever one is
+  asked for; at the end of a query `ORDER BY 1` is the first column, inside `OVER` or a call
+  it is the number 1.
 
 Two tests hold the lists: each function named above is refused, and the ordinary ones that carry
 no mark are allowed. What changes for a tie (`arg_max`, `mode`, …) or in the last digits of a
@@ -187,6 +190,12 @@ have; a `key`, `descriptions` or `references` entry naming a column or a target 
 - A link has values with no row in its target, `NULL` aside. The count decides, whatever the
   target is: a link that holds only for some values is not declared. In a range a link is marked
   `partial` as every reference is today.
+- A link leads to a column whose values name one row of the target, or one thing in a table with
+  history: a target value that stands in several rows is refused, the versions of one thing
+  aside (on a corrupted bundle a notice). In a table with history one thing is the declared key
+  without its `valid_from` column. Every value of the whole target column counts, linked or not;
+  a missing one does not. The README marks a link into a table with history "(one row per
+  version)", as for a declared table.
 
 A full export that passes does not prove every portion. A share cast to `DECIMAL` fails on the
 first day that divides by zero (retail: "checkouts that bought, per month", from 5 March on, at

@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.anchor import TemporalRender
     from fabulexa_forge.config.models import ExportConfig, PartialElection
     from fabulexa_forge.exporters.date_dimension import CalendarSource
+    from fabulexa_forge.exporters.query_tables import QuerySource
     from fabulexa_forge.exporters.supplements import SupplementSource
     from fabulexa_forge.reader.documentation import ColumnDoc, EnumOption
     from fabulexa_forge.reader.emit import Emit
@@ -169,6 +170,7 @@ TableForm = Literal[
     "every_record",
     "calendar",
     "side_table",
+    "query_table",
 ]
 
 
@@ -255,6 +257,7 @@ class TableReport:
     one.
     `supplement` is set iff this table is a supplement, None for a mode
     table. `calendar` is set iff this table is the generated `dim_date`.
+    `query` is set iff this table is made by an author's query.
     `references` maps each output column that points at another output
     table to the places its value may point; empty when the table references
     nothing. `window_bounds` maps each bound-shape `date_ref` output column to
@@ -283,6 +286,7 @@ class TableReport:
     author_table_description: str | None
     supplement: "SupplementSource | None"
     calendar: "CalendarSource | None"
+    query: "QuerySource | None"
     references: "Mapping[str, tuple[ColumnReference, ...]]"
     window_bounds: "Mapping[str, Literal['valid_from', 'valid_to']]"
     computed_docs: "Mapping[str, ColumnDoc]"
@@ -335,7 +339,8 @@ class QuerySpec:
     column to the places its value may point, with no entry for a column that
     references nothing. Stamped at plan compile by every mode (its
     `references` module), left empty by the calendar / supplement compilers.
-    `calendar` is set iff this spec is the generated `dim_date`.
+    `calendar` is set iff this spec is the generated `dim_date`. `query` is
+    set iff this spec is a query table, of the `query_table` form.
     `window_bounds` maps each bound-shape `date_ref` output column to the
     bound it addresses. Stamped at dimensional plan compile beside
     `references`, in declaration order (`_table_window_bounds`); every other
@@ -379,6 +384,7 @@ class QuerySpec:
         default_factory=dict
     )
     calendar: "CalendarSource | None" = None
+    query: "QuerySource | None" = None
     window_bounds: "Mapping[str, Literal['valid_from', 'valid_to']]" = field(
         default_factory=dict
     )
@@ -553,6 +559,7 @@ def build_table_report(
         author_table_description=spec.author_table_description,
         supplement=spec.supplement,
         calendar=spec.calendar,
+        query=spec.query,
         references=spec.references,
         window_bounds=spec.window_bounds,
         computed_docs=spec.computed_docs,

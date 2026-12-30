@@ -449,6 +449,9 @@ moved or renamed file whose bytes are identical, is not.
 `date_dimension` enters the fingerprint through the config dump like any
 data-affecting field: a changed calendar range mid-drip is a mismatch.
 
+So does `query_tables`: a changed name, query, key or link is a mismatch. Each query
+table's `description` / `descriptions` are excluded, as a supplement's are.
+
 A cursor that is unreadable, structurally invalid, or **lost** is
 `IncrementalCursorInvalid`. The fresh/lost boundary is exact:
 
