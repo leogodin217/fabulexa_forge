@@ -47,6 +47,7 @@ from fabulexa_forge.exporters.companion.reading_guide import (
     code_span,
     coverage_line,
     how_to_read,
+    query_line,
     shape_lines,
     word_list,
 )
@@ -410,9 +411,10 @@ def _render_table(
     fmt: Literal["csv", "duckdb"],
     windowed: WindowedArtifactState | None,
     tables: Mapping[str, TableReport],
+    manifest_filename: str,
 ) -> str:
-    """One table's section: the overlay's note, the description, the shape and
-    delivery lines, the columns."""
+    """One table's section: the overlay's note, the description, what a query
+    table is made from, the shape and delivery lines, the columns."""
     note = "" if overlay is None else overlay.table_notes.get(table.name, "")
     description = resolve_table_description(doc, table) or ""
     columns = "\n".join(
@@ -423,6 +425,7 @@ def _render_table(
         f"### {table.name}",
         contained(note),
         contained(description.strip()),
+        query_line(table, windowed, manifest_filename) or "",
         *shape_lines(table, fmt, windowed),
         columns,
     ]
@@ -460,7 +463,8 @@ def render_readme(
         overlay: The parsed overlay, or None.
         anchor: The resolved anchor, or None.
         windowed: The window's facts, or None for a full export.
-        manifest_filename: The manifest's basename, named in the last line.
+        manifest_filename: The manifest's basename, named in the last line and
+            under each query table.
 
     Returns:
         The README text, ending in one newline.
@@ -474,7 +478,9 @@ def render_readme(
         _render_how_to_read(doc, config, fmt, report, windowed),
         _render_index(report.tables, windowed is not None),
         *(
-            _render_table(doc, table, overlay, fmt, windowed, by_name)
+            _render_table(
+                doc, table, overlay, fmt, windowed, by_name, manifest_filename
+            )
             for table in report.tables
         ),
         LAST_LINE.format(manifest=code_span(manifest_filename)),
