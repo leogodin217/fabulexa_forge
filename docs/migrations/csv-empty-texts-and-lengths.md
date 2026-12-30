@@ -28,8 +28,8 @@ SELECT * FROM read_csv('diagnostic_tests.csv', allow_quoted_nulls = false);
 - In a table of one column an empty line is a row. DuckDB reads it as one; Python's
   `csv.DictReader` skips it, and so does any reader that drops blank lines.
 - Cast a length with `CAST(x AS INTERVAL)`: DuckDB reads both forms.
-- A length of more than 2,562,047 hours (292 years) without days or months is a wrong number,
-  in a DuckDB export too, as it was before. The sum of many lengths can reach that: publish it
+- A length whose time part, what stands beside its days and months, is more than 2,562,047
+  hours (292 years) is a wrong number, in a DuckDB export too, as it was before. The sum of many lengths can reach that: publish it
   as a number of hours or seconds.
 
 ## What moved

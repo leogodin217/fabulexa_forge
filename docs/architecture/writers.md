@@ -116,11 +116,11 @@ its DuckDB text. A value no Python value equals (a `TIMESTAMP_NS` between two mi
 [`_arrow_cells.duckdb_texts`](../../src/fabulexa_forge/_arrow_cells.py), which asks DuckDB
 for it: a Python `repr` of a list or of bytes is a notation no reader of a CSV can cast back.
 
-**Limit: a length of more than 2,562,047 hours (292 years) in hours alone.** Arrow, which
-carries every value to both writers, holds the time part of an `INTERVAL` in 64-bit
-nanoseconds. A larger one becomes another number, in the DuckDB file as in the CSV, without a
+**Limit: a length whose time part is more than 2,562,047 hours (292 years).** Arrow, which
+carries every value to both writers, holds the time part of an `INTERVAL`, what stands beside
+its months and days, in 64-bit nanoseconds. A larger one becomes another number, in the DuckDB file as in the CSV, without a
 word: 96,000,000 hours are written as `-1357815:56:40.481480`. Days and months are kept apart
-and have no such limit, so the difference of two timestamps never meets it; the sum of many
+and do not count towards it, so the difference of two timestamps never meets it; the sum of many
 lengths may. Give such a sum as a number of hours or seconds.
 
 The default `TIMESTAMP` and `DOUBLE` forms are the writers' default
