@@ -34,6 +34,7 @@ from fabulexa_forge._sql import (
     validate_date_parse_format,
 )
 from fabulexa_forge.anchor import TemporalGrain, TemporalRender
+from fabulexa_forge.query_text import evaluation_order, read_query
 from fabulexa_forge.written_time import (
     CELL_FORMS,
     DAY,
@@ -2720,6 +2721,94 @@ class SupplementDecl(StrictBaseModel):
         return self
 
 
+# ---------------------------------------------------------------------------
+# Query tables: a table made by a query over the finished tables
+# ---------------------------------------------------------------------------
+
+
+class QueryTableDecl(StrictBaseModel):
+    """One warehouse table whose rows are the answer to a query over the others."""
+
+    name: str
+    """Output table name: a SQL identifier that no other table of the export has,
+    upper and lower case being the same (`query_tables_names_unique`)."""
+    key: list[str]
+    """The result columns that together name one row. Non-empty, each once."""
+    query: str
+    """One DuckDB `SELECT` over the finished tables of the same export: declared
+    tables, `dim_date`, supplements and other query tables, by name. What its text
+    may not say is refused at load (`query_tables_readable`)."""
+    description: str | None = None
+    """Table prose for the README and the manifest. Presentation only: excluded
+    from the incremental fingerprint."""
+    descriptions: dict[str, str] | None = None
+    """Prose by result column. Presentation only: excluded from the incremental
+    fingerprint."""
+    references: dict[str, str] | None = None
+    """Links by result column, each to a `table.column` of the same export."""
+
+    @model_validator(mode="after")
+    def query_table_name_is_sql_identifier(self) -> Self:
+        """`name` matches `_SQL_IDENTIFIER_RE`.
+
+        Raises:
+            ValueError: It does not.
+        """
+        _require_sql_identifier(self.name, "query table name")
+        return self
+
+    @model_validator(mode="after")
+    def query_table_key_well_formed(self) -> Self:
+        """`key` names at least one column, and none twice; as in DuckDB, upper
+        and lower case are the same.
+
+        Raises:
+            ValueError: It is empty, or repeats a column.
+        """
+        if not self.key:
+            raise ValueError(f"query table '{self.name}': 'key' must not be empty")
+        _require_distinct_nonempty(
+            [column.lower() for column in self.key],
+            f"query table '{self.name}': 'key'",
+        )
+        return self
+
+    @model_validator(mode="after")
+    def query_table_documentation_well_formed(self) -> Self:
+        """A present `description` is non-blank; a present `descriptions` is
+        non-empty and has no blank value.
+
+        Raises:
+            ValueError: Any fails.
+        """
+        label = f"query table '{self.name}'"
+        _require_nonblank_str(self.description, f"{label}: 'description'")
+        _require_descriptions_map_valid(self.descriptions, f"{label}: 'descriptions'")
+        return self
+
+    @model_validator(mode="after")
+    def query_table_references_well_formed(self) -> Self:
+        """A present `references` is non-empty, and each target is written
+        `table.column`.
+
+        Raises:
+            ValueError: It is empty, or a target has another form.
+        """
+        if self.references is None:
+            return self
+        label = f"query table '{self.name}': 'references'"
+        if not self.references:
+            raise ValueError(f"{label} must be non-empty when present")
+        for column, target in self.references.items():
+            parts = target.split(".")
+            if len(parts) != 2 or not all(map(_SQL_IDENTIFIER_RE.fullmatch, parts)):
+                raise ValueError(
+                    f"{label}: column '{column}' links to '{target}'; write"
+                    " table.column"
+                )
+        return self
+
+
 class ExportConfig(StrictBaseModel):
     """Top-level export configuration block."""
 
@@ -2766,6 +2855,10 @@ class ExportConfig(StrictBaseModel):
     (`supplements_require_dimensional`); non-empty when present, names
     unique among themselves and against the declared dimensional tables
     (`supplements_names_unique`)."""
+    query_tables: list[QueryTableDecl] | None = None
+    """Tables made by a query over the finished tables; absent means none. Legal
+    only with mode='dimensional' (`query_tables_require_dimensional`); non-empty
+    when present, in any order. They stand in the export after the supplements."""
     _config_dir: Path | None = PrivateAttr(default=None)
 
     @property
@@ -3000,6 +3093,82 @@ class ExportConfig(StrictBaseModel):
                         "supplement 'dim_date' collides with the generated"
                         " calendar's reserved name (date_dimension is present)"
                     )
+        return self
+
+    def _tables_before_queries(self) -> dict[str, str]:
+        """The export's tables but for the query tables, in export order: each
+        name, and how a message calls the table."""
+        tables: dict[str, str] = {}
+        if self.dimensional is not None:
+            for table in self.dimensional.tables:
+                tables[table.name] = f"declared table '{table.name}'"
+        if self.date_dimension is not None:
+            tables["dim_date"] = (
+                "the generated calendar's reserved name 'dim_date'"
+                " (date_dimension is present)"
+            )
+        for supplement in self.supplements or []:
+            tables[supplement.name] = f"supplement '{supplement.name}'"
+        return tables
+
+    @model_validator(mode="after")
+    def query_tables_require_dimensional(self) -> Self:
+        """A present `query_tables` list requires mode='dimensional'.
+
+        Raises:
+            ValueError: `query_tables` present under mode='source' / 'base'.
+        """
+        if self.query_tables is not None and self.mode != "dimensional":
+            raise ValueError(
+                f"query_tables requires mode='dimensional' (got mode={self.mode!r})"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def query_tables_names_unique(self) -> Self:
+        """A present `query_tables` list is non-empty, and none has the name of
+        another table of the export. A query reads names as DuckDB does, so two
+        that differ only in upper and lower case are the same name.
+
+        Raises:
+            ValueError: Empty list, or a name that is taken.
+        """
+        if self.query_tables is None:
+            return self
+        if not self.query_tables:
+            raise ValueError("query_tables must not be empty (omit the field instead)")
+        taken = {
+            name.lower(): owner for name, owner in self._tables_before_queries().items()
+        }
+        for decl in self.query_tables:
+            owner = taken.get(decl.name.lower())
+            if owner is not None:
+                raise ValueError(f"query table '{decl.name}' collides with {owner}")
+            taken[decl.name.lower()] = f"query table '{decl.name}'"
+        return self
+
+    @model_validator(mode="after")
+    def query_tables_readable(self) -> Self:
+        """Every query's text can be read (`read_query`), and the queries can be
+        put in an order (`evaluation_order`).
+
+        Raises:
+            ValueError: A text is refused, named by its table; or queries read
+                each other in a circle.
+        """
+        if self.query_tables is None:
+            return self
+        finished = [
+            *self._tables_before_queries(),
+            *(decl.name for decl in self.query_tables),
+        ]
+        reads: dict[str, tuple[str, ...]] = {}
+        for decl in self.query_tables:
+            try:
+                reads[decl.name] = read_query(decl.query, finished).reads
+            except ValueError as exc:
+                raise ValueError(f"query table '{decl.name}': {exc}") from None
+        evaluation_order(reads)
         return self
 
 

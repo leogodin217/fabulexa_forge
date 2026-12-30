@@ -248,6 +248,18 @@ def test_readme_overlay_is_embedded_when_present(tmp_path: Path) -> None:
     assert config_block["readme_overlay"] == "docs/overlay.md"
 
 
+def test_a_config_without_query_tables_says_so_in_one_line(tmp_path: Path) -> None:
+    """The embedded config names every key a config can have: `query_tables` is
+    null where there are none, one line of its own."""
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    write_minimal_emit(emit_dir)
+
+    document = _build_document(emit_dir, anchor=None, windowed=None)
+
+    assert render_manifest_bytes(document).count(b'    "query_tables": null,\n') == 1
+
+
 def test_anchor_absent_is_null(tmp_path: Path) -> None:
     """No resolved anchor renders the manifest's `anchor` field as null."""
     emit_dir = tmp_path / "emit"
