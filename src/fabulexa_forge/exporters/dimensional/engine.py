@@ -790,7 +790,7 @@ def build_query_specs(
             the pre-parameter surface. Must be None under a window. Either
             way the full-export compile reconciles its SCD-2 closing versions
             at the sidecar's branch `slice_at` (the one-shot's tape's end); a
-            tier-2 `state(T)` compiles through `build_tape_query_specs`,
+            tier-2 `state(T)` compiles through `build_state_query_specs`,
             which reconciles at its tape's `tape_end`.
         election: The resolved election, or None to resolve the all-default
             election internally (every kind elects record_id — the
@@ -848,7 +848,7 @@ def build_query_specs(
         return _build_windowed_query_specs(
             emit, config, anchor, window, notice_sink, resolved_election, tables
         )
-    return _build_full_query_specs(
+    compiled = _compile_tables(
         emit,
         config,
         anchor,
@@ -860,32 +860,30 @@ def build_query_specs(
         resolved_election,
         tables,
     )
+    _report_sites(emit, fork_path, compiled, notice_sink)
+    return [table.spec for table in compiled]
 
 
-def build_tape_query_specs(
+def build_state_query_specs(
     emit: "Emit",
     config: DimensionalConfig,
     anchor: "EffectiveAnchor | None",
-    tape: "TruncatedTape",
+    at_sim_time: int,
     notice_sink: "NoticeSink",
     *,
     election: "Election",
     tables: "Collection[str] | None",
 ) -> list[QuerySpec]:
-    """The full-export compile over an opened truncated tape (tier-2 `state(T)`).
+    """The tables as if the emit's slice ended at T (tier-2 `state(T)`).
 
-    `build_query_specs`' full-export compile (window None) against the tape's
-    sidecar view (`emit.with_sidecar(tape.sidecar)`), every base read
-    resolved through `tape.base_relations`, its SCD-2 closing versions
-    reconciled at `tape.tape_end` — the tape's end at or past `slice_at`,
-    None below it (sprint decision 5: no closing version in an earlier
-    state), never a bound read from the presented sidecar.
+    One horizon's compile (`_compile_horizon`), the one a window runs at its
+    end, its sites reported. No windowed rule runs.
 
     Args:
         emit: The open physical emit.
         config: The validated dimensional config.
         anchor: The resolved EffectiveAnchor, or None.
-        tape: The truncated tape at T (`open_truncated_tape`).
+        at_sim_time: The inclusive position T (ns).
         notice_sink: Receiver for plan notices.
         election: The resolved election.
         tables: The declared names to compile, or None for every table.
@@ -899,21 +897,11 @@ def build_tape_query_specs(
         ExportError: As `build_query_specs`' full-export compile.
     """
     _assert_tables_declared(config, tables)
-    return [
-        with_staged_reads(spec, tape.staged)
-        for spec in _build_full_query_specs(
-            emit.with_sidecar(tape.sidecar),
-            config,
-            anchor,
-            notice_sink,
-            tape.base_relations,
-            require_single_branch(tape.sidecar),
-            tape.tape_end,
-            _reconstructed_at(tape),
-            election,
-            tables,
-        )
-    ]
+    compiled = _compile_horizon(
+        emit, config, anchor, at_sim_time, notice_sink, election, tables
+    )
+    _report_sites(emit, require_single_branch(emit.sidecar), compiled, notice_sink)
+    return [table.spec for table in compiled]
 
 
 def _reconstructed_at(tape: "TruncatedTape") -> int | None:
@@ -931,53 +919,6 @@ def _assert_tables_declared(
         assert declared.issuperset(tables), (
             f"tables selects undeclared name(s): {sorted(set(tables) - declared)}"
         )
-
-
-def _build_full_query_specs(
-    emit: "Emit",
-    config: DimensionalConfig,
-    anchor: "EffectiveAnchor | None",
-    notice_sink: "NoticeSink",
-    base_relations: "Mapping[str, str] | None",
-    fork_path: str,
-    reconcile_at: int | None,
-    reconstructed_at: int | None,
-    election: "Election",
-    tables: "Collection[str] | None",
-) -> list[QuerySpec]:
-    """The full-export compile's specs, its notices reported (`_compile_tables`,
-    then `_report_sites`).
-
-    Args:
-        emit: The open emit (or its truncated view).
-        config: The validated dimensional config.
-        anchor: The resolved EffectiveAnchor, or None.
-        notice_sink: Receiver for plan notices.
-        base_relations: Physical base-table name -> replacing relation, or None.
-        fork_path: The sole branch.
-        reconcile_at: The tape's end SCD-2 closing versions reconcile at, or
-            None for none.
-        reconstructed_at: As `_compile_tables`.
-        election: The resolved election.
-        tables: The declared names to compile, or None for every table.
-
-    Returns:
-        One QuerySpec per compiled table, declaration order.
-    """
-    compiled = _compile_tables(
-        emit,
-        config,
-        anchor,
-        notice_sink,
-        base_relations,
-        fork_path,
-        reconcile_at,
-        reconstructed_at,
-        election,
-        tables,
-    )
-    _report_sites(emit, fork_path, compiled, notice_sink)
-    return [table.spec for table in compiled]
 
 
 def _report_sites(

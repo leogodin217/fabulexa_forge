@@ -42,7 +42,7 @@ from fabulexa_forge.errors import (
     SupplementValueInvalid,
     TemporalRenderRequiresAnchor,
 )
-from fabulexa_forge.exporters.dimensional import warehouse as warehouse_module
+from fabulexa_forge.exporters.dimensional import engine as engine_module
 from fabulexa_forge.notices import COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
 from fabulexa_forge.playback.errors import PlaybackError
 from fabulexa_forge.playback.shaped import ShapedTableDecl, open_shaped_playback
@@ -421,7 +421,7 @@ def test_open_with_supplement_reads_no_base_table_data(
     query_typed_calls: list[int] = []
     tape_opens: list[int] = []
     original_query_typed = Emit.query_typed
-    original_open_truncated_tape = warehouse_module.open_truncated_tape
+    original_open_truncated_tape = engine_module.open_truncated_tape
 
     def _counting_query_typed(
         self: "Emit", sql: str, parameters: tuple[object, ...]
@@ -435,7 +435,7 @@ def test_open_with_supplement_reads_no_base_table_data(
 
     monkeypatch.setattr(Emit, "query_typed", _counting_query_typed)
     monkeypatch.setattr(
-        warehouse_module, "open_truncated_tape", _counting_open_truncated_tape
+        engine_module, "open_truncated_tape", _counting_open_truncated_tape
     )
 
     with open_emit(emit_dir) as emit:

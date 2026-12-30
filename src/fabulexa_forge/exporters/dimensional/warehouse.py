@@ -15,7 +15,6 @@ from dataclasses import replace
 from functools import cached_property, partial
 from typing import TYPE_CHECKING, Literal
 
-from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
 from fabulexa_forge.exporters.date_dimension import (
     check_date_refs_in_range,
     compile_date_dimension_spec,
@@ -23,7 +22,7 @@ from fabulexa_forge.exporters.date_dimension import (
 )
 from fabulexa_forge.exporters.dimensional.engine import (
     build_query_specs,
-    build_tape_query_specs,
+    build_state_query_specs,
 )
 from fabulexa_forge.exporters.dimensional.validation import (
     check_instant_formats,
@@ -195,9 +194,8 @@ class Warehouse:
     ) -> "list[QuerySpec]":
         """The selected tables as if the emit's slice ended at T.
 
-        The declared tables' full-export compile over the truncated tape
-        (`build_tape_query_specs`), its staged relations registered on the emit.
-        No windowed rule runs.
+        The declared tables' full-export compile over the tape cut at T
+        (`build_state_query_specs`). No windowed rule runs.
 
         Args:
             at_sim_time: The inclusive position T (ns).
@@ -207,7 +205,7 @@ class Warehouse:
             As `_assemble`, write_mode 'create'.
 
         Raises:
-            ExportError: As `build_tape_query_specs` and `_assemble`.
+            ExportError: As `build_state_query_specs` and `_assemble`.
         """
         return self._assemble(
             partial(self._compile_state, at_sim_time), tables, "create", None
@@ -233,14 +231,11 @@ class Warehouse:
         self, at_sim_time: int, tables: frozenset[str] | None
     ) -> "list[QuerySpec]":
         """The named declared tables (None: every one) over the tape cut at T."""
-        sidecar = self._emit.sidecar
-        tape = open_truncated_tape(sidecar, require_single_branch(sidecar), at_sim_time)
-        self._emit.register_staged(tape.staged)
-        return build_tape_query_specs(
+        return build_state_query_specs(
             self._emit,
             self._dimensional,
             self._anchor,
-            tape,
+            at_sim_time,
             self._notice_sink,
             election=self._election,
             tables=tables,
@@ -278,7 +273,7 @@ class Warehouse:
         if tables is None:
             declared = compile_declared(None)
         else:
-            names = tables - {spec.table_name for spec in self._static_specs}
+            names = tables & {decl.name for decl in self._dimensional.tables}
             declared = compile_declared(names) if names else []
         static = [
             replace(spec, write_mode=static_write_mode)

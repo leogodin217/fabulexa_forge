@@ -722,7 +722,7 @@ whose `elected-key-duplicate` notices follow the plan's. `window(T1, T2)` is the
 same compile at `T2 − 1` with the log kept from `T1`. So `state` and `window` are
 one compile and cannot drift: a source shape's `state` runs the elected-key check
 `window()` runs and, like it, never refuses for data. A dimensional shape's
-`state(T)` is `build_query_specs` over the truncated tape with `base_relations`.
+`state(T)` is `build_state_query_specs`, the compile over the truncated tape.
 
 | Condition (a source shape's `state(T)`) | Result |
 |---|---|
