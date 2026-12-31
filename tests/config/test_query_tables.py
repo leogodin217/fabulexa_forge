@@ -137,6 +137,41 @@ def test_dim_date_is_a_table_only_with_the_calendar() -> None:
     assert "reads 'dim_date'" in _refusal(_config(reads_calendar))
 
 
+@pytest.mark.parametrize(
+    ("name", "table"),
+    [
+        ("Fact_Customer_Action", "fact_customer_action"),
+        ("DIM_DATE", "dim_date"),
+        ("Region", "region"),
+        ("Later", "later"),
+        ("FACT_session", "fact_session"),
+    ],
+)
+def test_a_with_may_not_take_the_name_of_any_table(name: str, table: str) -> None:
+    """A declared table, the calendar, a supplement, a query table further down and
+    the query's own. Would catch a kind of table that the rule does not know."""
+    query = f"WITH {name} AS (SELECT 1 AS id) SELECT id FROM {name}"
+    message = _refusal(
+        _config(
+            _query_table(query=query),
+            _query_table(name="later"),
+            supplements=[_SUPPLEMENT],
+            date_dimension=_CALENDAR,
+        )
+    )
+    assert (
+        f"query table 'fact_session': WITH {name} takes the name of the finished"
+        f" table '{table}'"
+    ) in message
+
+
+def test_a_with_may_take_a_name_that_only_another_export_has() -> None:
+    """`dim_date` without a calendar, and the bundle's `history`."""
+    for name in ("dim_date", "history"):
+        query = f"WITH {name} AS (SELECT 1 AS id) SELECT id FROM {name}"
+        ExportConfig.model_validate(_config(_query_table(query=query)))
+
+
 def test_a_circle_is_refused() -> None:
     message = _refusal(
         _config(

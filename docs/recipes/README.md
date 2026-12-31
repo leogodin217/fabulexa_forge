@@ -456,7 +456,9 @@ example of this section, the refused ones too.
 
 A query reads tables by name: your declared tables, `dim_date`, supplements and other query
 tables, in any order in the file. `WITH`, subqueries, `VALUES`, `UNPIVOT` and functions that
-make rows out of their arguments (`range`, `unnest`) work as in DuckDB.
+make rows out of their arguments (`range`, `unnest`) work as in DuckDB. Write each `WITH`
+before the part that reads it, and give each name once in a query: otherwise newer versions of
+DuckDB may read it differently.
 
 The table is in the README and the manifest like any other, and the manifest shows the query.
 Every daily portion holds it whole, as the query answers at that moment. A `--from` / `--to`
@@ -467,7 +469,9 @@ of all those rows, or the export stops: a join would drop the others without a w
 ### What is refused, and what to write instead
 
 Forge refuses a query that could answer differently another time, or that nobody could run on
-the published tables. The message names the table and says why, and no file is written.
+the published tables. The message names the table and says why, and no file is written. It
+catches the usual ways to get another answer another time, not every one: for the rest the
+author answers.
 
 | Refused | Because | Write instead |
 |---|---|---|
@@ -484,13 +488,13 @@ the published tables. The message names the table and says why, and no file is w
 | `SELECT patient_id, (SELECT status FROM fact_status_stay AS stay WHERE stay.patient_id = patient.patient_id) AS status FROM dim_patient AS patient` | the subquery stands for one value and finds several rows. That depends on the data: a query can pass until a second row comes | `SELECT patient_id, status, started_at FROM dim_patient JOIN fact_status_stay USING (patient_id)` |
 | `PIVOT fact_status_stay ON status USING count(*) GROUP BY patient_id` | its columns would depend on the data | `PIVOT fact_status_stay ON status IN ('pending', 'active') USING count(*) GROUP BY patient_id` |
 | `FROM records__patient`, `FROM 'dim_patient.csv'`, `FROM main.dim_patient` | the bundle, a file, a name with a schema: only finished tables, by their plain name | `FROM dim_patient` |
-| `WITH dim_patient AS (FROM dim_patient WHERE full_name = 'Bob') FROM dim_patient` | a `WITH` takes the name of the table it reads, which DuckDB calls a circle | `WITH bob AS (FROM dim_patient WHERE full_name = 'Bob') FROM bob` |
-| `WITH raw AS (FROM dim_patient), dim_patient AS (FROM raw) FROM dim_patient` | the same by way of another `WITH`. DuckDB's message advises `main.dim_patient`; rename the `WITH` instead | `WITH raw AS (FROM dim_patient), patient AS (FROM raw) FROM patient` |
+| `WITH dim_patient AS (FROM dim_patient WHERE full_name = 'Bob') FROM dim_patient` | the `WITH` takes the name of a table of the export. Versions of DuckDB differ over which of the two is meant, so no `WITH` may, whether or not it reads the table; the name of the query table itself counts too | `WITH bob AS (FROM dim_patient WHERE full_name = 'Bob') FROM bob` |
 
 ### What forge does not refuse
 
 | Allowed | But | Better |
 |---|---|---|
+| `SELECT patient_id, user AS entered_by FROM dim_patient` | the table has no column `user`, and SQL has a word `user` of its own: every row says `duckdb`. So do `current_user`, `session_user` and `current_role`. With the table in front, as in `patient.user`, a missing column is an error. After `GROUP BY` in a `PIVOT`, `current_date` becomes today's date in the same way, and `current_catalog` the name of the open database, which is another one for whoever runs the query again. No table can stand in front of it there: give the column another name in a subquery first, `PIVOT (SELECT status, stay.current_date AS day FROM fact_status_stay AS stay) …` | `SELECT patient_id, patient.full_name AS entered_by FROM dim_patient AS patient` |
 | `SELECT status, count(*) AS stays FROM fact_status_stay GROUP BY status ORDER BY stays DESC LIMIT 2` | two statuses tie for second place. Forge does not look for ties; somebody who runs the query may get the other one | `SELECT status, count(*) AS stays FROM fact_status_stay GROUP BY status ORDER BY stays DESC, status LIMIT 2` |
 | `avg(date_diff('second', started_at, ended_at) / 3600)` | the hours are `DOUBLE` values, and the last digits of their sum or average can differ when the query is run again | `round(avg(date_diff('second', started_at, ended_at) / 3600), 2)` |
 | `sum(date_diff('second', started_at, ended_at))` | whole numbers add up to a `HUGEINT`, which few tools know and playback hands out as text | `CAST(sum(date_diff('second', started_at, ended_at)) AS BIGINT)` |

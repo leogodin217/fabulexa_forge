@@ -96,10 +96,7 @@ _REASONS = {
     "FROM 'dim_patient.csv'": "reads 'dim_patient.csv'",
     "FROM main.dim_patient": "reads 'main.dim_patient'",
     "WITH dim_patient AS (FROM dim_patient WHERE full_name = 'Bob') FROM dim_patient": (
-        "WITH dim_patient reads the finished table 'dim_patient'"
-    ),
-    "WITH raw AS (FROM dim_patient), dim_patient AS (FROM raw) FROM dim_patient": (
-        'Circular reference to CTE "dim_patient"'
+        "WITH dim_patient takes the name of the finished table 'dim_patient'"
     ),
 }
 """What forge says of each example the page calls refused."""
@@ -465,6 +462,35 @@ def test_a_column_called_current_date_is_read_with_its_table_in_front(
         query = f"{visit} SELECT {column} AS day FROM visit"
         code, printed = _export(recipe_emit_dir, out, _with_query(query, ["day"]))
         assert code == expected, printed
+
+
+def test_a_word_of_sqls_own_stands_in_for_a_missing_column(
+    recipe_emit_dir: Path, tmp_path: Path
+) -> None:
+    """Would catch: a page that warns of what forge or DuckDB refuses by now, or a way
+    of writing it that still hides the missing column."""
+    pivot = "ON status IN ('pending', 'active') USING count(*) GROUP BY"
+    stays = "SELECT status, {} AS day FROM fact_status_stay AS stay"
+    out = tmp_path / "out.duckdb"
+    for query, key, found in (
+        ("SELECT patient_id, user AS x FROM dim_patient", "patient_id", "duckdb"),
+        (f"PIVOT fact_status_stay {pivot} current_date", "current_date", None),
+        (f"PIVOT fact_status_stay {pivot} current_catalog", "current_catalog", None),
+        (f"PIVOT ({stays.format('stay.started_at::DATE')}) {pivot} day", "day", None),
+    ):
+        code, printed = _export(recipe_emit_dir, out, _with_query(query, [key]))
+        assert code == 0, printed
+        if found is not None:
+            assert {row[1] for row in _rows(out, "FROM example")} == {found}
+        out.unlink()
+
+    for query, key in (
+        ("SELECT patient_id, patient.user AS x FROM dim_patient AS patient", "x"),
+        (f"PIVOT ({stays.format('stay.current_date')}) {pivot} day", "day"),
+    ):
+        code, printed = _export(recipe_emit_dir, out, _with_query(query, [key]))
+        assert code == 1
+        assert "does not have a column named" in printed
 
 
 def test_try_turns_a_value_that_fails_into_a_missing_one(

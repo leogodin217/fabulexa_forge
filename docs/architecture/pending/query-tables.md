@@ -210,15 +210,16 @@ Every refusal names the query table and comes before anything is written.
   finished tables, the query's own `WITH` names, subqueries, joins, `VALUES`, `UNPIVOT`,
   `PIVOT` with its values listed, and functions that make rows from their arguments alone.
 - Queries read each other in a circle; the message names the circle.
-- **A `WITH` takes the name of a finished table** (owner, *mend*), in any upper or lower case, at any
+- **A `WITH` takes the name of a finished table** (owner), in any upper or lower case, at any
   depth, whether or not it reads the table. Finished tables are the declared ones, the calendar, the
   supplements and all query tables, the query's own included, for the learner's file holds it. DuckDB
   versions differ over which of the two such a name means: with a table `b`, `WITH a AS (FROM b), b AS
   (SELECT 'own' AS v) FROM a` answers from the `WITH` in 1.3 and from the table in 1.4 and 1.5,
   without an error. The author picks another name.
 - **It would give another answer another time:** a function that DuckDB marks as changing
-  (`random()`, `now()`), the clock words (always when bare, since DuckDB reads `current_date` as
-  a column if there is one, else as the clock; `table.current_date` is the column), the clock functions that it marks wrongly
+  (`random()`, `now()`), the clock words (when bare, since DuckDB reads `current_date` as
+  a column if there is one, else as the clock; `table.current_date` is the column; one after
+  `GROUP BY` in a `PIVOT` gets through, see Limits), the clock functions that it marks wrongly
   (`current_localtime()`, `current_localtimestamp()`, `age(x)`), and sampling. DuckDB marks its
   117 macros not at all, `nullif` and `split_part` among them: a macro is allowed unless what it
   stands for is refused (`json_group_array` without an order).
@@ -450,10 +451,16 @@ A recipe lands with the feature, and shows that a query table need not be a summ
   name is in them: one that is used before it is written (`WITH a AS (FROM z), z AS (…)`: an error
   there), and one name given at two depths (another answer; tried with 1.3.2, 1.4.5 and 1.5.6). The
   author documentation says to write each `WITH` before its use and to give each name once.
+- Two words that DuckDB answers itself where the table has no such column are not refused (owner: rather
+  advice than ever more rules). `PIVOT … GROUP BY current_date`, and the other clock words there, reads
+  the clock, and `current_catalog` and `current_schema` there the open database, of which the first has
+  another name for the learner: DuckDB's tree holds what follows as plain text. `user`, `current_user`, `session_user` and
+  `current_role` give the database user's name, the same in every row. The author documentation says
+  how to write such a column so that a missing one is an error.
 
 ## Cases for the build
 
-- A `WITH` name equal to a finished table: refused from the text (*mend*).
+- A `WITH` name equal to a finished table: refused from the text.
 - Names in other upper or lower case than the config's.
 - A query that ends in a comment or a semicolon.
 - A column of an input table called `today` or `current_date`.
