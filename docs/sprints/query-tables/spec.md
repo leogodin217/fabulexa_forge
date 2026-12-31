@@ -15,7 +15,7 @@
 | 6 | The compile hands out whole tables beside what it delivers | 2 | done | d28c89b1 |
 | 7 | Query tables in an export: whole, in portions, as a range | 3, 4, 5, 6, 12 | done | 210bbbcb |
 | 8 | Query tables in playback | 7 | done | 9f25bc53 |
-| 9 | Query tables on a corrupted bundle | 8 | building | |
+| 9 | Query tables on a corrupted bundle | 8 | done | 21b8d0c3 |
 | 10 | `CLAUDE.md`, the author documentation, the lists of features | 7, 11 | done | 5ee64329 |
 | 11 | A supplement's CSV file is read by the same rule | 3 | done | 882aefe8 |
 | 12 | The README says of a link only what is true of every link | 5 | done | 6ef812e2 |
@@ -54,6 +54,9 @@ Found while building and reviewing.
 18. **A link between a date and a date with a time, or between two kinds of number, was compared as text** and refused though it holds. Compared as DuckDB's `=` does; other differing types as text, and the README says which. (Step 7) A time with a zone against a date or a time without one stays text: whether that link holds depends on the reader's zone. (Step 8, first)
 19. **`date_diff('hour', …)` counts hour marks crossed, not hours**, so the recipe and the advice added up untrue hours. Seconds first, then divided. (Step 10)
 20. **A query that joins the calendar lost the rows outside its range without a word**, where the guard saw only what is delivered. A table that a query meets together with the calendar, directly or by way of another query table, is held to the calendar whole, in every kind of export and in playback; every other one as it is delivered. (Step 8)
+21. **A corrupted bundle that lost a warehouse table called `history`**: DuckDB would have read the bundle's own. Forge refuses to ask it. (Step 9)
+22. **What fails while a declared table is built was told as the query's failure**, with the advice `TRY(…)`. It is told as that table's own, whoever asks first. (Step 9)
+23. **A subquery that finds a doubled row fails, and `TRY` does not help.** The message advises a join. (Step 9)
 
 ## For every step
 
