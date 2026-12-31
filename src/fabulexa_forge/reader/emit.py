@@ -1,7 +1,7 @@
 """Emit I/O layer for fabulexa_forge.reader.
 
 Provides open_emit (file-location, JSON-parse, Sidecar.from_raw delegation,
-read-only DuckDB open), the Emit handle (query, query_typed,
+read-only DuckDB open), the Emit handle (query, probe, probe_author_query, query_typed,
 query_typed_batches, query_batches, register_staged, close, context manager),
 and configured_connection (any other DuckDB database under the emit connection's
 resource settings).
@@ -18,7 +18,7 @@ import os
 import re
 import shutil
 import tempfile
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 from fabulexa_forge._sql import (
     BOOL_TEXT_UNMATCHED_MARK,
     DURATION_NOT_WHOLE_MARK,
+    NO_EXTENSIONS,
     register_render_functions,
 )
 from fabulexa_forge.errors import (
@@ -54,7 +55,11 @@ from fabulexa_forge.reader.errors import (
     SidecarParseError,
 )
 from fabulexa_forge.reader.sidecar import Sidecar
-from fabulexa_forge.reader.staging import STAGED_SCHEMA_PREFIX, StagingStore
+from fabulexa_forge.reader.staging import (
+    STAGED_SCHEMA_PREFIX,
+    StagingStore,
+    author_setting,
+)
 
 _BASE_JSON = "base.json"
 _RUN_DUCKDB = "run.duckdb"
@@ -227,9 +232,11 @@ class _DuckDBSettings:
     memory_limit: str
     temp_directory: Path
 
-    def config(self) -> dict[str, str | int]:
-        """The settings as a `duckdb.connect` config mapping."""
+    def config(self) -> dict[str, str | int | bool]:
+        """The settings as a `duckdb.connect` config mapping, `NO_EXTENSIONS` with
+        them."""
         return {
+            **NO_EXTENSIONS,
             "threads": self.threads,
             "temp_directory": str(self.temp_directory),
             "memory_limit": self.memory_limit,
@@ -386,7 +393,8 @@ def _open_duckdb_readonly(run_duckdb_path: Path) -> "_duckdb.DuckDBPyConnection"
     """Open run.duckdb read-only under the emit connection's DuckDB settings.
 
     The connect config carries the capped thread count, the spill directory,
-    and the memory limit (`_duckdb_settings`). The session starts in UTC
+    and the memory limit (`_duckdb_settings`), and lets DuckDB neither install nor
+    load an extension (`NO_EXTENSIONS`). The session starts in UTC
     (`_INITIAL_ZONE_SQL`).
 
     Args:
@@ -464,7 +472,8 @@ def configured_connection(
     files. On leaving the block the connection is closed and its subdirectory
     removed, so what the process keeps is bounded by the connections open at
     once; one exit hook removes those still open at process exit. No setting
-    changes what a statement returns. The session starts in UTC
+    changes what a statement returns. As on the emit connection, DuckDB neither
+    installs nor loads an extension (`NO_EXTENSIONS`). The session starts in UTC
     (`_INITIAL_ZONE_SQL`).
 
     A file this process already holds open under DuckDB's defaults is opened
@@ -673,13 +682,40 @@ class Emit:
         """
         return self._rows(sql, parameters, consumes=False)
 
+    def probe_author_query(self, sql: str) -> list[tuple[object, ...]]:
+        """Execute a statement that holds an author's query, as `probe` does, on one
+        thread and with the bundle's tables out of its reach (`author_setting`).
+
+        For what is asked of the query beside its answer, such as a DESCRIBE; the
+        answer itself is a staged relation (`StagedRelation.author_query`).
+
+        Args:
+            sql: A read-only SQL statement.
+
+        Returns:
+            All result rows as tuples, in the statement's result order.
+
+        Raises:
+            RunDatabaseError: As `query`; also when `sql` names a table of the bundle.
+        """
+        return self._rows(sql, (), consumes=False, author_query=True)
+
     def _rows(
-        self, sql: str, parameters: tuple[object, ...], consumes: bool
+        self,
+        sql: str,
+        parameters: tuple[object, ...],
+        consumes: bool,
+        author_query: bool = False,
     ) -> list[tuple[object, ...]]:
-        """`query` and `probe`'s one body: run `sql` under the staging store's
-        read (`StagingStore.reading`, `consumes` as given), fetch every row."""
+        """The one body of `query`, `probe` and `probe_author_query`: run `sql` under
+        the staging store's read (`StagingStore.reading`, `consumes` as given), fetch
+        every row. `author_setting` holds for `sql` alone, not for what it reads, which
+        is built before."""
         try:
-            with self._staging.reading(self._conn, sql, consumes):
+            with (
+                self._staging.reading(self._conn, sql, consumes),
+                author_setting(self._conn) if author_query else nullcontext(),
+            ):
                 rows = self._conn.execute(sql, list(parameters)).fetchall()
         except Exception as exc:
             raise run_database_error("query failed", exc) from exc
@@ -951,7 +987,8 @@ def open_emit(emit_dir: Path) -> Emit:
     FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT (memory limit) and
     FABULEXA_FORGE_DUCKDB_TEMP_DIR (spill directory). The latter two must
     hold for the life of the process: DuckDB refuses a second connection to
-    one database under a different configuration.
+    one database under a different configuration. Not configurable: DuckDB neither
+    installs nor loads an extension by itself, so a statement that needs one fails.
 
     The session's time zone is UTC until `pin_session_timezone` sets the anchor's,
     so a zone-bearing value reads the same on every machine.

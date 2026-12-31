@@ -1,6 +1,6 @@
 # Query Tables
 
-**Status:** built; the parts marked *mend* are decided (2026-12-31) and not built yet. Page: "A
+**Status:** built, and mended on 2026-12-31. Page: "A
 warehouse table made by a query over the finished tables" (2026-12-30). What the mend rests on, with
 the evidence: the findings "Query tables evaluated: sound architecture, two hidden dependencies to
 mend before landing" and "Two declared warehouse tables may differ only in upper and lower case".
@@ -96,7 +96,7 @@ wording, "in every file format of the warehouse export", stands.
 3. **Each query runs once**, in order, on one thread. The published names exist for that query
    alone, as a `WITH` in front of it; on the connection the stored tables keep forge's own
    staged names, so a warehouse table called `history` never hides the bundle's. Its answer is a temporary table too, which later queries and the writer read.
-   While DuckDB describes or runs the author's text, the bundle is out of its reach (below, *mend*).
+   While DuckDB describes or runs the author's text, the bundle is out of its reach (below).
 4. **The key and the links are checked** on that answer.
 5. Only then is the first file or table of the export written. To the writers, the README, the manifest
    and playback, a query table is a compiled table like any other, delivered as `snapshot`.
@@ -108,9 +108,9 @@ at load and may not import from `exporters`, so it stands beside `predicate_valu
 other, beside the calendar and the supplements, evaluates and checks. It knows compiled tables
 by name and nothing of grains, windows or tapes. The dimensional compile learns one new thing: to hand out, for the tables asked for,
 the whole state at the horizon beside what it delivers. Staging learns that a relation may
-have to be built on one thread. Writers learn nothing of queries.
+be an author's query, built under a setting of its own. Writers learn nothing of queries.
 
-### What the author's text can reach (*mend*)
+### What the author's text can reach
 
 Forge's reading of the text decides which tables a query may read, and it copies DuckDB's rules
 for what a name means. DuckDB changed those rules in 1.4. So a second barrier stands behind it that
@@ -118,18 +118,18 @@ knows none of them.
 
 - **The search path.** While an author's text is described or run, and only then, the
   connection's search path is `temp`. A bundle's table named in it, plainly or as `main.history`, is then
-  one that does not exist, where today it answers with raw rows. The path is put back however the
+  one that does not exist, where else it would answer with raw rows. The path is put back however the
   statement ends, as the number of threads is, each of the two by itself: an interrupt while one is put
-  back must not leave the other.
+  back must not leave the other. One that hits the putting back itself is why that is tried twice.
 - **It belongs to the same mark as the one thread.** Only the answer to an author's query is built on
-  one thread today, so the staged relation's `one_thread` becomes the mark of an author's query, and
-  it means both. The reader describes an author's text under the same setting.
+  one thread, so the staged relation has one mark, `author_query`, and it means both. The reader
+  describes an author's text under the same setting (`Emit.probe_author_query`).
 - **What a query reads is built before the path is set.** Those tables come from the bundle. The
   staging store builds what a relation reads first, each relation by itself, so nothing has to be put
   in order for it. Tried inside forge, playback, portions and a corrupted bundle included.
 - **No extensions.** Forge's connections neither install nor load a DuckDB extension by themselves.
-  Today `'10.0.0.1'::INET` downloads program code into the author's home folder, and the export then
-  depends on the computer. With both settings off a query that needs an extension is refused before
+  By DuckDB's default `'10.0.0.1'::INET` downloads program code into the author's home folder, and
+  the export then depends on the computer. With both settings off a query that needs an extension is refused before
   any query runs, whatever the home folder holds. What DuckDB's Python package has built in (JSON,
   time zones) goes on working.
 
@@ -137,16 +137,15 @@ The text check stays: it gives the good messages, the order of the queries, and 
 and chance. It alone keeps out a name with the database in front (`run.main.history`) and
 DuckDB's own lists (`duckdb_tables()`), which the path does not reach (tried).
 
-### What planning reads (*mend*)
+### What planning reads
 
-Planning describes each table that a query reads or links to, before that table is stored. In a
-portion or an ask such a table's SQL reads temporary tables of the moment. Planning gets that SQL as
-bare text today and works only because the moment happens to be among the two that staging still
-holds. From now on it gets **each table's columns**, not its SQL. Whoever has the compiled table
-describes it, and registers what the table reads (`QuerySpec.staged`) immediately before, as every
-other place that runs a compiled table's SQL does. `WholeTables` therefore keeps the compiled table as it
-was before it was stored, in place of its text. When a playback is opened, the tables' SQL reads the
-bundle itself and there is nothing to register.
+Planning gets **each table's columns**, not its SQL. Each table that a query reads or links to is
+described before it is stored, and in a portion or an ask its SQL reads temporary tables of the
+moment. So whoever has the compiled table describes it, and registers what the table reads
+(`QuerySpec.staged`) immediately before, as every other place that runs a compiled table's SQL does:
+the check depends on no number of moments that staging still holds. `WholeTables` keeps the
+compiled table as it was before it was stored for this. When a playback is opened, the tables' SQL
+reads the bundle itself and there is nothing to register.
 
 `WholeTables` stays an object that the compile fills on the way; that is a finding of its own, for
 the next feature on this path.
@@ -240,7 +239,7 @@ DuckDB 1.3.2's own list: of the functions marked consistent that take no argumen
 and return a time or a length of time, these three read the clock.
 
 **From the columns, before a query runs:** a column that does not exist (DuckDB's own message,
-with its suggestions); a type or function that lives in a DuckDB extension (*mend*; forge's own
+with its suggestions); a type or function that lives in a DuckDB extension (forge's own
 message, since DuckDB's advises to install it: a query can use only what DuckDB has built in; for a
 type, keep the value as text); a result column without a usable name, held to the rule declared columns
 have; a `key`, `descriptions` or `references` entry naming a column or a target that does not exist.
@@ -398,7 +397,7 @@ A recipe lands with the feature, and shows that a query table need not be a summ
    `history` had 1 row instead of 805,007). Lost too: a separate
    database holding only the finished tables. It would shut the raw bundle out physically, but
    needs a second way for rows to reach the writers and playback. The text check and the search path
-   shut it out together; the text check alone does so only while it knows DuckDB's rules (*mend*; the
+   shut it out together; the text check alone does so only while it knows DuckDB's rules (the
    first version of this line said "as surely"). One thread, because with 32 a `DOUBLE` sum over a million rows gave 18 answers in
    20 runs, and with one thread 1; the visits query took 0.03 s either way.
    *Would change my mind:* a query that takes minutes on one thread.
@@ -453,8 +452,9 @@ A recipe lands with the feature, and shows that a query table need not be a summ
   author documentation says to write each `WITH` before its use and to give each name once.
 - Two words that DuckDB answers itself where the table has no such column are not refused (owner: rather
   advice than ever more rules). `PIVOT … GROUP BY current_date`, and the other clock words there, reads
-  the clock, and `current_catalog` and `current_schema` there the open database, of which the first has
-  another name for the learner: DuckDB's tree holds what follows as plain text. `user`, `current_user`, `session_user` and
+  the clock, and `current_catalog` and `current_schema` there say where DuckDB looks for a table: under
+  the search path of an author's query `temp` and `main`, for the learner the name of the opened file
+  and `main`. DuckDB's tree holds what follows as plain text. `user`, `current_user`, `session_user` and
   `current_role` give the database user's name, the same in every row. The author documentation says
   how to write such a column so that a missing one is an error.
 

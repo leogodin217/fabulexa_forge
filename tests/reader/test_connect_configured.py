@@ -490,7 +490,7 @@ def test_sites_open_a_file_the_process_holds_open(
     act: Callable[[Emit, Path], None],
 ) -> None:
     """A caller's own plain connection refuses none of the sites, keeps its
-    resources and session zone, and stays usable; forge's spill subdirectory
+    resources, session zone and extensions, and stays usable; forge's spill subdirectory
     is still removed."""
     spill = tmp_path / "spill"
     set_environment(
@@ -501,6 +501,10 @@ def test_sites_open_a_file_the_process_holds_open(
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
     zone_sql = "SELECT current_setting('TimeZone')"
+    extensions_sql = (
+        "SELECT current_setting('autoinstall_known_extensions'),"
+        " current_setting('autoload_known_extensions')"
+    )
     with (
         open_emit(write_minimal_emit(emit_dir)) as emit,
         duckdb.connect(str(out)) as held,
@@ -510,6 +514,7 @@ def test_sites_open_a_file_the_process_holds_open(
         act(emit, out)
         assert resource_settings(held) == before
         assert held.execute(zone_sql).fetchone() == ("Asia/Tokyo",)
+        assert held.execute(extensions_sql).fetchone() == (True, True)
     assert list(spill.iterdir()) == []
 
 

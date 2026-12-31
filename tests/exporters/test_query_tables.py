@@ -14,6 +14,7 @@ names the table, speaks of the author's own lines and leaves nothing written.
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -21,9 +22,16 @@ import duckdb
 import pytest
 from _support.conformant import assert_conformant
 from _support.notices import discard_notice_sink
-from _support.shop_world import DAY, build_shop_emit, export_shop, shop_config
+from _support.shop_world import DAY, TAPE_END, build_shop_emit, export_shop, shop_config
 
+from exporters.dimensional.test_journey_grain import (
+    _config,
+    _journey_table,
+    write_journey_world,
+)
 from fabulexa_forge.anchor import resolve_effective_anchor
+from fabulexa_forge.config import models
+from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.errors import (
     ExportError,
     QueryTableRefused,
@@ -31,15 +39,21 @@ from fabulexa_forge.errors import (
 )
 from fabulexa_forge.exporters import query_tables
 from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.exporters.dimensional.warehouse import Warehouse
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.query_spec import query_spec_arrow
+from fabulexa_forge.exporters.supplements import load_supplements
+from fabulexa_forge.incremental.driver import export_incremental_next, export_window
+from fabulexa_forge.incremental.windows import parse_range
+from fabulexa_forge.playback.refusal import PlaybackRefused
+from fabulexa_forge.playback.shaped import open_shaped_playback
+from fabulexa_forge.query_text import QueryText
 from fabulexa_forge.reader import staging
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import RunDatabaseError
 
 if TYPE_CHECKING:
-    from fabulexa_forge.config.models import ExportConfig
     from fabulexa_forge.reader.staging import StagedRelation
 
 Format = Literal["csv", "duckdb"]
@@ -317,7 +331,7 @@ def test_a_query_runs_once_and_on_one_thread(
     for query in _ALL:
         text = str(query["query"]).strip()
         (relation,) = [r for r in built if text in r.statements[0]]
-        assert relation.one_thread
+        assert relation.author_query
     # Nor is any table that a query reads built twice.
     assert len({relation.name for relation in built}) == len(built)
 
@@ -438,22 +452,24 @@ def test_unusual_types_come_through(shop: Path, tmp_path: Path, fmt: Format) -> 
             assert lines[1] == 'c001,1500,15 days,"[500, 1000]",a,'
 
 
+_HISTORY = {
+    "name": "history",
+    "role": "dim",
+    "scd": "type1",
+    "source": {"grain": "records", "kind": "customer"},
+    "key": ["id"],
+    "columns": [{"name": "id", "from": "record_id"}],
+}
+
+
 def test_a_warehouse_table_called_history_hides_nothing(
     shop: Path, tmp_path: Path
 ) -> None:
     """The query reads the warehouse's `history`; the bundle's own is what it was for
     whatever reads it on the same connection afterwards."""
-    history = {
-        "name": "history",
-        "role": "dim",
-        "scd": "type1",
-        "source": {"grain": "records", "kind": "customer"},
-        "key": ["id"],
-        "columns": [{"name": "id", "from": "record_id"}],
-    }
     config = shop_config(
         [_one("seen", "id", "SELECT id FROM history")],
-        dimensional={"tables": [history]},
+        dimensional={"tables": [_HISTORY]},
     )
     with open_emit(shop) as emit:
         before = emit.query("SELECT count(*) FROM history", ())
@@ -462,7 +478,7 @@ def test_a_warehouse_table_called_history_hides_nothing(
         plan = query_tables.plan_query_tables(
             emit,
             queries,
-            {"history": "SELECT 'x' AS id"},
+            {"history": [("id", "VARCHAR")]},
             "create",
             discard_notice_sink,
         )
@@ -472,6 +488,134 @@ def test_a_warehouse_table_called_history_hides_nothing(
         assert emit.query(made["seen"].sql, ()) == [("x",)]
         assert emit.query("SELECT count(*) FROM history", ()) == before
     assert _rows(shop, config, tmp_path, "seen") == [("c001",), ("c002",), ("c003",)]
+
+
+def _everywhere(emit_dir: Path, config: ExportConfig, tmp_path: Path) -> list[Rows]:
+    """The first query table of `config` at the bundle's end, as each kind of export
+    gives it: in full, after the last portion, in a range, and on a playback head by
+    `state` and by `window`."""
+    (name, *_) = [decl.name for decl in config.query_tables or []]
+    supplements = load_supplements(config, Path())
+    given = (discard_notice_sink, None, supplements)
+    full, drip, ranged = (tmp_path / f"{n}.duckdb" for n in ("full", "drip", "range"))
+    with open_emit(emit_dir) as emit:
+        anchor = resolve_effective_anchor(
+            emit.sidecar.runtime(), None, datetime(2024, 1, 1), "UTC"
+        )
+        span = parse_range("2024-01-01", "2024-04-01", anchor)
+        export_dimensional(emit, config, full, "duckdb", anchor, *given)
+        while export_incremental_next(
+            emit, config, drip, "duckdb", anchor, *given
+        ).report:
+            pass
+        export_window(emit, config, ranged, "duckdb", anchor, span, None, *given)
+        head = open_shaped_playback(emit, config, anchor, discard_notice_sink)
+        asked = (*head.state(TAPE_END, [name]), *head.window(10, TAPE_END, [name]))
+    answers = [[tuple(row.values()) for row in t.table.to_pylist()] for t in asked]
+    for out in (full, drip, ranged):
+        with _published(out) as conn:
+            answers.append(conn.execute(f'FROM "{name}"').fetchall())
+    return answers
+
+
+def test_what_a_query_reads_comes_from_the_bundle_in_every_export(
+    shop: Path, tmp_path: Path
+) -> None:
+    """DuckDB finds nothing of the bundle while it runs a query; the tables that the
+    query reads are made from it all the same: declared ones, one of them called as a
+    table of the bundle is, one in two parts, a supplement, the calendar, another query
+    table. Would catch: an input that is built only when the query asks for it."""
+    note = {"name": "note", "columns": {"n": "BIGINT"}, "rows": [{"n": 7}]}
+    own = _one("own", "id", "SELECT id, n FROM history, note")
+    top = _one(
+        "top",
+        "id",
+        "SELECT id, n, min(day_name) AS first FROM own, dim_date"
+        " WHERE date = DATE '2024-01-01' GROUP BY ALL",
+    )
+    config = shop_config(
+        [top, own], dimensional={"tables": [_HISTORY]}, supplements=[note]
+    )
+    first_day = [(f"c00{i}", 7, "Monday") for i in (1, 2, 3)]
+    assert _everywhere(shop, config, tmp_path) == [first_day] * 5
+
+    journey = tmp_path / "journey"
+    journey.mkdir()
+    write_journey_world(journey)
+    parts = {
+        **_config(_journey_table()),
+        "query_tables": [
+            _one(
+                "longest",
+                "state",
+                "SELECT state, count(*) AS n FROM fact_journey GROUP BY state",
+            )
+        ],
+        "incremental": {"period": "day"},
+    }
+    answers = _everywhere(journey, ExportConfig.model_validate(parts), tmp_path / "j")
+    assert answers == [answers[0]] * 5
+    assert len(answers[0]) == 4
+
+
+_SLIPPED = ("history", "main.history", "records__customer")
+
+
+def _slips_through(monkeypatch: pytest.MonkeyPatch, table: str) -> ExportConfig:
+    """A config whose query `q` reads a table of the bundle, as if the text check had
+    taken its name for one of the query's own."""
+    text = f"SELECT DISTINCT record_id FROM {table}"
+    slipped = QueryText(reads=(), ordered=False, select=text)
+    monkeypatch.setattr(models, "read_query", lambda _text, _finished: slipped)
+    return shop_config([_one("q", "record_id", text)])
+
+
+@pytest.mark.parametrize("step", ["described", "run"])
+@pytest.mark.parametrize("table", _SLIPPED)
+def test_a_query_past_the_text_check_does_not_find_the_bundle(
+    shop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, table: str, step: str
+) -> None:
+    """Would catch: raw rows in a published table where a newer DuckDB reads a name in
+    another way than the check does. The path that keeps them out is set for the
+    description, and, should that ever let one pass, for the run."""
+    config = _slips_through(monkeypatch, table)
+    if step == "run":
+        monkeypatch.setattr(
+            query_tables, "_result_columns", lambda *_: [("record_id", "VARCHAR")]
+        )
+    message = _refusal(shop, tmp_path, config, QueryTableRefused)
+    name = table.removeprefix("main.")
+    assert message.startswith(
+        f"query table 'q': Catalog Error: Table with name {name} does not exist!"
+    )
+
+
+def test_a_query_leaves_the_connection_as_it_was(shop: Path) -> None:
+    """After a good query, one refused by its columns and one that fails on a value,
+    whoever reads the bundle next finds it, on the threads that were asked for."""
+    setting = (
+        "SELECT current_setting('threads'), current_setting('search_path'),"
+        " (SELECT count(*) FROM history), (SELECT count(*) FROM main.records__order)"
+    )
+    with open_emit(shop) as emit:
+        anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
+
+        def last(query: str) -> Any:
+            config = shop_config([_one("q", "visit", query)])
+            head = open_shaped_playback(emit, config, anchor, discard_notice_sink)
+            return head.state(TAPE_END, ["q"])[0].table.num_rows
+
+        before = emit.query(setting, ())
+        assert before[0][0] != 1
+        assert last("SELECT DISTINCT visit FROM fact_action") == 4
+        assert emit.query(setting, ()) == before
+        for error, query in (
+            (QueryTableRefused, "SELECT nope AS visit FROM fact_action"),
+            (PlaybackRefused, "SELECT visit::BIGINT AS visit FROM fact_action"),
+        ):
+            with pytest.raises(error, match="query table 'q'"):
+                last(query)
+            assert emit.query(setting, ()) == before
 
 
 def _finished(emit: Any, select: str) -> Any:
@@ -599,6 +743,82 @@ def test_what_the_columns_show_is_refused_before_a_query_runs(
     assert expected in message
     assert message.startswith("query table 'q': ")
     assert "_forge" not in message
+
+
+_NEEDS_EXTENSION = {
+    "SELECT visit, ('10.0.0.1'::INET)::VARCHAR AS x FROM fact_action": (
+        "the type INET belongs to DuckDB's extension 'inet', and a query can use only"
+        " what DuckDB has built in; keep the value as text"
+    ),
+    "SELECT visit, stem(action, 'english') AS x FROM fact_action": (
+        "the function stem() belongs to DuckDB's extension 'fts', and a query can use"
+        " only what DuckDB has built in"
+    ),
+}
+
+
+@pytest.mark.parametrize("holds", ["nothing", "the extension"])
+@pytest.mark.parametrize("query", _NEEDS_EXTENSION)
+def test_a_query_that_needs_an_extension_is_refused(
+    shop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, query: str, holds: str
+) -> None:
+    """Whatever the home folder holds, and nothing is put there. The extension is a
+    stand-in, a file of that name in the place where DuckDB looks: DuckDB would stumble
+    over it if it tried to load it. Would catch: an export that works on the author's
+    computer and on no other, or one that downloads program code."""
+    home = tmp_path / "home"
+    platform = duckdb.sql("PRAGMA platform").fetchall()[0][0]
+    folder = home / ".duckdb/extensions" / f"v{duckdb.__version__}" / platform
+    folder.mkdir(parents=True)
+    if holds == "the extension":
+        for name in ("inet", "fts"):
+            (folder / f"{name}.duckdb_extension").write_text("a stand-in")
+    before = sorted(home.rglob("*"))
+    monkeypatch.setenv("HOME", str(home))
+
+    config = shop_config([_one("q", "visit", query)])
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    message = _refusal(shop, exports, config, QueryTableRefused)
+    assert message == f"query table 'q': {_NEEDS_EXTENSION[query]}"
+    assert sorted(home.rglob("*")) == before
+
+
+@pytest.mark.parametrize(
+    ("expression", "said"),
+    [
+        (
+            "stemm(action)",
+            "Scalar Function with name stemm does not exist!\nDid you mean",
+        ),
+        ("action::INETT", "Type with name INETT does not exist!"),
+    ],
+)
+def test_a_misspelt_type_or_function_keeps_duckdbs_message(
+    shop: Path, tmp_path: Path, expression: str, said: str
+) -> None:
+    config = shop_config(
+        [_one("q", "visit", f"SELECT visit, {expression} AS x FROM fact_action")]
+    )
+    message = _refusal(shop, tmp_path, config, QueryTableRefused)
+    assert message.startswith(f"query table 'q': Catalog Error: {said}")
+
+
+def test_what_duckdb_has_built_in_goes_on_working(shop: Path, tmp_path: Path) -> None:
+    """JSON, time zones and sorting by a language's rules are extensions by name, and
+    part of DuckDB's Python package."""
+    query = """
+        SELECT customer_id,
+               json_extract_string(to_json({'n': customer_name}), 'n') AS name,
+               TIMESTAMPTZ '2024-01-01 00:00:00+00' AT TIME ZONE 'Asia/Tokyo' AS at,
+               ('{"n": 1}'::JSON ->> 'n')::BIGINT AS n
+        FROM dim_customer ORDER BY customer_name COLLATE de
+    """
+    config = shop_config([_one("q", "customer_id", query)])
+    assert _rows(shop, config, tmp_path, "q") == [
+        (customer, name, datetime(2024, 1, 1, 9), 1)
+        for customer, name in (("c001", "Ann"), ("c002", "Ben"), ("c003", "Cy"))
+    ]
 
 
 _FROM_ROWS: dict[str, tuple[dict[str, Any], str]] = {

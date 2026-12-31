@@ -20,6 +20,7 @@ from fabulexa_forge.reader import (
     SidecarParseError,
     SidecarStructureError,
     UnsupportedBaseFormatVersionError,
+    configured_connection,
     open_emit,
 )
 
@@ -350,3 +351,32 @@ def test_open_emit_bad_duckdb_threads_value_refused(
     message = str(excinfo.value)
     assert "FABULEXA_FORGE_DUCKDB_THREADS" in message
     assert repr(value) in message
+
+
+# ---------------------------------------------------------------------------
+# No extension is installed or loaded, whatever a statement names
+# ---------------------------------------------------------------------------
+
+
+def test_forges_connections_neither_install_nor_load_an_extension(
+    tmp_path: Path,
+) -> None:
+    """On the emit connection and on a configured one; what DuckDB has built in works.
+    Would catch: an export that depends on the home folder or the internet."""
+    write_minimal_emit(tmp_path)
+    settings = (
+        "SELECT current_setting('autoinstall_known_extensions'),"
+        " current_setting('autoload_known_extensions')"
+    )
+    built_in = (
+        "SELECT json_extract_string('{\"a\": 1}', 'a'),"
+        " (TIMESTAMPTZ '2024-01-01 00:00:00+00' AT TIME ZONE 'Asia/Tokyo')::VARCHAR,"
+        " 'ä' < 'b' COLLATE de"
+    )
+    with open_emit(tmp_path) as emit, configured_connection(":memory:") as conn:
+        for rows in (
+            lambda sql: emit.query(sql, ()),
+            lambda sql: conn.execute(sql).fetchall(),
+        ):
+            assert rows(settings) == [(False, False)]
+            assert rows(built_in) == [("1", "2024-01-01 09:00:00", True)]

@@ -21,7 +21,11 @@ if TYPE_CHECKING:
     import duckdb
     import pyarrow
 
-from fabulexa_forge._sql import cast_to_declared_type, quote_identifier
+from fabulexa_forge._sql import (
+    NO_EXTENSIONS,
+    cast_to_declared_type,
+    quote_identifier,
+)
 from fabulexa_forge.reader.errors import SidecarStructureError
 
 DUCKDB_TYPE_KEY: Final = "duckdb_type"
@@ -44,7 +48,8 @@ def survives_arrow(sql_type: str) -> bool:
         and any Arrow reader can read its values.
 
     Raises:
-        SidecarStructureError: `sql_type` is not a type name, or it does not
+        SidecarStructureError: `sql_type` is not a type name of DuckDB's own (one of an
+            extension is none, whatever the machine has installed), or it does not
             survive and holds a UNION at any depth: its text does not say
             which member a value is, so it cannot be carried as text.
     """
@@ -54,7 +59,7 @@ def survives_arrow(sql_type: str) -> bool:
     from fabulexa_forge._arrow_cells import held_types
 
     null = cast_to_declared_type("NULL", sql_type, try_cast=False)
-    with duckdb.connect(":memory:") as conn:
+    with duckdb.connect(":memory:", config=NO_EXTENSIONS) as conn:
         try:
             described = _describe(conn, f"SELECT {null} AS x", ())
         except duckdb.Error as exc:

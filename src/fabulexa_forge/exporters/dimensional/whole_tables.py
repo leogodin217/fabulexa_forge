@@ -13,7 +13,6 @@ from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING
 
-from fabulexa_forge.exporters.query_spec import one_select
 from fabulexa_forge.reader.staging import (
     create_temp_table_from,
     staged_reference,
@@ -31,9 +30,8 @@ class WholeTables:
     specs: Filled by the compile, name -> the table whole at the moment: the
         table's spec, its one part a SELECT of every row in the table's order. A
         wanted table that a marked bundle omits has no entry.
-    selects: Filled beside `specs`, name -> the same rows as one SELECT that reads
-        nothing stored here, so that its columns can be described before the table is
-        built.
+    compiled: Filled beside `specs`, name -> the table's spec as it was before it was
+        stored, so that its columns can be described before its rows are built.
     """
 
     def __init__(self, names: frozenset[str]) -> None:
@@ -44,7 +42,7 @@ class WholeTables:
         """
         self.names = names
         self.specs: dict[str, QuerySpec] = {}
-        self.selects: dict[str, str] = {}
+        self.compiled: dict[str, QuerySpec] = {}
 
     def store(self, spec: "QuerySpec", horizon: int | None) -> "QuerySpec":
         """Have a wanted table's rows stored, and read from there.
@@ -65,7 +63,7 @@ class WholeTables:
         """
         if spec.table_name not in self.names:
             return spec
-        self.selects[spec.table_name] = one_select(spec.parts)
+        self.compiled[spec.table_name] = spec
         relations = tuple(
             staged_relation(partial(create_temp_table_from, part), horizon, False)
             for part in spec.parts

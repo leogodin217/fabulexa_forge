@@ -5,16 +5,18 @@ can be made; `compile_query_tables` turns them into compiled tables like any oth
 beside the calendar and the supplements. It knows compiled tables by name and
 nothing of grains, windows or tapes: whoever calls it hands it each table a query
 reads or links to, whole at the moment exported. `plan_query_tables` is its first
-half, all that shows without a row: a playback runs it when it is opened, and an
-export before anything is built.
+half, all that shows without a row, from the columns of those tables
+(`table_columns`): a playback runs it when it is opened, and an export before any of
+them is built.
 
 A query sees the finished tables under their published names only while it runs, as
 a `WITH` in front of it, so none of them ever hides a table of the bundle. Its
-answer is a staged relation of that moment, built on one thread, which the checks,
-later queries and the writer read; the query runs once. What the columns show is
-refused before any query runs, what the rows show before anything is written. On a
-bundle `corrupt` marked most of it is a notice instead (`_noticed`); see
-query-tables.md § On a corrupted bundle.
+answer is a staged relation of that moment, which the checks, later queries and the
+writer read; the query runs once. While DuckDB describes or runs an author's text, it is
+on one thread and the bundle is out of its reach (`reader.staging.author_setting`).
+What the columns show is refused before any query runs, what the rows show before
+anything is written. On a bundle `corrupt` marked most of it is a notice instead
+(`_noticed`); see query-tables.md § On a corrupted bundle.
 """
 
 from __future__ import annotations
@@ -64,6 +66,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.query_text import QueryText
     from fabulexa_forge.reader.emit import Emit
+    from fabulexa_forge.reader.staging import StagedRelation
 
 _MOMENT_TYPE_RE = re.compile(r"DATE|TIMESTAMP(_S|_MS|_NS)?")
 """The types that name a day or a time of a day without a zone, as DuckDB reports
@@ -88,6 +91,13 @@ _JOIN_HINT = (
     "\nRead them with a JOIN instead of the subquery: it takes every row it finds"
 )
 """What the refusal for such a subquery says in place of DuckDB's advice."""
+
+_EXTENSION_RE = re.compile(
+    r'Catalog Error: (Type|\w+ Function) with name "(.+?)" is not in the catalog,'
+    r" but it exists in the (\w+) extension"
+)
+"""How DuckDB's message begins for a type or function of an extension. It goes on to
+advise its installation, which forge does not allow (`_sql.NO_EXTENSIONS`)."""
 
 _QUOTED_LINE_RE = re.compile(r"^LINE (\d+): (.*\n)( *\^)", re.MULTILINE)
 """The line DuckDB quotes at the end of a message, and the mark under it."""
@@ -232,16 +242,40 @@ class QueryPlan:
         return tuple(query for query, _ in self.tables)
 
 
+def table_columns(
+    emit: "Emit", select: str, staged: "Iterable[StagedRelation]"
+) -> list[tuple[str, str]]:
+    """A compiled table's columns, as `plan_query_tables` wants them. DuckDB describes
+    the SELECT without running it, but the staged relations it reads have to be there:
+    they are registered immediately before, whatever was asked in between, and built
+    if they are not yet.
+
+    Args:
+        emit: The open emit whose session describes it.
+        select: The table as one SELECT (`one_select` of its parts).
+        staged: What that reads (`QuerySpec.staged`); empty for one that reads the
+            bundle itself.
+
+    Returns:
+        Each column's name and DuckDB type, in order.
+
+    Raises:
+        RunDatabaseError: DuckDB cannot describe the SELECT, or build what it reads.
+    """
+    emit.register_staged(staged)
+    return _described(emit.probe(f"DESCRIBE {select}", ()))
+
+
 def plan_query_tables(
     emit: "Emit",
     queries: "Sequence[QueryTable]",
-    selects: "Mapping[str, str]",
+    finished: "Mapping[str, Sequence[tuple[str, str]]]",
     write_mode: Literal["create", "replace"],
     notice_sink: "NoticeSink",
 ) -> QueryPlan:
     """Everything about the query tables but their rows: each query is checked by its
-    columns alone, over empty tables of the right types. No query runs, and DuckDB
-    describes a SELECT without running it.
+    columns alone, over empty tables of the right types. No query runs, and no table
+    is read or built.
 
     On a bundle `corrupt` marked, a query whose columns show a mistake is left out
     with a notice, and so is every one that reads it; an entry of `descriptions` or
@@ -252,8 +286,8 @@ def plan_query_tables(
         emit: The open emit whose session describes them.
         queries: The query tables to make, each after those it reads, with every one
             that another reads or links to.
-        selects: Every other table they read or link to, as one SELECT; without
-            those that a marked bundle omits.
+        finished: The columns and types of every other table they read or link to
+            (`table_columns`); without those that a marked bundle omits.
         write_mode: 'create' for a full export, 'replace' for a windowed one: a row
             of a query's answer can go, so a day's changes are never enough.
         notice_sink: Receiver for the notices.
@@ -264,11 +298,8 @@ def plan_query_tables(
     Raises:
         QueryTableRefused: On an unmarked bundle, DuckDB refuses a query, or its
             columns show a mistake.
-        RunDatabaseError: DuckDB cannot describe a table of `selects`.
     """
-    columns = {
-        name: _described(emit, f"DESCRIBE {select}") for name, select in selects.items()
-    }
+    columns = dict(finished)
     kept: list[QueryTable] = []
     for query in queries:
         with _noticed(
@@ -403,9 +434,9 @@ def _links(
     return links
 
 
-def _described(emit: "Emit", statement: str) -> list[tuple[str, str]]:
-    """The (name, DuckDB type) of each column a DESCRIBE answers with."""
-    return [(str(row[0]), str(row[1])) for row in emit.probe(statement, ())]
+def _described(answer: "Iterable[tuple[object, ...]]") -> list[tuple[str, str]]:
+    """The (name, DuckDB type) of each column in a DESCRIBE's answer."""
+    return [(str(row[0]), str(row[1])) for row in answer]
 
 
 def _over(names: "Iterable[str]", relation_of: "Mapping[str, str]") -> str:
@@ -437,12 +468,12 @@ def _author_mistakes(
     """Refuse the query table `name` for whatever DuckDB finds wrong in the body,
     which runs nothing but its query, or the count of `link`, over tables that are
     there already (`_build`). `hint` ends the refusal of a query, unless a subquery
-    found several rows, which has its own.
+    found several rows, which has its own, or the query needs an extension.
 
     Raises:
         QueryTableRefused: DuckDB refuses the query or fails on a value; its message,
             on the lines of the author's text, or for a link without the line, which
-            is forge's.
+            is forge's. For what needs an extension the message is forge's own.
         RunDatabaseError: Memory or disk ran out, which may not be the query's
             mistake; it names the table all the same.
     """
@@ -458,12 +489,28 @@ def _author_mistakes(
             raise RunDatabaseError(f"query table '{name}': {exc}") from cause
         if link is None:
             message = _QUOTED_LINE_RE.sub(_on_author_line, str(cause))
-            if _SEVERAL_ROWS in message:
+            if needed := _EXTENSION_RE.match(message):
+                message, hint = _needs_extension(*needed.groups()), ""
+            elif _SEVERAL_ROWS in message:
                 message, hint = message.partition("\n")[0], _JOIN_HINT
             message += hint
         else:
             message = f"{link} cannot be compared: {str(cause).partition(chr(10))[0]}"
         raise QueryTableRefused(f"query table '{name}': {message}") from exc
+
+
+def _needs_extension(kind: str, name: str, extension: str) -> str:
+    """The refusal of a query for a type or function of a DuckDB extension, on one
+    line. The advice is for a type alone: there is no text in a function's place."""
+    what, instead = (
+        (f"the type {name}", "; keep the value as text")
+        if kind == "Type"
+        else (f"the function {name}()", "")
+    )
+    return (
+        f"{what} belongs to DuckDB's extension '{extension}', and a query can use only"
+        f" what DuckDB has built in{instead}"
+    )
 
 
 def _on_author_line(quoted: "re.Match[str]") -> str:
@@ -497,9 +544,10 @@ def _result_columns(
     empty = {read: empty_relation_sql(columns[read]) for read in query.text.reads}
     with _author_mistakes(name):
         found = _described(
-            emit,
-            f"DESCRIBE {_over(empty, empty)}(\n{select})"
-            f" UNION ALL SELECT * FROM (\n{select})",
+            emit.probe_author_query(
+                f"DESCRIBE {_over(empty, empty)}(\n{select})"
+                f" UNION ALL SELECT * FROM (\n{select})"
+            )
         )
     seen: set[str] = set()
     for column, sql_type in found:
@@ -688,7 +736,7 @@ def _made(
         ),
         next((r.horizon for r in read if r.horizon is not None), None),
         single_read=False,
-        one_thread=True,
+        author_query=True,
     )
     made = replace(unmade, parts=(staged_reference(answer),), staged=(*read, answer))
     register_spec_staging(emit, (made,))

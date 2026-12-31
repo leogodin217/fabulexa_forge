@@ -104,7 +104,12 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
   the design is [`pending/query-tables.md`](pending/query-tables.md)). Their names are in
   the overlay check and the source-is-output gate like all others. Before these
   (`plan_query_tables`) every query is checked against empty tables of the columns and types
-  that it will read: what the columns show is refused before a table is built. The queries
+  that it will read: what the columns show is refused before a table is built. The warehouse
+  describes those tables for it (`table_columns`), registering what each reads immediately
+  before; in a portion or an ask that builds the truncated tape's relations, which the tables
+  need anyway. While DuckDB describes or runs an author's text, a table of the bundle named in
+  it does not exist ([`reader.md`](reader.md) § Three read surfaces); a type or function of a
+  DuckDB extension is refused on every machine (§ DuckDB resources there). The queries
   run after the range guard, so none is run for an export that is refused anyway.
   `compile_query_tables` gets each table that a query reads or links to, whole, and builds
   them first, so that what fails there is told of the declared table. Each query
