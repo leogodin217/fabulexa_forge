@@ -390,19 +390,21 @@ def export_window(
     runs the source horizon compile (`build_windowed_source_query_specs` — the full plan
     build and compile over the truncated tape at the window's end); `base` calls
     `build_base_query_specs`; `dimensional` asks the warehouse for the window
-    (`Warehouse.window`: the declared tables, then `dim_date`, then the supplements, the
-    last two `snapshot` — DuckDB `replace`, CSV the whole file in the window drop — in
-    every emitting window, the empty one included). All three thread notice_sink to
+    (`Warehouse.window`: the declared tables, then `dim_date`, then the supplements,
+    then the query tables, all but the declared ones `snapshot` — DuckDB `replace`, CSV
+    the whole file in the window drop — in every emitting window, the empty one
+    included). All three thread notice_sink to
     their compile; the window math, cursor, fingerprint, drained detection, and staging
     below are mode-neutral. Before any write, two refusals run over the output names:
     `check_supplement_sources_not_outputs` over `_windowed_output_paths` (the
     invocation's output files) and `csv_removed_dirs` (the CSV staging/drop directories
     this invocation removes wholesale, empty for DuckDB), then `overlay`'s `table:`
-    slots when `overlay` is present. The warehouse runs them before its range guard, so
-    a date outside the calendar is the last refusal before the `declare_keys` notice and
-    the fmt dispatch. Registers every spec's staged relations (`register_spec_staging`),
-    then dispatches to the fmt's windowed write path — the CSV write path derives its
-    staging and drop directories from `csv_removed_dirs`, the one naming authority.
+    slots when `overlay` is present. The warehouse runs them before its range guard
+    and its query tables, whose refusals are the last before the `declare_keys` notice
+    and the fmt dispatch. Registers every spec's staged relations
+    (`register_spec_staging`), then dispatches to the fmt's windowed write path — the
+    CSV write path derives its staging and drop directories from `csv_removed_dirs`, the
+    one naming authority.
     fingerprint is None iff window.index is None (an explicit range): the output is then
     a standalone artifact — a fresh .duckdb / a single drop directory at out (a CSV
     range stages at the sibling <out parent>/.tmp_<label> and renames to out), refused
@@ -442,8 +444,8 @@ def export_window(
     Returns:
         The invocation's `WindowedExport`: an `ExportReport` with one
         `TableReport` per declared table, then `dim_date` when
-        `config.date_dimension` is present, then one per supplement, in
-        declaration order (`row_count` always None), plus a `row_counts`
+        `config.date_dimension` is present, then one per supplement and one per
+        query table, in declaration order (`row_count` always None), plus a `row_counts`
         mapping of the same tables' real written counts for CLI
         presentation.
 
@@ -459,6 +461,8 @@ def export_window(
         TemporalClassUnavailableError: Non-conformant temporal pair.
         DateRefOutOfRange: A `date_ref` value lies outside the declared
             `date_dimension` range, checked before this window's write.
+        QueryTableRefused: What a query table's columns or rows show at the
+            window's end, before any write.
         SupplementValueInvalid / TemporalRenderRequiresAnchor: Per
             `compile_supplement_specs`, before any write.
         SupplementSourceIsOutput: A file supplement's resolved source is a

@@ -157,6 +157,10 @@ Every refusal names the query table and comes before anything is written.
   finished tables, the query's own `WITH` names, subqueries, joins, `VALUES`, `UNPIVOT`,
   `PIVOT` with its values listed, and functions that make rows from their arguments alone.
 - Queries read each other in a circle; the message names the circle.
+- A `WITH` reads the finished table whose name it takes, the first part of a `WITH
+  RECURSIVE` included. Forge could run it, but on the published tables DuckDB says
+  "circular reference", so nobody could run the query again. A `WITH` that takes such a
+  name without reading the table is allowed.
 - **It would give another answer another time:** a function that DuckDB marks as changing
   (`random()`, `now()`), the clock words (always when bare, since DuckDB reads `current_date` as
   a column if there is one, else as the clock; `table.current_date` is the column), the clock functions that it marks wrongly
@@ -190,6 +194,10 @@ have; a `key`, `descriptions` or `references` entry naming a column or a target 
 - A link has values with no row in its target, `NULL` aside. The count decides, whatever the
   target is: a link that holds only for some values is not declared. In a range a link is marked
   `partial` as every reference is today.
+
+Two numbers, or a day and an instant, are compared as DuckDB's `=` does; columns of other
+types that differ, as text. The README's "compare as text" follows the same rule
+(`links_as_text`).
 
 A link may lead to a column that is not unique (owner): a join may well be meant to find several
 rows. Forge neither refuses nor counts it, and README and manifest say nothing that would be
@@ -360,7 +368,7 @@ A recipe lands with the feature, and shows that a query table need not be a summ
 
 ## Cases for the build
 
-- A `WITH` name equal to a finished table that it reads: works inside forge, "circular reference" on the published file.
+- A `WITH` name equal to a finished table that it reads: refused from the text, for DuckDB says "circular reference" on the published file.
 - Names in other upper or lower case than the config's.
 - A query that ends in a comment or a semicolon.
 - A column of an input table called `today` or `current_date`.

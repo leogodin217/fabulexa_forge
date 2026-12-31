@@ -463,6 +463,12 @@ a check, no operation whose defect the reader's skip-guards silently swallow).
 |---|---|
 | [`date-dimension`](../../examples/recipes/date-dimension/config.yaml) | The `date_dimension: {from, to}` block materializing the generated calendar `dim_date`, and the `date_ref` column mode in all three shapes — an instant's `yyyymmdd` key beside its `derived: timestamp` on a fact, a parsed date string's key beside its `derived: date_parse` on a dim, and an `scd: type2` dim's `valid_from` / `valid_to` bound keys beside their date-elected `scd_window` siblings (`valid_to_date_key` `NULL` on the open version) — every key matching a `dim_date` row by construction |
 
+**Query tables**
+
+| Recipe | What it teaches |
+|---|---|
+| [`query-tables`](../../examples/recipes/query-tables/config.yaml) | `query_tables` block: tables made by a DuckDB `SELECT` over the finished tables of the same export. A fact joined with its dimension into one wide table, the latest row for each patient (read from the wide table, though it is declared first), and counts and sums per status; each with a `key` that forge counts, links it checks (`references`), and `descriptions` for any column of the result, copied ones included |
+
 
 ### Source
 

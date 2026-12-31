@@ -150,7 +150,7 @@ These hold today; look for the test of each and add the one that is missing.
 
 | Case | Answer |
 |---|---|
-| A `WITH` name equal to a finished table that it reads | It reads the finished table; `WITH RECURSIVE` reads itself. Step 7 runs one |
+| A `WITH` name equal to a finished table that it reads | Refused, also in the first part of `WITH RECURSIVE`: DuckDB cannot run it on the published tables. Without reading that table the name may be taken |
 | Other upper or lower case than the config's | The same table, as in DuckDB. Hence two names that differ only in case are the same name, and a query table may not have one that is taken |
 | A comment or a semicolon at the end | Allowed, `; -- done` as well. What is handed on can stand inside brackets |
 | An input column called `today` or `current_date` | See "What the design missed", 1 |
