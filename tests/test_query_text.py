@@ -581,6 +581,14 @@ def test_every_bare_word_duckdb_answers_itself_is_refused_or_constant() -> None:
         ),
         ("WITH a AS (FROM fact_action) SELECT * FROM a", ("fact_action",)),
         ("WITH A AS (FROM fact_action) SELECT * FROM a", ("fact_action",)),
+        # DuckDB 1.4 reads these two otherwise. No finished table's name is taken, so
+        # they are allowed, and the author page advises against them.
+        ("WITH a AS (FROM z), z AS (FROM fact_action) FROM a", ("fact_action",)),
+        (
+            "WITH z AS (FROM fact_action), a AS (FROM z)"
+            " FROM (WITH z AS (FROM dim_customer) FROM a)",
+            ("fact_action", "dim_customer"),
+        ),
     ],
 )
 def test_reads_names_each_finished_table_once_as_the_config_spells_it(
@@ -590,47 +598,42 @@ def test_reads_names_each_finished_table_once_as_the_config_spells_it(
 
 
 _WITH_QUERIES = [
-    # (text, what it gives where `t` and `b` are finished tables)
-    ("WITH a AS (FROM b), b AS (SELECT 'own' AS v) FROM a", {"own"}),
-    ("WITH b AS (SELECT 'own' AS v), a AS (FROM b) FROM a", {"own"}),
+    # (text, what it gives where `t` and `b` are finished tables and `raw` is a table
+    # of the bundle alone)
+    ("WITH raw AS (SELECT 'own' AS v) FROM raw", {"own"}),
+    ("WITH RAW AS (SELECT 'own' AS v), a AS (FROM raw) FROM a", {"own"}),
+    ("WITH raw AS (FROM t) SELECT (SELECT max(v) FROM raw) AS v", {"finished t"}),
+    ("FROM t UNION ALL (WITH raw AS (FROM b) FROM raw)", {"finished t", "finished b"}),
+    ("WITH a AS (WITH raw AS (FROM b) FROM raw) FROM a", {"finished b"}),
     (
-        "WITH t AS (SELECT 'outer' AS v) FROM"
-        " (WITH t AS (SELECT v || '?' AS v FROM t) FROM t)",
-        {"outer?"},
-    ),
-    ("FROM t UNION ALL (WITH t AS (SELECT 'own' AS v) FROM t)", {"finished t", "own"}),
-    (
-        "WITH RECURSIVE t AS (SELECT 'r' AS v UNION"
-        " SELECT v || 'x' FROM t WHERE length(v) < 3) FROM t",
-        {"r", "rx", "rxx"},
-    ),
-    (
-        "WITH RECURSIVE a AS (FROM t UNION"
-        " SELECT v || 'x' FROM a WHERE length(v) < 11) FROM a",
+        "WITH RECURSIVE raw AS (FROM t UNION"
+        " SELECT v || 'x' FROM raw WHERE length(v) < 11) FROM raw",
         {"finished t", "finished tx"},
     ),
-    ("WITH t AS (FROM t) FROM b", {"finished b"}),
-    ("WITH t AS (FROM b) FROM t", {"finished b"}),
-    ("WITH t AS (WITH t AS (FROM b) FROM t) FROM t", {"finished b"}),
     (
-        "WITH a AS MATERIALIZED (FROM t), c AS MATERIALIZED (FROM b)"
-        " FROM a UNION FROM c",
+        "WITH a AS MATERIALIZED (FROM t), raw AS MATERIALIZED (FROM b)"
+        " FROM a UNION FROM raw",
         {"finished t", "finished b"},
     ),
+    # An alias is no WITH: a finished table's name is free for one.
+    ("SELECT t.v FROM b AS t", {"finished b"}),
+    ("SELECT t.v FROM (FROM b) AS t", {"finished b"}),
+    ("SELECT t.v || ', ' || x.v AS v FROM b AS t, t AS x", {"finished b, finished t"}),
 ]
 
 
 @pytest.mark.parametrize(("text", "gives"), _WITH_QUERIES)
-def test_a_with_name_hides_a_finished_table_where_duckdb_says_so(
+def test_a_with_name_that_is_no_finished_tables_is_the_querys_own(
     text: str, gives: set[str]
 ) -> None:
     """Run with only the tables that `reads` names put in front of it, beside raw
-    tables of the same names. Would catch a missed read: the query would silently
-    read the bundle's own table."""
+    tables of the same names. Would catch a missed read, where the query silently
+    reads the bundle's own table, and a rule that refuses the names of the bundle."""
     query = read_query(text, ["t", "b"])
     with duckdb.connect(":memory:") as conn:
-        for name in ("t", "b"):
+        for name in ("t", "b", "raw"):
             conn.execute(f"CREATE TABLE {name} AS SELECT 'raw' AS v")
+        for name in ("t", "b"):
             conn.execute(f"CREATE TABLE s_{name} AS SELECT 'finished {name}' AS v")
         front = ", ".join(f"{name} AS (FROM s_{name})" for name in query.reads)
         start = f"WITH {front} " if front else ""
@@ -646,26 +649,68 @@ def test_a_with_name_hides_a_finished_table_where_duckdb_says_so(
 @pytest.mark.parametrize(
     "text",
     [
-        "WITH t AS (FROM t) FROM t",
-        "WITH T AS (FROM t) FROM T",
-        "WITH t AS MATERIALIZED (FROM t) FROM t",
-        "WITH t AS (SELECT (SELECT max(v) FROM t) AS v) FROM t",
-        "WITH t AS (WITH a AS (FROM t) FROM a) FROM t",
-        "WITH a AS (WITH t AS (FROM t) FROM t) FROM a",
-        "FROM (WITH t AS (FROM t) FROM t)",
-        "WITH RECURSIVE t AS (FROM t) FROM t",
-        "WITH RECURSIVE t AS (FROM t UNION SELECT v || 'x' FROM t WHERE v < 'a') FROM t",
+        "WITH raw AS (FROM raw) FROM raw",
+        "WITH RECURSIVE raw AS (FROM raw UNION SELECT v FROM raw) FROM raw",
+        "FROM raw UNION ALL (WITH raw AS (FROM t) FROM raw)",
+        "WITH a AS (WITH raw AS (FROM t) FROM raw) FROM raw",
+        "SELECT * FROM (WITH raw AS (FROM t) FROM raw) AS a, raw",
     ],
 )
-def test_a_with_that_reads_the_table_whose_name_it_takes(text: str) -> None:
-    """DuckDB cannot run it on the published tables, so nobody could run the query of
-    the config again."""
-    with duckdb.connect(":memory:") as conn:
-        conn.execute("CREATE TABLE t AS SELECT 'finished t' AS v")
-        with pytest.raises(duckdb.BinderException, match="Circular|cannot be ref"):
-            conn.execute(text)
-    with pytest.raises(ValueError, match="give the WITH another name"):
+def test_a_with_name_counts_only_where_it_can_be_read(text: str) -> None:
+    """Inside itself and outside of its query the name is the bundle's table. Would
+    catch one set of names for the whole text."""
+    with pytest.raises(ValueError, match="^reads 'raw'; a query reads the finished"):
         read_query(text, ["t", "b"])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # DuckDB 1.3 answers these from the WITH, 1.4 and 1.5 from the table.
+        "WITH a AS (FROM b), b AS (SELECT 'own' AS v) FROM a",
+        "WITH RECURSIVE a AS (FROM b), b AS (SELECT 'own' AS v) FROM a",
+        "WITH a AS MATERIALIZED (FROM b), b AS MATERIALIZED (SELECT 'own' AS v) FROM a",
+        "WITH a AS (FROM B), b AS (SELECT 'own' AS v) FROM a",
+        "WITH a AS (SELECT (SELECT max(v) FROM b) AS v), b AS (SELECT 'own' AS v)"
+        " FROM a",
+        "WITH a AS (WITH c AS (FROM b) FROM c), b AS (SELECT 'own' AS v) FROM a",
+        "WITH a AS (FROM b) FROM (WITH b AS (SELECT 'own' AS v) FROM a)",
+        # DuckDB 1.3 calls these a circle.
+        "WITH a AS (FROM b), b AS (FROM a) FROM b",
+        "WITH b AS (FROM b) FROM b",
+        # All of them agree on these.
+        "WITH b AS (SELECT 'own' AS v) FROM b",
+        "WITH b AS (SELECT 'own' AS v), a AS (FROM b) FROM a",
+        "WITH RECURSIVE b AS (SELECT 'r' AS v UNION"
+        " SELECT v || 'x' FROM b WHERE length(v) < 3) FROM b",
+        # Nothing reads it.
+        "WITH b AS (SELECT 1) FROM t",
+        # Deeper in.
+        "FROM t UNION ALL (WITH b AS (SELECT 'own' AS v) FROM b)",
+        "WITH a AS (WITH b AS (FROM t) FROM b) FROM a",
+        "SELECT v FROM t WHERE EXISTS (WITH b AS (SELECT 1) FROM b)",
+        "SELECT (WITH b AS (SELECT 1 AS v) FROM b) AS v FROM t",
+        "SELECT v FROM t ORDER BY (WITH b AS (SELECT 1 AS v) FROM b)",
+        "SELECT list_sort(list((WITH b AS (SELECT 1 AS v) FROM b))) AS v FROM t",
+        "WITH b AS (FROM t) PIVOT b ON v IN ('x') USING count(*)",
+    ],
+)
+def test_a_with_may_not_take_a_finished_tables_name(text: str) -> None:
+    """Would catch a query that answers otherwise in another version of DuckDB, and a
+    place in a query that the rule does not reach."""
+    with pytest.raises(ValueError) as caught:
+        read_query(text, ["t", "b"])
+    assert str(caught.value) == (
+        "WITH b takes the name of the finished table 'b', and DuckDB versions differ"
+        " over which of the two is meant; give the WITH another name"
+    )
+
+
+def test_a_with_name_in_another_case_is_told_beside_the_tables() -> None:
+    refusal = _refusal("WITH FACT_Action AS (FROM dim_customer) FROM fact_action")
+    assert "WITH FACT_Action takes the name of the finished table 'fact_action'" in (
+        refusal
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -739,8 +784,6 @@ def test_a_name_that_several_tables_share_but_for_case_is_refused(read: str) -> 
     with pytest.raises(ValueError, match="could be any of 'fact', 'Fact'"):
         read_query(f"SELECT * FROM {read}", finished)
     assert read_query("SELECT * FROM Dim", finished).reads == ("dim",)
-    own = "WITH fact AS (FROM dim) SELECT * FROM fact"
-    assert read_query(own, finished).reads == ("dim",)
 
 
 @pytest.mark.parametrize("times", [450, 1_500])

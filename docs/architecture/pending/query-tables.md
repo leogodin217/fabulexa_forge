@@ -210,7 +210,7 @@ Every refusal names the query table and comes before anything is written.
   finished tables, the query's own `WITH` names, subqueries, joins, `VALUES`, `UNPIVOT`,
   `PIVOT` with its values listed, and functions that make rows from their arguments alone.
 - Queries read each other in a circle; the message names the circle.
-- **A `WITH` takes the name of a finished table** (owner, *mend*), in any upper or lower case, at any
+- **A `WITH` takes the name of a finished table** (owner), in any upper or lower case, at any
   depth, whether or not it reads the table. Finished tables are the declared ones, the calendar, the
   supplements and all query tables, the query's own included, for the learner's file holds it. DuckDB
   versions differ over which of the two such a name means: with a table `b`, `WITH a AS (FROM b), b AS
@@ -453,7 +453,7 @@ A recipe lands with the feature, and shows that a query table need not be a summ
 
 ## Cases for the build
 
-- A `WITH` name equal to a finished table: refused from the text (*mend*).
+- A `WITH` name equal to a finished table: refused from the text.
 - Names in other upper or lower case than the config's.
 - A query that ends in a comment or a semicolon.
 - A column of an input table called `today` or `current_date`.

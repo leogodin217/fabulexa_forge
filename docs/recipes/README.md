@@ -456,7 +456,9 @@ example of this section, the refused ones too.
 
 A query reads tables by name: your declared tables, `dim_date`, supplements and other query
 tables, in any order in the file. `WITH`, subqueries, `VALUES`, `UNPIVOT` and functions that
-make rows out of their arguments (`range`, `unnest`) work as in DuckDB.
+make rows out of their arguments (`range`, `unnest`) work as in DuckDB. Write each `WITH`
+before the part that reads it, and give each name once in a query: otherwise newer versions of
+DuckDB may read it differently.
 
 The table is in the README and the manifest like any other, and the manifest shows the query.
 Every daily portion holds it whole, as the query answers at that moment. A `--from` / `--to`
@@ -484,8 +486,7 @@ the published tables. The message names the table and says why, and no file is w
 | `SELECT patient_id, (SELECT status FROM fact_status_stay AS stay WHERE stay.patient_id = patient.patient_id) AS status FROM dim_patient AS patient` | the subquery stands for one value and finds several rows. That depends on the data: a query can pass until a second row comes | `SELECT patient_id, status, started_at FROM dim_patient JOIN fact_status_stay USING (patient_id)` |
 | `PIVOT fact_status_stay ON status USING count(*) GROUP BY patient_id` | its columns would depend on the data | `PIVOT fact_status_stay ON status IN ('pending', 'active') USING count(*) GROUP BY patient_id` |
 | `FROM records__patient`, `FROM 'dim_patient.csv'`, `FROM main.dim_patient` | the bundle, a file, a name with a schema: only finished tables, by their plain name | `FROM dim_patient` |
-| `WITH dim_patient AS (FROM dim_patient WHERE full_name = 'Bob') FROM dim_patient` | a `WITH` takes the name of the table it reads, which DuckDB calls a circle | `WITH bob AS (FROM dim_patient WHERE full_name = 'Bob') FROM bob` |
-| `WITH raw AS (FROM dim_patient), dim_patient AS (FROM raw) FROM dim_patient` | the same by way of another `WITH`. DuckDB's message advises `main.dim_patient`; rename the `WITH` instead | `WITH raw AS (FROM dim_patient), patient AS (FROM raw) FROM patient` |
+| `WITH dim_patient AS (FROM dim_patient WHERE full_name = 'Bob') FROM dim_patient` | the `WITH` takes the name of a table of the export. Versions of DuckDB differ over which of the two is meant, so no `WITH` may, whether or not it reads the table; the name of the query table itself counts too | `WITH bob AS (FROM dim_patient WHERE full_name = 'Bob') FROM bob` |
 
 ### What forge does not refuse
 

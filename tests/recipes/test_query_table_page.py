@@ -96,10 +96,7 @@ _REASONS = {
     "FROM 'dim_patient.csv'": "reads 'dim_patient.csv'",
     "FROM main.dim_patient": "reads 'main.dim_patient'",
     "WITH dim_patient AS (FROM dim_patient WHERE full_name = 'Bob') FROM dim_patient": (
-        "WITH dim_patient reads the finished table 'dim_patient'"
-    ),
-    "WITH raw AS (FROM dim_patient), dim_patient AS (FROM raw) FROM dim_patient": (
-        'Circular reference to CTE "dim_patient"'
+        "WITH dim_patient takes the name of the finished table 'dim_patient'"
     ),
 }
 """What forge says of each example the page calls refused."""
