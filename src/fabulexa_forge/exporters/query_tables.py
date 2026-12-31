@@ -30,6 +30,7 @@ from fabulexa_forge._sql import (
     is_numeric_type,
     quote_identifier,
 )
+from fabulexa_forge.config.models import SQL_IDENTIFIER_RE
 from fabulexa_forge.errors import ExportError, QueryTableRefused
 from fabulexa_forge.exporters.query_spec import (
     ColumnReference,
@@ -63,9 +64,6 @@ if TYPE_CHECKING:
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.query_text import QueryText
     from fabulexa_forge.reader.emit import Emit
-
-_COLUMN_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-"""The rule a declared column's name is held to."""
 
 _MOMENT_TYPE_RE = re.compile(r"DATE|TIMESTAMP(_S|_MS|_NS)?")
 """The types that name a day or a time of a day without a zone, as DuckDB reports
@@ -515,7 +513,7 @@ def _result_columns(
         )
     seen: set[str] = set()
     for column, sql_type in found:
-        if not _COLUMN_NAME_RE.fullmatch(column):
+        if not SQL_IDENTIFIER_RE.fullmatch(column):
             _refuse(
                 name,
                 f"result column '{column}' has no usable name; name it with AS"
