@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Literal
 from zoneinfo import ZoneInfo
 
 import pytest
+from _support.table_reports import plain_table_report
 from _support.table_shapes import bare_shape
 
 from fabulexa_forge.anchor import EffectiveAnchor
@@ -81,29 +82,17 @@ def _table(
     references: dict[str, tuple[ColumnReference, ...]] | None = None,
 ) -> TableReport:
     """One table's report: its form, and whatever else the text depends on."""
-    return TableReport(
-        name=name,
-        columns=(("id", "VARCHAR"),),
-        row_count=None,
-        keys=None,
+    return replace(
+        plain_table_report(name, (("id", "VARCHAR"),), form),
         shape=replace(bare_shape(form), start=start, end=end, selected=selected),
+        row_count=None,
         write_mode=write_mode,
         upsert_key=upsert_key,
-        provenance={},
-        kind_values={},
-        author_descriptions={},
         author_table_description=author_table_description,
-        supplement=None,
-        calendar=(
-            CalendarSource(from_=date(2024, 1, 1), to=date(2024, 12, 31))
-            if form == "calendar"
-            else None
-        ),
+        calendar=CalendarSource(from_=date(2024, 1, 1), to=date(2024, 12, 31))
+        if form == "calendar"
+        else None,
         references=references or {},
-        window_bounds={},
-        computed_docs={},
-        counted_instants={},
-        counted_changes=(),
     )
 
 

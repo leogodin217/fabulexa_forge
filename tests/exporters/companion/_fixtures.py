@@ -23,6 +23,7 @@ format-13 shapes:
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from _support.emit_rows import member_columns
@@ -36,7 +37,7 @@ from _support.sidecar_builder import (
     reference_columns,
     write_emit,
 )
-from _support.table_shapes import bare_shape
+from _support.table_reports import plain_table_report
 
 from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.exporters.companion.manifest import build_manifest_document
@@ -56,7 +57,6 @@ if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.exporters.companion.artifacts import WindowedArtifactState
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
-    from fabulexa_forge.exporters.query_spec import TableForm
 
 
 _MODE_SECTIONS: dict[str, dict[str, object]] = {
@@ -85,42 +85,6 @@ def titled_config(mode: str) -> ExportConfig:
     reads only its title and mode."""
     return ExportConfig.model_validate(
         {"title": "Test export", "mode": mode, **_MODE_SECTIONS[mode]}
-    )
-
-
-def plain_table_report(
-    name: str, columns: tuple[tuple[str, str], ...], form: TableForm
-) -> TableReport:
-    """One output table's report with nothing to say of its columns: no source,
-    key, reference or description. `dataclasses.replace` adds what a test needs.
-
-    Args:
-        name: The output table's name.
-        columns: (output name, type text) pairs.
-        form: The table's form.
-
-    Returns:
-        The report, of one row.
-    """
-    return TableReport(
-        name=name,
-        columns=columns,
-        row_count=1,
-        keys=None,
-        write_mode="create",
-        shape=bare_shape(form),
-        upsert_key=None,
-        provenance={},
-        kind_values={},
-        author_descriptions={},
-        author_table_description=None,
-        supplement=None,
-        calendar=None,
-        references={},
-        window_bounds={},
-        computed_docs={},
-        counted_instants={},
-        counted_changes=(),
     )
 
 
@@ -381,22 +345,21 @@ def documented_actor_table_report(
         The `TableReport`.
     """
     source = "records__actor"
-    return TableReport(
-        name=table_name,
-        columns=(
-            ("full_name", "VARCHAR"),
-            ("status", "VARCHAR"),
-            ("shift_minutes", "DECIMAL(10,2)"),
-            ("team_id", "VARCHAR"),
-            ("created_sim_time", "BIGINT"),
-            ("created_at", "TIMESTAMPTZ"),
-            ("kind", "VARCHAR"),
+    return replace(
+        plain_table_report(
+            table_name,
+            (
+                ("full_name", "VARCHAR"),
+                ("status", "VARCHAR"),
+                ("shift_minutes", "DECIMAL(10,2)"),
+                ("team_id", "VARCHAR"),
+                ("created_sim_time", "BIGINT"),
+                ("created_at", "TIMESTAMPTZ"),
+                ("kind", "VARCHAR"),
+            ),
+            "current_records",
         ),
         row_count=row_count,
-        keys=None,
-        write_mode="create",
-        shape=bare_shape("current_records"),
-        upsert_key=None,
         provenance={
             "full_name": ColumnProvenance(source, "prop__full_name"),
             "status": ColumnProvenance(source, "prop__status"),
@@ -417,13 +380,6 @@ def documented_actor_table_report(
         },
         author_descriptions=author_descriptions or {},
         author_table_description=author_table_description,
-        supplement=None,
-        calendar=None,
-        references={},
-        window_bounds={},
-        computed_docs={},
-        counted_instants={},
-        counted_changes=(),
     )
 
 
@@ -468,22 +424,20 @@ def event_log_table_report(
     Returns:
         The `TableReport`.
     """
-    return TableReport(
-        name=table_name,
-        columns=(
-            ("id", "BIGINT"),
-            ("item_type", "VARCHAR"),
-            ("item_id", "VARCHAR"),
-            ("event", "VARCHAR"),
-            ("occurred_at", "TIMESTAMPTZ"),
-            ("changes", "JSON"),
+    return replace(
+        plain_table_report(
+            table_name,
+            (
+                ("id", "BIGINT"),
+                ("item_type", "VARCHAR"),
+                ("item_id", "VARCHAR"),
+                ("event", "VARCHAR"),
+                ("occurred_at", "TIMESTAMPTZ"),
+                ("changes", "JSON"),
+            ),
+            "change_log",
         ),
         row_count=row_count,
-        keys=None,
-        write_mode="create",
-        shape=bare_shape("change_log"),
-        upsert_key=None,
-        provenance={},
         kind_values={
             "item_type": (
                 KindValueEntry(
@@ -494,15 +448,6 @@ def event_log_table_report(
                 ),
             )
         },
-        author_descriptions={},
-        author_table_description=None,
-        supplement=None,
-        calendar=None,
-        references={},
-        window_bounds={},
-        computed_docs={},
-        counted_instants={},
-        counted_changes=(),
     )
 
 
@@ -525,27 +470,13 @@ def value_mapped_table_report(
     Returns:
         The `TableReport`.
     """
-    return TableReport(
-        name=table_name,
-        columns=(("status", "VARCHAR"),),
+    return replace(
+        plain_table_report(table_name, (("status", "VARCHAR"),), "fact"),
         row_count=row_count,
-        keys=None,
-        write_mode="create",
-        shape=bare_shape("fact"),
-        upsert_key=None,
         provenance={
             "status": ColumnProvenance(
                 "records__actor", "prop__status", value_map=(("A", "active"),)
             ),
         },
-        kind_values={},
         author_descriptions=author_descriptions or {},
-        author_table_description=None,
-        supplement=None,
-        calendar=None,
-        references={},
-        window_bounds={},
-        computed_docs={},
-        counted_instants={},
-        counted_changes=(),
     )

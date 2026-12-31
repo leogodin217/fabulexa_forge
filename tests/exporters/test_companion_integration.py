@@ -26,7 +26,11 @@ from _support.spanning import write_spanning
 from recipes._recipe_fixture import build_recipe_emit
 
 from exporters._emit_fixtures import build_test_emit
-from exporters.base._base_emits import build_base_keys_emit, build_base_test_emit
+from exporters.base._base_emits import (
+    DAY_NS,
+    build_base_keys_emit,
+    build_base_test_emit,
+)
 from exporters.source._source_emits import (
     build_source_keys_emit,
     build_source_test_emit,
@@ -37,6 +41,7 @@ from fabulexa_forge.config.models import (
     ColumnDecl,
     DimensionalConfig,
     ExportConfig,
+    IncrementalConfig,
     SourceConfig,
     SourceDecl,
     SourceTableDecl,
@@ -44,9 +49,12 @@ from fabulexa_forge.config.models import (
 )
 from fabulexa_forge.errors import ReadmeOverlayUnknownTable
 from fabulexa_forge.exporters.base.engine import export_base
+from fabulexa_forge.exporters.companion.artifacts import companion_artifact_paths
 from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
-from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.exporters.source.engine import export_source
+from fabulexa_forge.incremental.driver import export_incremental_next, export_window
+from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
@@ -551,23 +559,68 @@ def test_derived_column_without_a_json_election_has_a_null_one(
     assert json_fields == {"json_keys": None}
 
 
-def test_base_declare_keys_duckdb_manifest_carries_keys(tmp_path: Path) -> None:
-    """A declared-keys base duckdb export's manifest carries the resolved
-    keys per table."""
+@pytest.mark.parametrize("delivery", ["full", "next", "range"])
+@pytest.mark.parametrize("fmt", ["csv", "duckdb"])
+def test_manifest_claims_keys_in_duckdb_and_counts_rows_in_a_full_export(
+    tmp_path: Path,
+    fmt: Literal["csv", "duckdb"],
+    delivery: Literal["full", "next", "range"],
+) -> None:
+    """Under `declare_keys`, a DuckDB manifest carries every table's keys, and
+    a CSV one none, since nothing in a CSV holds them. A full export's manifest
+    counts the table's rows; a portion's or a range's never passes its own
+    count off as the table's."""
     emit_dir = build_base_keys_emit(_emit_subdir(tmp_path))
-    db_path = tmp_path / "wh.duckdb"
+    out = tmp_path / ("wh.duckdb" if fmt == "duckdb" else "csv")
     config = ExportConfig(
-        title="Test export", mode="base", base=BaseConfig(declare_keys=True)
+        title="Test export",
+        mode="base",
+        base=BaseConfig(declare_keys=True),
+        incremental=IncrementalConfig(sim_period_ns=DAY_NS),
     )
 
+    report: ExportReport | None
     with open_emit(emit_dir) as emit:
-        report = export_base(
-            emit, config, db_path, "duckdb", None, discard_notice_sink, overlay=None
-        )
+        if delivery == "full":
+            report = export_base(
+                emit, config, out, fmt, None, discard_notice_sink, overlay=None
+            )
+        elif delivery == "next":
+            report = export_incremental_next(
+                emit, config, out, fmt, None, discard_notice_sink, None, ()
+            ).report
+        else:
+            window = Window(index=None, start_ns=0, end_ns=DAY_NS, label="r")
+            report = export_window(
+                emit,
+                config,
+                out,
+                fmt,
+                None,
+                window,
+                None,
+                discard_notice_sink,
+                None,
+                (),
+            ).report
 
-    assert all(table.keys is not None for table in report.tables)
-    manifest = _read_json(tmp_path / "wh-base-manifest.json")
+    assert report is not None
+    manifest = _read_json(companion_artifact_paths(out, "base", fmt)[1])
     _assert_manifest_matches_report(manifest, report)
+    keys = {
+        entry["name"]: entry["primary_key"]
+        for entry in cast("list[dict[str, Any]]", manifest["tables"])
+    }
+    assert keys == (
+        {"patient": ["patient_key"], "doctor": ["doctor_key"]}
+        if fmt == "duckdb"
+        else {"patient": None, "doctor": None}
+    )
+    count = 1 if delivery == "full" else None
+    assert {t.name: t.row_count for t in report.tables} == {
+        "patient": count,
+        "doctor": count,
+    }
 
 
 def test_source_declare_keys_duckdb_manifest_carries_keys(tmp_path: Path) -> None:

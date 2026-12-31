@@ -64,16 +64,24 @@ and overlay, never in the generated output.
   ([`supplements.md`](supplements.md)). A supplement reaches the companion
   writer as an ordinary `TableReport` whose `supplement` field carries its
   provenance — a `SupplementSource` (the declared, unresolved file string and
-  the file bytes' SHA-256; both `None` for an inline supplement), stated
-  explicitly at every report-assembly site like its siblings. The overlay's
+  the file bytes' SHA-256; both `None` for an inline supplement). The overlay's
   `table:` slots validate against the union of plan and supplement names, so
   a slot may name a supplement; the README lists a supplement as a "Side table".
 - **Date dimension.** The generated calendar reaches the companion writer as an
   ordinary `TableReport` whose `calendar` field carries its provenance — a
-  `CalendarSource` (the declared inclusive range), stated explicitly at every
-  report-assembly site like `supplement`; every other table states `calendar=None`
+  `CalendarSource` (the declared inclusive range); every other table's is `None`
   ([`date-dimension.md`](date-dimension.md)). The overlay's
   `table:` slots range over plan, `dim_date`, and supplement names alike.
+- **Query tables.** A table made by an author's query reaches the companion writer as an
+  ordinary `TableReport` whose `query` field holds a `QuerySource`
+  ([`exporters/query_tables.py`](../../src/fabulexa_forge/exporters/query_tables.py)): the
+  query as written, and the tables of the export it reads. Every other table's is `None`.
+  An overlay slot may name one.
+- **One way from plan to report.** `build_table_report`
+  ([`exporters/query_spec.py`](../../src/fabulexa_forge/exporters/query_spec.py)) makes
+  every `TableReport` from the compiled table and what was written of it, for a full export
+  and a windowed one alike. It adds two rules to what it forwards: a CSV report carries no
+  keys, and a windowed one no row count.
 - **Shape, references and delivery.** Every `TableReport` also carries what the plan knows
   and the companions print: the table's `shape` (§ Table shapes), its `references`
   ([`references.md`](references.md)), and its `write_mode` and `upsert_key`, from which a
@@ -276,11 +284,17 @@ the table's heading.
 | `every_record` | base tables |
 | `calendar` | `dim_date` |
 | `side_table` | supplements |
+| `query_table` | tables made by an author's query |
 
 - **Bounds.** A `dimension_history` and a `link_span` table name their start and end columns
   as delivered, after renames, and the line under the heading reads "one row per version" or
   "one row per link, from … until …" with those names. With either bound not delivered, the
   line leaves the clause out.
+- **Query tables.** The line under the heading names the tables the query reads and says that
+  the query is in the manifest, by the file's name; for a query that reads none it names none.
+  In a `--from` / `--to` range it adds that the query read every row there was by the period's
+  end, since the export may hold only some of them. The README never prints the query: the
+  table may be an exercise's check.
 - **Selected rows.** A table whose `where` or `state` selects rows says that it leaves some
   records out. The change log says, when any one of its sources is filtered, that at least one
   `item_type` covers only the records that meet a condition: it does not say that records are
@@ -291,18 +305,24 @@ the table's heading.
   `c5dfd3…`), where the author's description says which records the table holds in the
   domain's words. The change log keeps the line, described or not: its description rarely
   says which of its sources is short.
-- **The paragraphs.** Only the mode's opening sentences are the same for every export of the
-  mode, so they may speak of fact tables or of a "joins" mark that this export has none of.
-  After them, no form, column or delivery the export lacks is mentioned. The paragraph on
-  dimensions with history names the bounds of the first such table that delivers both. The
-  change log's compares it with current records only when the export holds some, and says how
-  to look an item up at an earlier time except in a range, which holds only its own rows. Base's
-  paragraph on record numbers appears only when some table has a reference.
+- **The paragraphs.** The mode's opening sentences may speak of fact tables or of a "joins"
+  mark that this export has none of. After them, no form, column or delivery the export lacks
+  is mentioned. The paragraph on dimensions with history names the bounds of the first such
+  table that delivers both. The change log's compares it with current records only when the
+  export holds some, and says how to look an item up at an earlier time except in a range,
+  which holds only its own rows. Base's paragraph on record numbers appears only when some
+  table has a reference.
+- **What a "joins" mark leads to.** A declared table's link leads to its target's key, and the
+  opening says so, as does the calendar's paragraph. A query table's link may lead to any
+  column, unique or not, and nothing counts which. So where any query table declares a link, the
+  opening says instead that the column matches the one it names and that a join finds every row
+  with the value, and the calendar's paragraph says only that it holds one row per day.
 - **The closing notes** say how a `--next` CSV target's folders go together, which tables of a
   `--next` `.duckdb` file only record the deliveries, that a list of values or joins is what is
-  possible and not what occurs, and that a whole-number time counts nanoseconds. Each is
-  written only where it applies. A whole-number time is recognised by what the column carries
-  (a structural instant, a table's bound, a property the sidecar marks `time: instant`,
+  possible and not what occurs, that a whole-number time counts nanoseconds, and, in a CSV
+  export with a query table, how to read `""` as an empty text: the reader may run the query on
+  the files. Each is written only where it applies. A whole-number time is recognised by what
+  the column carries (a structural instant, a table's bound, a property the sidecar marks `time: instant`,
   a history grain's `value` of one), never by its unit: a duration may count nanoseconds too.
   Epoch time is none: beside it the sentence adds "unless this file says that it counts from
   1970". The change log's paragraph says what each date in `changes` counts that the config
@@ -331,7 +351,7 @@ description and unit, and its listed values.
 | Points at a table that delivers no matching column | ``points at `dim_x` ``; beside targets that do, the joins come first |
 | A target with history | adds that it holds one row per version |
 | A `partial` target | adds that not every value has a row there. Several targets of one condition that are **all** partial carry no mark: a kind split over tables is expected to have each value in one of them. One partial target beside a complete one is marked, since an unmarked "or" would send the reader to a table that drops rows |
-| A target column of another type | adds "compare as text" |
+| A target column of another type | adds "compare as text"; for a query table's link, not between two numbers or two of a day and a time without a zone, which DuckDB's `=` compares (`links_as_text`, the rule by which forge counts the link) |
 | Targets under one condition | the condition is on the line: "when `patient_kind` is `patient`" |
 | Targets under several conditions | one sub-bullet per condition |
 | Listed values, none explained | on the line |
@@ -364,8 +384,10 @@ text and names as they are:
 - A table's description, the overlay's prose and the emit's narrative are raw markdown, and
   only their code fences are contained (§ The README). An unclosed HTML comment hides what
   follows it.
-- An index entry links to `#` and the table's name in lower case, so two tables whose names
-  differ only in case share one link, and the second row opens the first table.
+- An index entry links to `#` and the table's name in lower case. Two names that differ only
+  in the case of the letters A to Z are refused ([`dimensional.md`](dimensional.md) § Output
+  naming), but a source export may have the tables `ü` and `Ü`, two names to DuckDB: they
+  share one link, and the second row opens the first table.
 
 ### The manifest
 
@@ -417,7 +439,7 @@ Normative rules the code conforms to:
   manifest carries is added, removed, or changes meaning. An optional key
   written only when its feature is used (`scenario_description_origin`;
   `columns[].time`, on a column that holds the nanoseconds of a time the emit marks or a moment
-  elected as a whole number; `columns[].since`, on one in epoch time)
+  elected as a whole number; `columns[].since`, on one in epoch time; `tables[].query`)
   does not bump it. The embedded config copy follows the config models, so a
   new optional config key appears there (as `null`) without a bump. It is 7: every
   manifest carries `title`, and `columns[].references` is a list of objects or `null`.
@@ -459,6 +481,11 @@ Normative rules the code conforms to:
   `columns[].description` come from the forge-pinned calendar dictionary;
   `unit`, `enum_options`, `primary_key`, `unique`, and `supplement` are `null`.
   The embedded config carries `date_dimension` as declared.
+- **`tables[].query` holds the query of a query table.** `{"sql": <as written>, "tables":
+  [<name>, ...]}`, the tables of the export it reads, an empty list for a query that reads
+  none. The key is on query tables only. Such an entry's descriptions are the author's alone;
+  `unit`, `enum_options`, `primary_key`, `unique`, `supplement` and `calendar` are `null`. The
+  key columns the author names are in the embedded config.
 - **`columns[].references` says where a column's value points.** A list of `{table, column,
   when, partial}` objects in every mode, or `null` for a column that has none to state:
   transcribed from the report, never re-derived from config or SQL. The meaning of an entry is

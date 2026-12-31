@@ -30,7 +30,7 @@ from _support.spanning import write_spanning, write_spanning_rejoin
 
 from fabulexa_forge.config.models import CorruptConfig, ExportConfig
 from fabulexa_forge.corrupters.engine import corrupt_emit
-from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:

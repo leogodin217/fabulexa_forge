@@ -78,8 +78,8 @@ from fabulexa_forge.exporters.dimensional.columns import (
 )
 from fabulexa_forge.exporters.dimensional.engine import (
     build_query_specs,
-    export_dimensional,
 )
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.exporters.dimensional.init import generate_init_config
 from fabulexa_forge.exporters.dimensional.scd import (
     build_scd2_column_expr_flag,

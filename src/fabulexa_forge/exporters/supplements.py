@@ -16,10 +16,12 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
+from fabulexa_forge._sql import empty_relation_sql
 from fabulexa_forge.config.models import canonical_supplement_type
 from fabulexa_forge.errors import (
     ExportError,
@@ -41,6 +43,16 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import ExportConfig, SupplementDecl
     from fabulexa_forge.reader.emit import Emit
 
+_CSV_FIELD = re.compile(r'"[^"]*(?:""[^"]*)*"|[^",\r\n][^,\r\n]*')
+"""One field of a CSV that is not empty between its commas: a quoted one with
+its quotes, or an unquoted one. Matched from field to field, so a `""` inside a
+longer text is never taken for a field."""
+
+_EMPTY_TEXT = "\ud800"
+"""Stands for a `""` field while `csv.reader` reads the file, which gives `''`
+for it and for a missing value alike. No UTF-8 file decodes to it.
+(`csv.QUOTE_NOTNULL` tells them apart, but Python 3.11 has none.)"""
+
 
 @dataclass(frozen=True)
 class SupplementSource:
@@ -58,12 +70,12 @@ class ResolvedSupplement:
     `path` is the resolved absolute path for a file supplement (None for
     inline); `sha256` the hex digest of the file bytes (None for inline);
     `rows` the text rows — one tuple per data row in file / list order,
-    one `str | None` cell per declared column in declared order (an empty
-    CSV field or a YAML `null` is None; every inline scalar is rendered to
-    text at load). `decl` is the declaration verbatim. Built once per
-    invocation or playback head; the dimensional entry points, the
-    incremental driver, the shaped playback head, and the pack builder all
-    consume this — the file is never read again.
+    one `str | None` cell per declared column in declared order (nothing
+    between a CSV's commas or a YAML `null` is None, a `""` or `''` the empty
+    text; every inline scalar is rendered to text at load). `decl` is the
+    declaration verbatim. Built once per invocation or playback head; the
+    dimensional entry points, the incremental driver, the shaped playback head,
+    and the pack builder all consume this — the file is never read again.
     """
 
     decl: SupplementDecl
@@ -172,8 +184,11 @@ def _decode_supplement_text(decl: SupplementDecl, path: Path, raw_bytes: bytes) 
 
 def _parse_supplement_csv(
     decl: SupplementDecl, path: Path, text: str
-) -> list[list[str]]:
+) -> list[list[str | None]]:
     """Parse decoded supplement text as strict RFC 4180 CSV.
+
+    A field is its text as it stands, spaces included; a `""` is the empty text
+    and nothing between the commas is None.
 
     Args:
         decl: The declaration, for the error message.
@@ -181,19 +196,24 @@ def _parse_supplement_csv(
         text: The decoded file text.
 
     Returns:
-        Every row (header included, when present) as a list of fields; empty
-        for a zero-byte file.
+        Every row (header included, when present) as a list of fields, an
+        empty line as a row of none; empty for a zero-byte file.
 
     Raises:
         SupplementFileInvalid: The text does not parse as CSV under the
             strict dialect (e.g. an unterminated quote).
     """
+    marked = _CSV_FIELD.sub(
+        lambda field: f'"{_EMPTY_TEXT}"' if field[0] == '""' else field[0], text
+    )
     try:
-        return list(csv.reader(io.StringIO(text), strict=True))
+        parsed = list(csv.reader(io.StringIO(marked), strict=True))
     except csv.Error as exc:
         raise SupplementFileInvalid(
             f"supplement '{decl.name}': file is not valid CSV: {path}: {exc}"
         ) from exc
+    cells: dict[str, str | None] = {"": None, _EMPTY_TEXT: ""}
+    return [[cells.get(field, field) for field in row] for row in parsed]
 
 
 def _header_mismatch_position(header: list[str], declared: list[str]) -> int | None:
@@ -243,9 +263,12 @@ def _check_supplement_header(decl: SupplementDecl, header: list[str]) -> None:
 
 
 def _supplement_data_rows(
-    decl: SupplementDecl, header: list[str], data_rows: list[list[str]]
+    decl: SupplementDecl, header: list[str], data_rows: list[list[str | None]]
 ) -> tuple[tuple[str | None, ...], ...]:
-    """Turn a supplement's raw CSV data rows into text-cell rows.
+    """Check the width of a supplement's CSV data rows.
+
+    In a table of one column an empty line is a row whose cell is missing, the
+    last line too: it is how forge's CSV writer writes one.
 
     Args:
         decl: The declaration, for the error message.
@@ -254,8 +277,7 @@ def _supplement_data_rows(
         data_rows: The CSV rows following the header, in file order.
 
     Returns:
-        One tuple per data row, one `str | None` cell per field (an empty
-        field is None).
+        One tuple per data row, one `str | None` cell per field.
 
     Raises:
         SupplementFileInvalid: A data row's field count differs from the
@@ -263,12 +285,14 @@ def _supplement_data_rows(
     """
     rows: list[tuple[str | None, ...]] = []
     for row_index, row in enumerate(data_rows, start=1):
+        if not row and len(header) == 1:
+            row = [None]
         if len(row) != len(header):
             raise SupplementFileInvalid(
                 f"supplement '{decl.name}': data row {row_index} has {len(row)}"
                 f" fields, header has {len(header)}"
             )
-        rows.append(tuple(cell if cell != "" else None for cell in row))
+        rows.append(tuple(row))
     return tuple(rows)
 
 
@@ -290,7 +314,7 @@ def _load_file_supplement(
     sha256 = hashlib.sha256(raw_bytes).hexdigest()
     text = _decode_supplement_text(decl, path, raw_bytes)
     parsed_rows = _parse_supplement_csv(decl, path, text)
-    header = parsed_rows[0] if parsed_rows else []
+    header = [name or "" for name in parsed_rows[0]] if parsed_rows else []
     _check_supplement_header(decl, header)
     data_rows = _supplement_data_rows(decl, header, parsed_rows[1:])
     return ResolvedSupplement(decl=decl, path=path, sha256=sha256, rows=data_rows)
@@ -306,10 +330,10 @@ def load_supplements(
     against `config_dir`, reads and hashes the bytes, decodes them as
     `utf-8-sig`, parses them with Python `csv` (default dialect,
     `strict=True`, `newline=''` semantics), checks the header against the
-    declaration, and yields the text rows (an empty field is None). Inline
-    supplements are rendered to text rows with no file facts: `None` ->
-    None, `str` -> itself (`''` stays the empty string), `int` -> decimal
-    text, `float` -> `repr`.
+    declaration, and yields the text rows (nothing between the commas is None,
+    `""` the empty string, spaces themselves). Inline supplements are rendered
+    to text rows with no file facts: `None` -> None, `str` -> itself (`''`
+    stays the empty string), `int` -> decimal text, `float` -> `repr`.
 
     Args:
         config: The validated export config.
@@ -406,14 +430,10 @@ def _supplement_relation_sql(
 
     Returns:
         The `VALUES`-and-cast `SELECT`, ordered by position (position
-        projected away); for zero rows the typed empty-relation form
-        (`SELECT CAST(NULL AS <type>) AS <col>, … WHERE false`).
+        projected away); for zero rows `empty_relation_sql`.
     """
     if not rows:
-        projections = ", ".join(
-            f'CAST(NULL AS {ctype}) AS "{name}"' for name, ctype in columns
-        )
-        return f"SELECT {projections} WHERE false"
+        return empty_relation_sql(columns)
     raw = _supplement_raw_relation_sql(rows, len(columns))
     projections = ", ".join(
         f'CAST("_c{i}" AS {ctype}) AS "{name}"'
@@ -501,7 +521,8 @@ def _probe_supplement_cells(emit: "Emit", supplement: "ResolvedSupplement") -> N
     Raises:
         SupplementValueInvalid: The first non-NULL cell (column-then-row
             declared order) that does not `TRY_CAST` to its column's type;
-            names the table, column, 1-based data row, and cell text.
+            names the table, column, 1-based data row, and cell text, and for
+            an empty text how a missing value is written.
     """
     if not supplement.rows:
         return
@@ -513,9 +534,13 @@ def _probe_supplement_cells(emit: "Emit", supplement: "ResolvedSupplement") -> N
         if position is None:
             continue
         cell_text = supplement.rows[position - 1][index]
+        hint = ""
+        if cell_text == "":
+            missing = "null" if supplement.decl.file is None else 'nothing, not as ""'
+            hint = f"; a missing value is written as {missing}"
         raise SupplementValueInvalid(
             f"supplement '{supplement.decl.name}': column '{col_name}', data"
-            f" row {position}: value {cell_text!r} is not a {ctype}"
+            f" row {position}: value {cell_text!r} is not a {ctype}{hint}"
         )
 
 
@@ -530,9 +555,8 @@ def compile_supplement_specs(
     Each spec's SQL is the VALUES-and-cast relation over the resolved text
     rows: a leading row-position column, every cell a VARCHAR literal or
     NULL, one CAST per declared column to its canonical type, ordered by
-    position with the position projected away; the typed
-    `SELECT CAST(NULL AS <type>) AS <col>, … WHERE false` form for zero
-    rows. Carries no keys, empty `provenance` / `kind_values`, the author's
+    position with the position projected away; `empty_relation_sql` for
+    zero rows. Carries no keys, empty `provenance` / `kind_values`, the author's
     `descriptions` as `author_descriptions`, the author's `description` as
     `author_table_description`, the `side_table` shape, and a
     `SupplementSource`.

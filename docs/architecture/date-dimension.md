@@ -17,7 +17,7 @@ by key from every table family the mode produces — facts and versioned dims
 alike. The calendar join is the one reference forge can vouch for outright — the key is
 a pure function of the row's own instant and the anchor — and the range guard
 refuses any key outside the declared range before the first write. The generated
-calendar is one of `CLAUDE.md` Principle #3's three named exceptions: its rows
+calendar is one of `CLAUDE.md` Principle #3's four named exceptions: its rows
 trace to the author-declared range alone, and the manifest records that range. A
 `date_ref` value is an ordinary reshape — it traces to the row's own source
 column, exactly as `derived: timestamp` does, or, for the bound shape, to the
@@ -209,6 +209,7 @@ surface mid-dispatch after earlier tables were written.
 | A table declares no `date_ref` column | Not probed |
 | Windowed invocation | The guard runs per window over that window's compiled relations (the delta or the snapshot the window delivers), before the window's write |
 | Shaped playback ask | The guard runs over the ask's materialized tables before the ask returns; a violation raises `DateRefOutOfRange` from the ask |
+| A query table of the invocation reads both the table and `dim_date`, either also by way of other query tables | The guard runs over the whole table as it stands at the moment exported, whatever part of it the window or range delivers, and also where a playback ask does not select it: a join would drop a row outside the range without a word. The message adds `query table '<name>' reads all its rows and the calendar, so the range has to cover them`. A table that no query reads beside the calendar, or that one only links to, is guarded as it is delivered. A query table that a marked bundle leaves out reads nothing; any other holds its tables to the calendar on a marked bundle too |
 | `NULL` keys | Never a violation |
 
 The probe (`check_date_refs_in_range`) is one aggregate query per
@@ -219,10 +220,12 @@ statement, so the bounds come from the one key authority and never from a Python
 re-implementation of `yyyymmdd`. The same before-any-write, evaluate-then-refuse
 posture as the supplement cell probe and `WindowKeyDuplicate`.
 
-The probed relation is evaluated once. Every entry point first stages each
+The probed relation is evaluated once. The warehouse, which every entry point asks
+for its tables ([`dimensional.md`](dimensional.md) § Surface), first stages each
 part of a `date_ref`-bearing table (`stage_guarded_specs`): the part becomes a
 single-read staged relation the spec carries (`QuerySpec.staged`), registered by
-the same sites as every spec's. The guard reads it through `Emit.probe`, which
+the same sites as every spec's; a part whose rows are stored already, because the
+table was asked for whole, is read as it is. The guard reads it through `Emit.probe`, which
 builds it and keeps it; the write, or the ask's materialization, then reads the
 staged rows and drops them. So the fact query runs once, and the rows delivered
 are the staged rows in their staged order. A relation a refusal leaves unread is
@@ -244,11 +247,11 @@ notice or documented as a limitation.
 
 `dim_date` is one more `QuerySpec` to every consumer, occupying the slot
 supplements occupy; plan iteration order is declared tables, then `dim_date`,
-then supplements. Each consumer's own doc carries its side of the contract.
+then supplements, then query tables. Each consumer's own doc carries its side of the contract.
 
 | Consumer | Contract |
 |---|---|
-| Dimensional full export | `dim_date` compiled after the plan, before any write; appended after the declared tables and before the supplement specs; the overlay's `table:` slots and the source-is-output gate both read the union of plan, `dim_date`, and supplement names; `dim_date.csv` under `fmt: csv`, a table in the `.duckdb` file otherwise — [`dimensional.md`](dimensional.md) § Boundary |
+| Dimensional full export | `dim_date` compiled after the plan, before any write; appended after the declared tables and before the supplement specs; the overlay's `table:` slots and the source-is-output gate both read the union of plan, `dim_date`, supplement and query table names; `dim_date.csv` under `fmt: csv`, a table in the `.duckdb` file otherwise — [`dimensional.md`](dimensional.md) § Boundary |
 | Incremental driver | Delivery class `snapshot` in every emitting window (`write_mode='replace'`), delivered whole on an empty window and on an explicit range like any snapshot table; the fingerprint carries `date_dimension` through the config dump (a changed range mid-drip is a mismatch, as any data-affecting config change is) — [`incremental.md`](incremental.md) § Horizon windowing |
 | Shaped playback | `tables()` lists `dim_date` after the declared tables and before the supplements, `window_delivery='snapshot'`; it joins the `tables` selection domain; a selection naming no declared table materializes the calendar without opening a horizon or a truncated tape; identical at every `T` and every window — [`playback.md`](playback.md) § Shaped window |
 | Companion artifacts | `tables[].calendar` is `{"from": "<ISO date>", "to": "<ISO date>"}` for `dim_date` and `null` for every other table; a `date_ref` column's `columns[].references` entry names `dim_date.date_key`; the README lists `dim_date` as a "Calendar", with its range; the embedded config carries `date_dimension` as declared — [`companion-artifacts.md`](companion-artifacts.md) § The manifest |
@@ -314,7 +317,7 @@ Parse-time rules are validators on `DateDimensionConfig` / `DateRefSpec` /
 | `ColumnDecl.exactly_one_column_mode` | `date_ref` together with any other column mode, or no mode at all |
 | `ExportConfig.date_dimension_requires_dimensional` | `date_dimension` under `mode: source` / `base` |
 | `ExportConfig.date_refs_require_date_dimension` | A `date_ref` column anywhere in `dimensional.tables` with no `date_dimension` block; names the table and column |
-| `ExportConfig.dim_date_name_reserved` | With `date_dimension` present, a declared table or a supplement named `dim_date`. Without the block the name is the author's to use |
+| `ExportConfig.dim_date_name_reserved` | With `date_dimension` present, a declared table or a supplement named `dim_date`, in any upper or lower case. Without the block the name is the author's to use |
 
 Plan-time, the `date_ref` mode joins the dimensional mode's business rules under
 their existing identities and messages ([`dimensional.md`](dimensional.md)
@@ -343,8 +346,8 @@ anchor resolves — or, when one does, pass every plan-time rule and fail only a
 compile, where the records-grain column builder asserts that a `date_ref` it is
 handed has a source column. Its position relative to the table-level type-2
 rules is immaterial: on a type-2 table the rule is a no-op. The overlay's
-`table:` slots validate against the union of plan, `dim_date`, and supplement
-names (`ReadmeOverlayUnknownTable`). The one data guard is `DateRefOutOfRange`
+`table:` slots validate against the union of plan, `dim_date`, supplement and query
+table names (`ReadmeOverlayUnknownTable`). The one data guard is `DateRefOutOfRange`
 (§ The range guard), run before the first write of an invocation, before each
 window's write, and before each shaped ask returns.
 
@@ -482,4 +485,4 @@ window's write, and before each shaped ask returns.
 | [`references.md`](references.md) | What a reference entry means, a `date_ref`'s included |
 | [`documentation-channel.md`](documentation-channel.md) | The forge-pinned calendar dictionary and the `date_ref` description resolution over `references` + `provenance` / `window_bounds` |
 | [`slice-only.md`](slice-only.md) | The refusal surface the instant and parse shapes join (the bound shape reads no base column) |
-| [`../../CLAUDE.md`](../../CLAUDE.md) | Principle #3's three named exceptions — the generated calendar is the second |
+| [`../../CLAUDE.md`](../../CLAUDE.md) | Principle #3's four named exceptions — the generated calendar is the second |

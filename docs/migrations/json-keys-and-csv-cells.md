@@ -47,9 +47,8 @@ this matters only to an export of your own.
 | a list, struct, map or array | DuckDB's text, any instant inside it in the export's time zone: `[1, 2]`, `{'a': 1}`. Cast it to the type the manifest states | Python's text |
 | `BLOB` | lowercase hex, no prefix: `00ff`. Read it with `from_hex` | `b'\x00\xff'` |
 
-In a CSV an empty BLOB, an empty text and a NULL are all an empty field. `fabulexa-forge
-compare` therefore reports a difference between a CSV and a DuckDB export of a table that
-holds an empty one. Compare the DuckDB export where that matters.
+An empty BLOB, an empty text and a NULL were all an empty field at this version. A later one
+tells them apart: [`csv-empty-texts-and-lengths.md`](csv-empty-texts-and-lengths.md).
 
 ## A dimensional drip may have to start again
 

@@ -64,8 +64,8 @@ from fabulexa_forge.errors import (
 )
 from fabulexa_forge.exporters.dimensional.engine import (
     build_query_specs,
-    export_dimensional,
 )
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.exporters.dimensional.windowing import window_delivery_class
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.incremental.driver import export_incremental_next

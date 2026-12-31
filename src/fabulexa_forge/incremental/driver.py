@@ -38,11 +38,6 @@ from fabulexa_forge.exporters.companion import (
     write_companion_artifacts,
 )
 from fabulexa_forge.exporters.companion.artifacts import WindowedArtifactState
-from fabulexa_forge.exporters.date_dimension import (
-    check_date_refs_in_range,
-    compile_date_dimension_spec,
-    stage_guarded_specs,
-)
 from fabulexa_forge.exporters.output_target import (
     create_output_directories,
     fresh_output_target,
@@ -50,15 +45,12 @@ from fabulexa_forge.exporters.output_target import (
 )
 from fabulexa_forge.exporters.query_spec import (
     ExportReport,
-    TableReport,
+    build_table_report,
     declare_keys_active,
     keys_not_declarable_csv_notice,
     register_spec_staging,
 )
-from fabulexa_forge.exporters.supplements import (
-    check_supplement_sources_not_outputs,
-    compile_supplement_specs,
-)
+from fabulexa_forge.exporters.supplements import check_supplement_sources_not_outputs
 from fabulexa_forge.incremental.cursor import (
     _CURRENT_CURSOR_FORMAT_VERSION,
     Cursor,
@@ -279,30 +271,23 @@ def mark_range_partials(report: ExportReport) -> ExportReport:
 def _build_windowed_report(
     specs: "list[QuerySpec]",
     written: "Mapping[str, WrittenRelation]",
+    fmt: Literal["csv", "duckdb"],
     *,
-    include_keys: bool,
     is_range: bool,
 ) -> WindowedExport:
     """Assemble a windowed invocation's `WindowedExport` from its written relations.
 
     `written` is keyed by each spec's `table_name` (the writers' own dict
-    shape), which is also the author-facing output name. The report's
-    `row_count` is always None — a windowed row count is never a manifest
-    fact — while `row_counts` carries the writer's
-    real `WrittenRelation.row_count` for CLI presentation. `keys` follows
-    the CSV/DuckDB constraint-surface split `write_query_specs` uses for
-    full exports: DuckDB carries the spec's declared keys, CSV always None.
-    `shape`, `write_mode`, `upsert_key`, `provenance`, `kind_values`,
-    `author_descriptions`, `author_table_description`, `supplement`,
-    `calendar`, `references`, `window_bounds`, `computed_docs` and
-    `counted_instants` are forwarded from each spec verbatim, but for a range's
-    `references`, whose entries into a table delivered in part are marked
+    shape), which is also the author-facing output name. Each table's report
+    is `build_table_report`'s, without a row count; `row_counts` carries the
+    writer's real `WrittenRelation.row_count` for CLI presentation. A range's
+    `references` into a table delivered in part are marked
     (`mark_range_partials`).
 
     Args:
         specs: The compiled windowed QuerySpecs, in plan iteration order.
         written: table_name -> its written relation.
-        include_keys: True for a DuckDB target, False for CSV.
+        fmt: The output format.
         is_range: True for a --from/--to range, False for --next.
 
     Returns:
@@ -311,26 +296,7 @@ def _build_windowed_report(
     """
     report = ExportReport(
         tables=tuple(
-            TableReport(
-                name=spec.table_name,
-                columns=written[spec.table_name].columns,
-                row_count=None,
-                keys=spec.keys if include_keys else None,
-                shape=spec.shape,
-                write_mode=spec.write_mode,
-                upsert_key=spec.upsert_key,
-                provenance=spec.provenance,
-                kind_values=spec.kind_values,
-                author_descriptions=spec.author_descriptions,
-                author_table_description=spec.author_table_description,
-                supplement=spec.supplement,
-                calendar=spec.calendar,
-                references=spec.references,
-                window_bounds=spec.window_bounds,
-                computed_docs=spec.computed_docs,
-                counted_instants=spec.counted_instants,
-                counted_changes=spec.counted_changes,
-            )
+            build_table_report(spec, written[spec.table_name], fmt, windowed=True)
             for spec in specs
         )
     )
@@ -371,7 +337,7 @@ def csv_removed_dirs(out: Path, window: Window) -> tuple[Path, ...]:
 
 def _windowed_output_paths(
     out: Path,
-    all_names: "list[str]",
+    all_names: "Sequence[str]",
     config: "ExportConfig",
     fmt: Literal["csv", "duckdb"],
     window: Window,
@@ -420,49 +386,33 @@ def export_window(
 ) -> WindowedExport:
     """Run one pure windowed export (the body --next wraps; also --from/--to).
 
-    The compile step dispatches on `config.mode`: `source` resolves the
-    election and runs the source horizon compile
-    (`build_windowed_source_query_specs` — the full plan build and compile
-    over the truncated tape at each of the window's horizons,
-    window)`); `base` calls `build_base_query_specs`; `dimensional` calls
-    `build_query_specs`; all three thread notice_sink to their compile — the
-    mode-specific compile contributes only the QuerySpecs, the window math,
-    cursor, fingerprint, drained detection, and staging below are
-    mode-neutral. Immediately after compiling — before any write — compiles
-    the generated calendar (`compile_date_dimension_spec(config.date_dimension,
-    write_mode='replace')`) when `config.date_dimension` is present (the
-    dimensional arm only; source / base carry no `date_dimension` block),
-    delivering `dim_date` `snapshot`/`replace` in every emitting window, the
-    empty window included — a supplement's own posture; then compiles the
-    supplement specs (`compile_supplement_specs(..., write_mode='replace')`)
-    and appends them after the calendar spec; runs
+    The compile step dispatches on `config.mode`: `source` resolves the election and
+    runs the source horizon compile (`build_windowed_source_query_specs` — the full plan
+    build and compile over the truncated tape at the window's end); `base` calls
+    `build_base_query_specs`; `dimensional` asks the warehouse for the window
+    (`Warehouse.window`: the declared tables, then `dim_date`, then the supplements,
+    then the query tables, all but the declared ones `snapshot` — DuckDB `replace`, CSV
+    the whole file in the window drop — in every emitting window, the empty one
+    included). All three thread notice_sink to
+    their compile; the window math, cursor, fingerprint, drained detection, and staging
+    below are mode-neutral. Before any write, two refusals run over the output names:
     `check_supplement_sources_not_outputs` over `_windowed_output_paths` (the
-    invocation's output files) and `csv_removed_dirs` (the CSV staging/drop
-    directories this invocation removes wholesale, empty for DuckDB); then
-    validates `overlay`'s `table:` slots against the union of the mode's, the
-    calendar's, and the supplements' author-facing output names when
-    `overlay` is present; then, as the LAST pre-write gate — after the
-    source-is-output gate and the overlay check, before the `declare_keys`
-    notice and the fmt dispatch — runs `check_date_refs_in_range(emit, specs,
-    config.date_dimension)` over the window's compiled dimensional relations
-    when `config.date_dimension` is present, their guarded parts staged right
-    after the compile (`stage_guarded_specs`), so the window's write reads the
-    staged rows and each fact query runs once. Registers every spec's staged
-    relations (`register_spec_staging`), then dispatches to the fmt's windowed
-    write path — the CSV write path derives
-    its staging and drop directories from `csv_removed_dirs`, the one naming
-    authority. A supplement is delivered as `snapshot` — DuckDB `replace`,
-    CSV the whole file in the window drop — in every emitting window, the
-    empty window included. fingerprint is None iff window.index is None (an
-    explicit range): the output is then a standalone artifact — a fresh
-    .duckdb / a single drop directory at out (a CSV range stages at the
-    sibling <out parent>/.tmp_<label> and renames to out), refused if out
-    already exists — with no cursor touched and no bookkeeping tables
-    written. A range that fails leaves nothing behind (duckdb:
-    `fresh_output_target`; csv: the staging directory, or after the rename
-    `out` itself, is removed). Under --next, fingerprint is the drip
-    fingerprint the writer stores on warehouse creation, and a missing parent
-    directory is created.
+    invocation's output files) and `csv_removed_dirs` (the CSV staging/drop directories
+    this invocation removes wholesale, empty for DuckDB), then `overlay`'s `table:`
+    slots when `overlay` is present. The warehouse runs them before its range guard
+    and its query tables, whose refusals are the last before the `declare_keys` notice
+    and the fmt dispatch. Registers every spec's staged relations
+    (`register_spec_staging`), then dispatches to the fmt's windowed write path — the
+    CSV write path derives its staging and drop directories from `csv_removed_dirs`, the
+    one naming authority.
+    fingerprint is None iff window.index is None (an explicit range): the output is then
+    a standalone artifact — a fresh .duckdb / a single drop directory at out (a CSV
+    range stages at the sibling <out parent>/.tmp_<label> and renames to out), refused
+    if out already exists — with no cursor touched and no bookkeeping tables written. A
+    range that fails leaves nothing behind (duckdb: `fresh_output_target`; csv: the
+    staging directory, or after the rename `out` itself, is removed). Under --next,
+    fingerprint is the drip fingerprint the writer stores on warehouse creation, and a
+    missing parent directory is created.
 
     One invocation compiles exactly once — an explicit --from/--to range is
     a single range-window — so every plan notice reaches notice_sink once,
@@ -494,8 +444,8 @@ def export_window(
     Returns:
         The invocation's `WindowedExport`: an `ExportReport` with one
         `TableReport` per declared table, then `dim_date` when
-        `config.date_dimension` is present, then one per supplement, in
-        declaration order (`row_count` always None), plus a `row_counts`
+        `config.date_dimension` is present, then one per supplement and one per
+        query table, in declaration order (`row_count` always None), plus a `row_counts`
         mapping of the same tables' real written counts for CLI
         presentation.
 
@@ -511,6 +461,9 @@ def export_window(
         TemporalClassUnavailableError: Non-conformant temporal pair.
         DateRefOutOfRange: A `date_ref` value lies outside the declared
             `date_dimension` range, checked before this window's write.
+        QueryTableRefused: What a query table's columns or rows show at the
+            window's end, before any write; on a marked bundle only a value its
+            query fails on.
         SupplementValueInvalid / TemporalRenderRequiresAnchor: Per
             `compile_supplement_specs`, before any write.
         SupplementSourceIsOutput: A file supplement's resolved source is a
@@ -528,6 +481,15 @@ def export_window(
             " (range export never appends; use a fresh path)"
         )
 
+    def check_names(names: "Sequence[str]") -> None:
+        check_supplement_sources_not_outputs(
+            supplements,
+            _windowed_output_paths(out, names, config, fmt, window),
+            csv_removed_dirs(out, window) if fmt == "csv" else (),
+        )
+        if overlay is not None:
+            validate_overlay_tables(overlay, names)
+
     if config.mode == "source":
         from fabulexa_forge.exporters.election import resolve_election
         from fabulexa_forge.exporters.source.engine import (
@@ -540,55 +502,26 @@ def export_window(
         specs = build_windowed_source_query_specs(
             emit, config, resolved_anchor, election, window, notice_sink, tables=None
         )
+        check_names([spec.table_name for spec in specs])
     elif config.mode == "base":
         from fabulexa_forge.exporters.base.engine import build_base_query_specs
 
         specs = build_base_query_specs(emit, config, anchor, window, notice_sink)
+        check_names([spec.table_name for spec in specs])
     else:
-        from fabulexa_forge.exporters.dimensional.engine import build_query_specs
+        from fabulexa_forge.exporters.dimensional.warehouse import Warehouse
         from fabulexa_forge.exporters.election import resolve_election
 
-        assert config.dimensional is not None
         election = resolve_election(emit.sidecar, config.keys)
-        specs = build_query_specs(
-            emit,
-            config.dimensional,
-            anchor,
-            window,
-            notice_sink,
-            base_relations=None,
-            election=election,
-            tables=None,
-        )
-
-    if config.date_dimension is not None:
-        specs = stage_guarded_specs(specs)
-    calendar_specs = (
-        [compile_date_dimension_spec(config.date_dimension, write_mode="replace")]
-        if config.date_dimension is not None
-        else []
-    )
-    supplement_specs = compile_supplement_specs(
-        emit, supplements, anchor, write_mode="replace"
-    )
-    all_specs = [*specs, *calendar_specs, *supplement_specs]
-    all_names = [spec.table_name for spec in all_specs]
-    check_supplement_sources_not_outputs(
-        supplements,
-        _windowed_output_paths(out, all_names, config, fmt, window),
-        csv_removed_dirs(out, window) if fmt == "csv" else (),
-    )
-
-    if overlay is not None:
-        validate_overlay_tables(overlay, all_names)
-
-    if config.date_dimension is not None:
-        check_date_refs_in_range(emit, specs, config.date_dimension)
+        specs = Warehouse(
+            emit, config, anchor, election, notice_sink, lambda: supplements
+        ).window(window, None, check_names)
+    all_names = [spec.table_name for spec in specs]
 
     if fmt == "csv" and declare_keys_active(config):
         notice_sink(keys_not_declarable_csv_notice())
 
-    register_spec_staging(emit, all_specs)
+    register_spec_staging(emit, specs)
     if fmt == "duckdb":
         # A range is written whole or not at all; under --next the cursor
         # decides what the target may already hold.
@@ -600,10 +533,10 @@ def export_window(
             else nullcontext()
         ):
             written_relations = write_duckdb_window(
-                emit, all_specs, out, window, fingerprint
+                emit, specs, out, window, fingerprint
             )
             windowed_export = _build_windowed_report(
-                all_specs, written_relations, include_keys=True, is_range=is_range
+                specs, written_relations, fmt, is_range=is_range
             )
             if is_range:
                 _write_windowed_artifacts(
@@ -627,7 +560,7 @@ def export_window(
         staging_dir.mkdir(parents=True, exist_ok=True)
 
         try:
-            written = _write_csv_specs(emit, all_specs, staging_dir)
+            written = _write_csv_specs(emit, specs, staging_dir)
         except Exception:
             shutil.rmtree(staging_dir, ignore_errors=True)
             raise
@@ -644,9 +577,7 @@ def export_window(
         with undo_on_failure(
             [(f"files in the directory {out}", partial(shutil.rmtree, out))]
         ):
-            windowed_export = _build_windowed_report(
-                all_specs, written, include_keys=False, is_range=True
-            )
+            windowed_export = _build_windowed_report(specs, written, fmt, is_range=True)
             _write_windowed_artifacts(
                 emit, config, fmt, anchor, windowed_export.report, overlay, out, window
             )
@@ -661,7 +592,7 @@ def export_window(
     staging_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        written = _write_csv_specs(emit, all_specs, staging_dir)
+        written = _write_csv_specs(emit, specs, staging_dir)
     except Exception:
         shutil.rmtree(staging_dir, ignore_errors=True)
         raise
@@ -676,9 +607,7 @@ def export_window(
             f"failed to rename staging dir {staging_dir} to {drop_dir}: {exc}"
         ) from exc
 
-    return _build_windowed_report(
-        all_specs, written, include_keys=False, is_range=False
-    )
+    return _build_windowed_report(specs, written, fmt, is_range=False)
 
 
 def _write_csv_specs(

@@ -57,7 +57,7 @@ from _support.source_export import (
 
 from fabulexa_forge.config.models import ExportConfig, StreamConfig
 from fabulexa_forge.exporters.base.engine import export_base
-from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.exporters.source.engine import export_source
 from fabulexa_forge.exporters.streaming.engine import iter_stream_events
 from fabulexa_forge.exporters.streaming.jsonl import render_jsonl_object

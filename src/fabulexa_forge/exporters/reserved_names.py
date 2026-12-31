@@ -26,6 +26,8 @@ source).
 
 from __future__ import annotations
 
+from fabulexa_forge._sql import first_alike
+
 #: Bookkeeping table names reserved under incremental export.
 RESERVED_TABLE_NAMES: frozenset[str] = frozenset({"_export_meta", "_export_windows"})
 
@@ -41,9 +43,10 @@ def is_reserved_table_name(name: str) -> bool:
         name: A resolved output table name.
 
     Returns:
-        True iff `name` is `_export_meta` / `_export_windows`.
+        True iff `name` is `_export_meta` / `_export_windows`, in any upper or
+        lower case.
     """
-    return name in RESERVED_TABLE_NAMES
+    return first_alike([*RESERVED_TABLE_NAMES, name]) is not None
 
 
 def is_reserved_column_name(name: str) -> bool:
@@ -56,6 +59,6 @@ def is_reserved_column_name(name: str) -> bool:
         name: A resolved output column name.
 
     Returns:
-        True iff `name` is `last_mutation_sim_time`.
+        True iff `name` is `last_mutation_sim_time`, in any upper or lower case.
     """
-    return name == RESERVED_PRESENTATION_COLUMN_NAME
+    return first_alike([RESERVED_PRESENTATION_COLUMN_NAME, name]) is not None

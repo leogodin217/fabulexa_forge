@@ -182,7 +182,7 @@ never by shared import (§ Rationale).
 | date | `YYYY-MM-DD` |
 | time | `HH:MM:SS.ffffff` at microsecond precision — the writers' pinned CSV text form |
 | timestamptz | the absolute instant normalized to UTC, `YYYY-MM-DD HH:MM:SS.ffffff+00:00` at microsecond precision — equality is instant equality, so the representation zone either side stored or displayed is irrelevant |
-| interval | the signed microsecond delta as `[-]H:MM:SS.ffffff` — unbounded hours, fixed six-digit µs field, no calendar components (the writers' pinned CSV text form) |
+| interval | the signed microsecond delta as `[-]H:MM:SS.ffffff` — unbounded hours, fixed six-digit µs field, no calendar components (the writers' CSV text form of a length without days or months) |
 | decimal | the exact decimal value, scale-normalized — trailing fractional zeros strip — so equal values at different declared scales encode identically |
 | blob | lowercase hex of the bytes |
 
@@ -191,8 +191,9 @@ A temporal value Python's types do not reach (`infinity`, a year outside 1 to 99
 digits below the microsecond cut.
 
 The interval family carries a storage rule: DuckDB stores an `INTERVAL` as a
-(months, days, microseconds) triple, and only forge's own renders are
-guaranteed pure-µs values — an actual side may carry calendar components. The
+(months, days, microseconds) triple, and only forge's own `elapsed` columns are
+guaranteed pure-µs values — any other may carry calendar components, on either
+side. The
 canonical encoding folds a nonzero days field into the delta at exactly
 24 hours per day, the shape Postgres-lineage timestamp subtraction produces
 (`1 day 02:00:00` for a 26-hour gap), so a correct duration compares equal
@@ -219,8 +220,9 @@ family reference type, and the cast authority is pinned — DuckDB's `TRY_CAST`
 in the (zone-pinned) compare session for every family except three with
 bespoke parses: blob (a hex-decode), interval (a parse of the pinned
 `[-]H:MM:SS.ffffff` writer form — sign, unbounded hours, fixed six-digit µs
-field — tried first, then `TRY_CAST` for other interval vocabularies, whose
-result the calendar-component rule above encodes), and decimal (an exact
+field — tried first, then `TRY_CAST` for DuckDB's text, which the writer gives a
+length with days or months, and other interval vocabularies; the
+calendar-component rule above encodes the result), and decimal (an exact
 Python-side `decimal.Decimal` parse — the family admits any precision/scale,
 and no single DuckDB reference type carries that: a bare `DECIMAL` is
 `DECIMAL(18, 3)` and would silently round or overflow; non-finite text such
@@ -231,14 +233,10 @@ Python-side. A cast failure (non-NULL text that fails its family's pinned
 cast) is a **value discrepancy** carrying the raw text, never a crash. An
 unquoted empty field reads as NULL; a quoted empty string (`""`) reads as the
 empty string — the one place CSV must distinguish what DuckDB storage
-distinguishes natively. A known boundary follows: forge's own CSV writer
-serializes NULL and the empty string identically (an unquoted empty field), so
-a forge CSV render of a table whose text cells include genuine empty strings
-reads back as NULL and will not compare equal to the DuckDB render of the same
-config. The DuckDB render is the reference form; the empty-string/NULL
-distinction on a CSV actual side is representable only by producers that quote
-empty strings. An empty `BLOB` is an unquoted empty field too, so a table that holds one
-does not compare equal to its DuckDB render either. For the blob family, CSV text is the same lowercase-hex form as
+distinguishes natively. Forge's own CSV writer makes the same distinction, for an
+empty `BLOB` as well, so the CSV and the DuckDB render of one config compare equal;
+a producer that leaves empty strings unquoted has written NULLs. In a table of one
+column an empty line is a row holding NULL. For the blob family, CSV text is the same lowercase-hex form as
 the canonical encoding — the cast is a hex-decode, not DuckDB's native
 text→`BLOB` cast (which would take the text as literal bytes); text that fails
 to hex-decode (odd length, non-hex characters) is a cast failure under the

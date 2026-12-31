@@ -29,7 +29,7 @@ from fabulexa_forge.reader.staging import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
     from datetime import date
 
     from fabulexa_forge.config.models import DateDimensionConfig
@@ -214,13 +214,21 @@ def _stage_guarded(spec: QuerySpec) -> QuerySpec:
     )
 
 
+def _reads_stored_rows(spec: QuerySpec) -> bool:
+    """Whether every part only reads a relation the spec carries that outlives one
+    read: a table stored whole, which the guard and the write read as it is."""
+    stored = {staged_reference(r) for r in spec.staged if not r.single_read}
+    return stored.issuperset(spec.parts)
+
+
 def stage_guarded_specs(specs: "Sequence[QuerySpec]") -> list[QuerySpec]:
     """Stage each part of every spec the range guard probes.
 
     A spec with a `dim_date` column (`_date_ref_columns`) has every part
     replaced by `staged_reference(...)` of a single-read relation built from
     it (`_stage_guarded`), carried in its `staged` after the relations the part
-    reads; every other spec is returned unchanged. Pure: the sites register the
+    reads; every other spec is returned unchanged, one whose rows are stored
+    already (`_reads_stored_rows`) among them. Pure: the sites register the
     returned specs' relations as every spec's (`register_spec_staging`).
     `check_date_refs_in_range` then probes the staged rows without consuming
     them (`Emit.probe`) and the writers or the asks read them, each relation
@@ -237,7 +245,12 @@ def stage_guarded_specs(specs: "Sequence[QuerySpec]") -> list[QuerySpec]:
     Returns:
         The specs in order, every guarded one staged.
     """
-    return [_stage_guarded(spec) if _date_ref_columns(spec) else spec for spec in specs]
+    return [
+        _stage_guarded(spec)
+        if _date_ref_columns(spec) and not _reads_stored_rows(spec)
+        else spec
+        for spec in specs
+    ]
 
 
 def _range_guard_sql(
@@ -271,6 +284,7 @@ def check_date_refs_in_range(
     emit: "Emit",
     specs: "Sequence[QuerySpec]",
     config: "DateDimensionConfig",
+    read_by: "Mapping[str, str] | None" = None,
 ) -> None:
     """The range guard: every non-NULL `date_ref` value lies in the calendar.
 
@@ -300,11 +314,14 @@ def check_date_refs_in_range(
         emit: The open emit whose session evaluates each relation.
         specs: The compiled specs of the invocation / window / ask.
         config: The validated `date_dimension` block.
+        read_by: Table -> a query table that reads all its rows and the calendar,
+            whatever part of them is delivered; None for none.
 
     Raises:
         DateRefOutOfRange: A non-NULL value lies outside `[from, to]`; names
             the table, the column, the offending key as it appears in the
-            column, and the declared range as ISO dates.
+            column, the declared range as ISO dates, and the query table that
+            reads the row, if one does.
     """
     for spec in specs:
         columns = _date_ref_columns(spec)
@@ -329,14 +346,19 @@ def check_date_refs_in_range(
                 for row in rows
                 if row[2 * index + 1] is not None
             )
+            reader = (read_by or {}).get(spec.table_name)
             if minimum < lower:
-                _raise_out_of_range(spec.table_name, column, minimum, config)
+                _raise_out_of_range(spec.table_name, column, minimum, config, reader)
             if maximum > upper:
-                _raise_out_of_range(spec.table_name, column, maximum, config)
+                _raise_out_of_range(spec.table_name, column, maximum, config, reader)
 
 
 def _raise_out_of_range(
-    table_name: str, column: str, key: int, config: "DateDimensionConfig"
+    table_name: str,
+    column: str,
+    key: int,
+    config: "DateDimensionConfig",
+    reader: str | None,
 ) -> None:
     """Raise `DateRefOutOfRange` for one violating column.
 
@@ -346,11 +368,20 @@ def _raise_out_of_range(
         key: The offending date key.
         config: The validated `date_dimension` block, for the range in the
             message.
+        reader: The query table that reads all the table's rows and the calendar, or
+            None.
 
     Raises:
         DateRefOutOfRange: Always.
     """
+    why = (
+        ""
+        if reader is None
+        else f"; query table '{reader}' reads all its rows and the calendar, so the"
+        " range has to cover them"
+    )
     raise DateRefOutOfRange(
         f"table '{table_name}' column '{column}': date key {key} lies"
         f" outside date_dimension {config.from_.isoformat()}..{config.to.isoformat()}"
+        f"{why}"
     )

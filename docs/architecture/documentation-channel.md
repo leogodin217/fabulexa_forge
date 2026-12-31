@@ -307,6 +307,13 @@ drops a carried `ns` unit only when the output type has left the integer
 family, and a `yyyymmdd` key is `INTEGER`, so without this rule an
 author-described `date_ref` over `created_sim_time` would inherit `ns`.
 
+### Query tables
+
+A table made by an author's query has the author's descriptions and nothing else, of the table
+and of its columns. Nothing is taken over from the tables it reads, since a count of a column is
+not that column; nor does a link to `dim_date.date_key` get the pinned `date_ref` prose, which
+names the source of a declared key.
+
 ### Provenance carriage
 
 The inheritance rule is answered once, **at plan compile** — the one point
@@ -334,11 +341,11 @@ entry; `None` is "no override") and the table's `shape`
 is the one mark of the event log: only the source compiler states it, on exactly one spec
 when the plan carries an events declaration.
 
-Both report-assembly sites — the shared full-export write dispatch and the
-incremental driver's windowed report assembler — forward all four maps and
-both table-level facts verbatim from the spec onto `TableReport`, which is how they reach the
-companion builders on the report those builders already receive; no builder
-entry-point signature carries a separate documentation parameter. The
+`build_table_report`, which the full-export write dispatch and the incremental driver
+both call, forwards all four maps and both table-level facts verbatim from the spec onto
+`TableReport`, which is how they reach the companion builders on the report those builders
+already receive; no builder entry-point signature carries a separate documentation
+parameter. The
 builders resolve each entry through the documentation view and never
 re-derive provenance or overrides from SQL, config, or the materialized
 schema. Map keys are output column names (post-rename — the names the
@@ -461,8 +468,8 @@ The dimensional and source proposals also open with an active `title` built from
   Only the mode's compiler knows whether an output column is a faithful carry
   and of what; re-deriving the answer downstream from SQL text, config, or
   the materialized schema would be inference, and a wrong inheritance is a
-  wrong meaning claim on real data. Stamping once also keeps the two
-  report-assembly sites mechanical — they forward, never decide.
+  wrong meaning claim on real data. Stamping once also keeps the
+  report's assembly mechanical — it forwards, never decides.
 - **Computed columns inherit nothing because their meaning is
   mode-definitional.** A foreign key, an SCD-2 validity column, or the event
   log's `changes` has no single source whose prose describes it. What forge
@@ -588,7 +595,7 @@ The dimensional and source proposals also open with an active `title` built from
 | [`date-dimension.md`](date-dimension.md) | The generated calendar and `date_ref` column mode the pinned calendar set documents |
 | [`corrupters.md`](corrupters.md) | The base-emit writer whose round-trip invariant forwards the documentation attributes onto a corrupted emit |
 | [`dimensional.md`](dimensional.md) / [`source.md`](source.md) / [`streaming.md`](streaming.md) | The three `init` proposal engines that annotate their output through the shared helpers |
-| [`incremental.md`](incremental.md) | The windowed report assembler — the second provenance-forwarding site — and the fingerprint that excludes documentation |
+| [`incremental.md`](incremental.md) | The windowed exports whose reports carry the same documentation, and the fingerprint that excludes documentation |
 | [`key-election.md`](key-election.md) | The `keys` proposal block this channel deliberately leaves unannotated |
 | [`../../contract/base-format.md`](../../contract/base-format.md) | The vendored contract — the documentation attributes' schema and the pinned structural-column strings |
 | [`../../CLAUDE.md`](../../CLAUDE.md) | Principle #3 — sourced, never invented — the channel's governing rule |

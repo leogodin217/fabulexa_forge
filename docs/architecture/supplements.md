@@ -97,10 +97,10 @@ compile turns into a relation.
 
 | Condition | Result |
 |---|---|
-| `file` | Resolved against the config file's directory; the bytes read once, hashed (SHA-256), decoded as `utf-8-sig` (a leading byte-order mark — what a spreadsheet's "CSV UTF-8" save writes — is stripped rather than left on the first header name), and parsed as RFC 4180 CSV under Python `csv`'s default dialect with `strict=True` and `newline=''` semantics: a newline inside a quoted cell is part of that cell; an unterminated quote or a stray quote in an unquoted field is a refusal (the non-strict parser would silently read an unterminated quote to end of file). A file that does not decode or parse is `SupplementFileInvalid`; an absent file, or any `file` on a config with no directory, is `SupplementFileMissing` |
+| `file` | Resolved against the config file's directory; the bytes read once, hashed (SHA-256), decoded as `utf-8-sig` (a leading byte-order mark — what a spreadsheet's "CSV UTF-8" save writes — is stripped rather than left on the first header name), and parsed as RFC 4180 CSV under Python `csv`'s default dialect with `strict=True` and `newline=''` semantics: a newline inside a quoted cell is part of that cell; an unterminated quote, or text after a closing one, is a refusal (the non-strict parser would silently read an unterminated quote to end of file). A file that does not decode or parse is `SupplementFileInvalid`; an absent file, or any `file` on a config with no directory, is `SupplementFileMissing` |
 | CSV header | Must equal the declared column names in declared order, exactly — case-sensitive, no extras, no omissions. Otherwise `SupplementHeaderMismatch` naming the first differing position; a file with no header row (zero bytes, or a BOM alone) mismatches at position 1 |
-| CSV data row | Carries exactly the header's field count; a ragged row is `SupplementFileInvalid` naming the 1-based data row |
-| CSV cell → text cell | An empty field (quoted or not) is `None`; any other field is its text, verbatim. A file supplement therefore cannot carry an empty-string `VARCHAR` — the one asymmetry between the two sources |
+| CSV data row | Carries exactly the header's field count; a ragged row, an empty line among them, is `SupplementFileInvalid` naming the 1-based data row. In a file of one column an empty line is a row whose cell is `None`, the last line too: so forge's CSV writer writes a missing value there ([`writers.md`](writers.md)), and `compare` and DuckDB read it. The line end that closes the last row adds no row |
+| CSV cell → text cell | Nothing between the commas is `None`; `""` is the empty string; any other field is its text, verbatim, so spaces are neither trimmed nor made missing. What forge's CSV writer writes therefore reads back as the same cells, and a file and inline `rows` can say the same |
 | `rows` | Each row's keys equal the declared column set (`supplement_rows_shape`). Each value is a YAML scalar of `str \| int \| float \| None`: `null` → `None`; a string → itself (`''` is the empty string, not `None`); an integer → its decimal text; a float → its shortest round-trip text (`repr`). Rendered at load; no file, no hash |
 | Dates and times | In a `DATE`, `TIME`, `TIMESTAMP` or `TIMESTAMPTZ` column an inline cell stands in a form its type takes, with or without quotes, and is kept as the text written ([`written-times.md`](written-times.md) § Which place takes which); any other form is refused at parse by `supplement_rows_scalars`, naming the row and the column. In a column of another type an unquoted `2024-01-01` or `12:30:00` is refused with "quote temporal values" |
 | YAML-resolved scalars | A `bool` (an unquoted `true`, or `yes` / `no` / `on` / `off`, which YAML 1.1 resolves to the same `bool` — a `VARCHAR` cell `NO` would otherwise ship as `false` with no way to tell after load) is refused by the same validator with "quote boolean values"; a `BOOLEAN` column takes the quoted text `'true'` and casts like any other cell. The remaining YAML 1.1 implicit resolutions (leading-zero `010` → `8`, `1_000` → `1000`, `~` → null) are indistinguishable from an intended value, so they are the author's guard alone: **quote any value YAML would not read as a plain string** |
@@ -116,8 +116,8 @@ parse (`supplement_types_known`): `BIGINT` / `INTEGER` / `SMALLINT` / `TINYINT`,
 (1 ≤ p ≤ 38, 0 ≤ s ≤ p) — matched case-insensitively with surrounding whitespace
 ignored, and written into the relation in that canonical spelling
 (`canonical_supplement_type`, the one authority the compile and the fingerprint
-both read). These are exactly the canonical families `compare` classifies whose
-every value the writers serialize under a specified text form — the pinned forms
+both read). Each belongs to a canonical family `compare` classifies, and the writers
+serialize its every value under a specified text form — the pinned forms
 for `DATE` / `TIME` / `TIMESTAMPTZ` / `DECIMAL` ([`writers.md`](writers.md)
 § Pinned text forms), the writers' default forms for the rest — so no output
 column can carry a type the manifest transcription, the pinned forms, or
@@ -177,7 +177,8 @@ written:
    first row (by position) whose cell is non-`NULL` and whose `TRY_CAST(cell AS
    <type>)` is `NULL` is `SupplementValueInvalid`, naming the table, the column,
    the 1-based data row (file / list order), and the cell text. A column with no
-   hit is clean.
+   hit is clean. For an empty text the message adds how a missing value is written:
+   nothing in a file, `null` in `rows`.
 
 `TRY_CAST` is the same cast the write performs, so a cell the probe passes is a
 cell the write casts identically: the probe is the only place a supplement value
@@ -197,7 +198,7 @@ declared table's own rows are. What the author typed is what the warehouse holds
 | Condition | Result |
 |---|---|
 | `name` | A SQL identifier (`supplement_name_is_sql_identifier`), the same rule as a declared table |
-| Two supplements share a name, or a supplement's name equals a declared dimensional table's `name` | Refused at parse (`supplements_names_unique`, naming both). A dimensional output table's name is its author-declared `name`, so both lists are on the config and the collision is decidable before any emit opens |
+| Two supplements share a name, or a supplement's name equals a declared dimensional table's `name`, upper and lower case being the same ([`dimensional.md`](dimensional.md) § Output naming) | Refused at parse (`supplements_names_unique`, naming both). A dimensional output table's name is its author-declared `name`, so both lists are on the config and the collision is decidable before any emit opens |
 | `name` is a bookkeeping name (`_export_meta`, `_export_windows`) | Refused at plan compile (gate 1 above) |
 | CSV filename under `fmt: csv` | `<name>.csv` in the output directory (or the window drop), like any table; SQL-identifier names cannot collide with the companion artifact filenames |
 | The resolved source file is a path the invocation writes, or lies under a directory it removes | `SupplementSourceIsOutput` before any write, naming the supplement and the path; on a full export the target rule refuses some of these first, naming the path (below) |
@@ -239,7 +240,7 @@ carries its side of the contract.
 
 | Consumer | Contract |
 |---|---|
-| Dimensional full export | Supplement specs are appended after the declared tables in declaration order; the overlay's `table:` slots validate against the union of plan and supplement names — [`dimensional.md`](dimensional.md) § Boundary |
+| Dimensional full export | Supplement specs are appended after the declared tables in declaration order; the overlay's `table:` slots validate against every table's name, supplements included — [`dimensional.md`](dimensional.md) § Boundary |
 | Incremental driver | Delivery class `snapshot` in every emitting window, horizon-invariant by construction; the fingerprint carries each supplement's ordered column list and SHA-256 and excludes its presentation fields and `file` string — [`incremental.md`](incremental.md) § Horizon windowing, § Drained detection and the cursor |
 | Shaped playback | Supplement tables join a dimensional shape's table set and its `tables` selection domain, identical at every `T`; the files are read and every gate runs at open, which still reads no emit data — [`playback.md`](playback.md) § Shaped window |
 | Companion artifacts | `tables[].supplement` records the declared file string and SHA-256 (`null` fields for inline); the README lists it as a "Side table" and gives its columns no "joins" mark — [`companion-artifacts.md`](companion-artifacts.md) § The manifest |
@@ -282,9 +283,9 @@ Parse-time rules are validators on `SupplementDecl` / `ExportConfig`
 | Validator | Refuses |
 |---|---|
 | `supplements_require_dimensional` | A present `supplements` list under any mode but `dimensional` |
-| `supplements_names_unique` | An empty `supplements` list; two supplements sharing a `name`; a supplement `name` equal to a declared dimensional table's `name` |
+| `supplements_names_unique` | An empty `supplements` list; two supplements sharing a `name`; a supplement `name` equal to a declared dimensional table's `name`; upper and lower case are the same |
 | `supplement_name_is_sql_identifier` | A `name` not matching `^[A-Za-z_][A-Za-z0-9_]*$` |
-| `supplement_columns_well_formed` | An empty `columns` map; a column name that is not a SQL identifier; a blank type text |
+| `supplement_columns_well_formed` | An empty `columns` map; a column name that is not a SQL identifier; two column names that differ only in upper and lower case; a blank type text |
 | `supplement_types_known` | A type text outside the supplement type vocabulary; a `DECIMAL(p, s)` outside the bounds |
 | `supplement_source_exactly_one` | Both or neither of `file` / `rows`; a blank `file` |
 | `supplement_rows_shape` | An inline row whose key set differs from `columns`' |
@@ -343,10 +344,12 @@ and the validators.
 - **Text rows, not typed rows, at the seam.** Resolving both sources to
   `str | None` cells makes a CSV field and an inline scalar the same thing by
   the time the compile sees them, so one relation form, one probe, and one
-  fingerprint entry serve both. The two irreducible asymmetries — a CSV cannot
-  carry an empty-string `VARCHAR`, and YAML resolves unquoted temporals and
-  booleans before the model sees them — are stated rather than papered over,
-  because papering over the second would mean guessing what `NO` meant.
+  fingerprint entry serve both. The one irreducible asymmetry — YAML resolves
+  unquoted temporals and booleans before the model sees them — is stated rather
+  than papered over, because papering over it would mean guessing what `NO` meant.
+- **`""` is a value, as in every CSV that forge writes.** Python's `csv.reader` gives
+  `''` for `""` and for nothing alike, and the mode that tells them apart is not in
+  Python 3.11, so the loader marks each `""` field before the parser reads the text.
 - **The SHA-256 is the data's identity; the path is where it was found.** The
   fingerprint carries the hash and excludes the `file` string so a moved or
   renamed file with identical bytes continues a drip while a one-byte edit halts
@@ -391,11 +394,11 @@ and the validators.
 
 - **Dimensional only.** `supplements` under `mode: source` or `mode: base` is a
   parse-time refusal; `StreamConfig` has no `supplements`.
-- **Pinned type vocabulary.** `INTERVAL` (the pinned CSV form covers only the
-  pure-microsecond durations forge itself derives and drops the calendar
-  components an author's `1 day` or `2 months` carries) and `BLOB` (no pinned
-  CSV form), like nested, enum, and other session types, are not declarable.
-  Widening the vocabulary is a change to the writers' pinned forms first.
+- **Closed type vocabulary.** `INTERVAL` and `BLOB`, like nested, enum, and other
+  session types, are not declarable. The writers can write both, so what an
+  `INTERVAL` lacks is only its place in this vocabulary; a `BLOB` also needs a rule
+  for reading a cell, since the writers write hex and DuckDB's cast takes the
+  text's own bytes.
 - **The cast is DuckDB's.** Forge neither tightens nor loosens the session's
   `VARCHAR` → `<type>` cast; a stricter reading of a cell is not owned here.
 - **No `references`.** Forge validates nothing about a supplement's values beyond
@@ -433,4 +436,4 @@ and the validators.
 | [`temporal-elections.md`](temporal-elections.md) | The `TemporalRenderRequiresAnchor` rule `TIMESTAMPTZ` columns share |
 | [`documentation-channel.md`](documentation-channel.md) | The author-description surfaces a supplement's `description` / `descriptions` join |
 | [`compare.md`](compare.md) | The canonical families the type vocabulary is drawn from |
-| [`../../CLAUDE.md`](../../CLAUDE.md) | Principle #3's two admitted sources and Principle #4's no-claim clause |
+| [`../../CLAUDE.md`](../../CLAUDE.md) | Principle #3's named exceptions, a supplement among them, and Principle #4's no-claim clause |

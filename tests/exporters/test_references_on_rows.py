@@ -63,7 +63,7 @@ from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.exporters.base.engine import export_base
 from fabulexa_forge.exporters.companion.artifacts import companion_artifact_paths
-from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.exporters.dimensional.init import generate_init_config
 from fabulexa_forge.exporters.query_spec import ColumnReference
 from fabulexa_forge.exporters.source.engine import export_source

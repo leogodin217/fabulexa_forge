@@ -1,30 +1,31 @@
 """Staged relations: relations forge materializes on the emit's own connection.
 
 A staged relation is a temporary table on the emit's connection, built from its
-recipe the first time a statement reads it, so every later statement reads the
-table instead of re-deriving the recipe inline. `StagedRelation` names one;
-`StagingStore` is the per-connection lifecycle `Emit` runs every `query` and
-`query_typed` statement under (`Emit.register_staged`): build on first read (a
-relation's own staged reads first), the two most recently used horizons held
-(registering or reading a horizon's relations uses it; a registration evicts
-beyond them), a horizon's registrations forgotten with its tables when it is
-evicted, a single-read relation dropped and forgotten once the statement that
-read it has completed (a probe or a DESCRIBE reads without consuming), so what
-is registered and built is bounded by the held horizons, never by the number of
-asks. A statement naming a relation that is
-not registered is refused before it runs: whoever holds compiled SQL past its
-registration registers its relations again first (a compiled spec carries them,
-`QuerySpec.staged`). A batched cursor is its own connection and cannot see
-these tables (`Emit.query_batches` refuses).
+recipe the first time a statement reads it, so every later statement reads the table
+instead of re-deriving the recipe inline. `StagedRelation` names one; `StagingStore`
+is the per-connection lifecycle `Emit` runs every `query` and `query_typed`
+statement under (`Emit.register_staged`): build on first read (a relation's own
+staged reads first; an author's query under `author_setting`), the two most recently
+used horizons held (registering or reading a horizon's relations uses it; a
+registration evicts beyond them), a horizon's registrations forgotten with its
+tables when it is evicted, a single-read relation dropped and forgotten once the
+statement that read it has completed (a probe or a DESCRIBE reads without
+consuming), a relation with neither horizon nor single read kept as long as the
+connection (it is the same at every moment), so what is registered and built is
+bounded by the held horizons, never by the number of asks. A statement naming a
+relation that is not registered is refused before it runs: whoever holds compiled
+SQL past its registration registers its relations again first (a compiled spec
+carries them, `QuerySpec.staged`). A batched cursor is its own connection and cannot
+see these tables (`Emit.query_batches` refuses).
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.reader.errors import RunDatabaseError
@@ -60,23 +61,30 @@ class StagedRelation:
     statements: The ordered statements that build it: the first creates the temp table
         (`CREATE TEMP TABLE "<name>" AS <select>`), any later one inserts into it
         (`INSERT INTO "<name>" <select>`) — the event log's arms, one at a time.
-    horizon: The truncation position T the relation presents, for a truncated-tape
-        relation; None for a relation with no horizon (the event log).
+    horizon: The moment the relation is built for: the truncation position T of a
+        truncated-tape relation, or of a table stored whole at it; None for a
+        relation with no horizon (the event log, a calendar stored whole).
     single_read: True when the relation is dropped after the first statement that reads
         it completes (the event log: read once, then its memory returned); False
-        for a horizon relation, kept until evicted.
+        for a relation kept until its horizon is evicted or, without one, until the
+        connection closes.
+    author_query: True when its statements hold an author's query: they run under
+        `author_setting`, on one thread and with the bundle's tables out of reach.
+        What they read is built before, under the connection's own setting.
     """
 
     name: str
     statements: tuple[str, ...]
     horizon: int | None
     single_read: bool
+    author_query: bool
 
 
 def staged_relation(
     statements_of: "Callable[[str], tuple[str, ...]]",
     horizon: int | None,
     single_read: bool,
+    author_query: bool = False,
 ) -> StagedRelation:
     """Build a StagedRelation whose statements name it.
 
@@ -85,6 +93,7 @@ def staged_relation(
             statements.
         horizon: As StagedRelation.horizon.
         single_read: As StagedRelation.single_read.
+        author_query: As StagedRelation.author_query.
 
     Returns:
         The relation, its name derived from the statements built for a placeholder name
@@ -98,6 +107,7 @@ def staged_relation(
         statements=statements_of(quote_identifier(name)),
         horizon=horizon,
         single_read=single_read,
+        author_query=author_query,
     )
 
 
@@ -137,12 +147,64 @@ def _drop(conn: "_duckdb.DuckDBPyConnection", name: str) -> None:
     conn.execute(f"DROP TABLE IF EXISTS temp.{quote_identifier(name)}")
 
 
-def _build(conn: "_duckdb.DuckDBPyConnection", relation: StagedRelation) -> None:
-    """Run a relation's build statements in order; on failure or interrupt
-    (KeyboardInterrupt included) leave no table, so the next read rebuilds it."""
+_OWN_PATH = ""
+"""DuckDB's own search path, the database that was opened. Forge sets no other, so it is
+not read from the connection: an author's query puts it back even where an interrupt has
+left `temp`."""
+
+
+@contextmanager
+def _set(
+    conn: "_duckdb.DuckDBPyConnection", name: str, value: object, before: object
+) -> "Generator[None, None, None]":
+    """Run the body with one setting of the connection at `value`, then at `before`
+    again, also after a failure or an interrupt. An interrupt may hit the putting back
+    itself, so that is tried twice."""
+    put_back = f"SET {name} = '{before}'"
     try:
-        for statement in relation.statements:
-            conn.execute(statement)
+        conn.execute(f"SET {name} = '{value}'")
+        yield
+    finally:
+        try:
+            conn.execute(put_back)
+        except BaseException:
+            conn.execute(put_back)
+            raise
+
+
+@contextmanager
+def author_setting(
+    conn: "_duckdb.DuckDBPyConnection",
+) -> "Generator[None, None, None]":
+    """Run the body, a statement that holds an author's query, as every such one runs:
+
+    - on one thread, since a sum of floating-point values depends on the order of
+      adding, which several threads leave open;
+    - with `temp` as the search path, so that a bundle's table named in it, plainly or
+      as `main.<name>`, does not exist, whatever forge made of the text. A name with
+      the database in front, and DuckDB's own lists, are still found.
+
+    Each of the two is put back by itself (`_set`): what goes wrong with one does not
+    leave the other. What the statement reads has to be there already, since a recipe
+    over the bundle finds nothing in here.
+    """
+    row = conn.execute("SELECT current_setting('threads')").fetchone()
+    (threads,) = cast(tuple[int], row)
+    with (
+        _set(conn, "threads", 1, threads),
+        _set(conn, "search_path", "temp", _OWN_PATH),
+    ):
+        yield
+
+
+def _build(conn: "_duckdb.DuckDBPyConnection", relation: StagedRelation) -> None:
+    """Run a relation's build statements in order (an author's query under
+    `author_setting`); on failure or interrupt (KeyboardInterrupt included) leave no
+    table, so the next read rebuilds it."""
+    try:
+        with author_setting(conn) if relation.author_query else nullcontext():
+            for statement in relation.statements:
+                conn.execute(statement)
     except BaseException:
         _drop(conn, relation.name)
         raise
@@ -240,6 +302,17 @@ class StagingStore:
                         _drop(conn, relation.name)
                         del self.built[relation.name]
                         del self.registered[relation.name]
+
+    def drop_built(self, conn: "_duckdb.DuckDBPyConnection") -> None:
+        """Drop every built table, keeping what is registered: the next read of a
+        relation builds it again.
+
+        Args:
+            conn: The emit's connection.
+        """
+        for name in self.built:
+            _drop(conn, name)
+        self.built.clear()
 
     def _reads_of(self, sql: str) -> "list[StagedRelation]":
         """The registered relations `sql` reads, each once, each after every

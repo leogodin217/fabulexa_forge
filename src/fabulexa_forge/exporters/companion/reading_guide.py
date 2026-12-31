@@ -4,8 +4,8 @@ it, and the rules that pick them.
 Pure functions over the table reports, the anchor and the window's facts; no
 emit, no SQL. `companion/readme.py` places the results and renders what comes
 from the author, the emit and the dictionary. Text is chosen by what this
-export holds. Only the mode's opening sentences are the same for every export
-of a mode; after them, no form, column or delivery it lacks is mentioned.
+export holds. The mode's opening sentences may speak of what an export lacks;
+after them, no form, column or delivery it lacks is mentioned.
 
 A `{placeholder}` in a constant is filled with a code span, an instant, a
 number or another constant of this module.
@@ -52,6 +52,7 @@ FORM_LABELS: Final[Mapping[TableForm, str]] = {
     "every_record": "Every record",
     "calendar": "Calendar",
     "side_table": "Side table",
+    "query_table": "Query table",
 }
 """Each form's name in the index."""
 
@@ -108,8 +109,7 @@ _TABLE_COUNT = "{count} tables, listed under [Tables](#tables)."
 _MODE_SENTENCES: Final[Mapping[Literal["dimensional", "source", "base"], str]] = {
     "dimensional": (
         "This is a star schema. Fact tables record what happened; dimension tables"
-        ' describe who, what and where. A column marked "joins" holds the key of the'
-        " table it names: join on the two being equal."
+        " describe who, what and where. {joins}"
     ),
     "source": (
         "These tables are laid out the way an application's own database keeps them:"
@@ -122,6 +122,18 @@ _MODE_SENTENCES: Final[Mapping[Literal["dimensional", "source", "base"], str]] =
         " answer worked out from another version of this data."
     ),
 }
+
+_JOINS_A_KEY = (
+    'A column marked "joins" holds the key of the table it names: join on the two'
+    " being equal."
+)
+_JOINS_ANY_COLUMN = (
+    'A column marked "joins" matches the column it names: join on the two being'
+    " equal. Where several rows there hold the same value, the join finds all of"
+    " them."
+)
+"""The same beside a query table's link, which may lead to any column, a key or
+not."""
 
 _FORM_PARAGRAPHS: Final[Mapping[TableForm, str]] = {
     "fact": (
@@ -169,14 +181,17 @@ _FORM_PARAGRAPHS: Final[Mapping[TableForm, str]] = {
         " record that had ended by then is still here; one that had not begun yet is"
         " not."
     ),
-    "calendar": (
-        "**The calendar** ({calendar}) holds one row per day. A column that joins it"
-        " holds the key of one day."
-    ),
+    "calendar": "**The calendar** ({calendar}) holds one row per day.",
     "side_table": (
         "**Side tables** hold extra rows supplied with the data, such as a price"
         ' list. Their columns carry no "joins" mark, even where they match another'
         " table."
+    ),
+    "query_table": (
+        "**Query tables** hold the answer to a query, such as several tables joined"
+        " into one, the latest row for each thing, or the number of orders per"
+        " customer. Where the query read other tables of this dataset, the table's"
+        " section names them."
     ),
 }
 """Each form's paragraph, in the order the README gives them."""
@@ -188,6 +203,7 @@ _PICK_ONE_VERSION = (
     "- the values at the time of the fact: keep the version that began at or before"
     " the fact's time ({start}) and had not ended by then."
 )
+_JOINS_A_DAY = "A column that joins it holds the key of one day."
 _LOG_COUNTED = "Some dates in {changes} are whole numbers: {dates}."
 _LOG_COUNTED_DATE = "{name} of {item_type} counts {unit}"
 _LOG_BESIDE_CURRENT_RECORDS = "Current records show only the latest values."
@@ -218,6 +234,10 @@ _RAW_TIMES_BESIDE_EPOCH = (
     "A time given as a whole number counts nanoseconds from the start of the data,"
     " unless this file says that it counts from 1970."
 )
+_EMPTY_TEXTS = (
+    'In the CSV files `""` is an empty text, and an empty field is NULL. DuckDB reads'
+    " both as NULL unless `read_csv` is given `allow_quoted_nulls = false`."
+)
 
 # ---------------------------------------------------------------------------
 # Under a table's heading
@@ -236,6 +256,12 @@ _SPAN_LINES: Final[Mapping[TableForm, tuple[str, str]]] = {
 """A bounded form's line: with both bounds delivered, and without."""
 
 _CALENDAR_LINE = "One row per day, {start} to {end}."
+_MADE_FROM_LINE = "Made from {tables} by a query, which is in {manifest}."
+_MADE_BY_QUERY_LINE = "Made by a query, which is in {manifest}."
+_QUERY_READ_ALL = (
+    "The query read every row there was by the end of this period, not only the rows"
+    " new or changed in it."
+)
 _SELECTED_LINE = (
     "This table leaves some records out: it keeps only those that meet a condition."
 )
@@ -413,6 +439,15 @@ def _change_log_paragraph(
     return " ".join(sentences)
 
 
+def _calendar_paragraph(joins_keys_only: bool) -> str:
+    """The calendar's paragraph, saying what a column that joins it holds only
+    where each such column holds its key."""
+    paragraph = _FORM_PARAGRAPHS["calendar"].format(
+        calendar=code_span(DATE_DIMENSION_TABLE_NAME)
+    )
+    return f"{paragraph} {_JOINS_A_DAY}" if joins_keys_only else paragraph
+
+
 def _every_record_paragraphs(tables: Sequence[TableReport]) -> str:
     """The base tables' paragraph, and the one on record numbers when some
     table points at another."""
@@ -426,6 +461,7 @@ def _form_paragraph(
     form: TableForm,
     tables: Sequence[TableReport],
     windowed: WindowedArtifactState | None,
+    joins_keys_only: bool,
 ) -> str:
     """What the section says of one present form."""
     if form == "dimension_history":
@@ -435,9 +471,7 @@ def _form_paragraph(
     if form == "every_record":
         return _every_record_paragraphs(tables)
     if form == "calendar":
-        return _FORM_PARAGRAPHS[form].format(
-            calendar=code_span(DATE_DIMENSION_TABLE_NAME)
-        )
+        return _calendar_paragraph(joins_keys_only)
     return _FORM_PARAGRAPHS[form]
 
 
@@ -462,6 +496,7 @@ def _closing_notes(
     lists: bool,
     raw_times: bool,
     epoch_times: bool,
+    empty_texts: bool,
 ) -> list[str]:
     """The notes that close the section, in the README's order."""
     notes: list[str] = []
@@ -471,6 +506,8 @@ def _closing_notes(
         notes.append(_LISTS)
     if raw_times:
         notes.append(_RAW_TIMES_BESIDE_EPOCH if epoch_times else _RAW_TIMES)
+    if empty_texts:
+        notes.append(_EMPTY_TEXTS)
     return notes
 
 
@@ -487,7 +524,9 @@ def how_to_read(
 
     Args:
         mode: The export mode: its opening sentence.
-        fmt: The output format, for a `--next` export's paragraph.
+        fmt: The output format, for a `--next` export's paragraph and, beside a
+            query table, how to read an empty text in a CSV file: the reader may
+            run its query on the files.
         tables: The report's tables, output order.
         windowed: The window's facts, or None for a full export.
         lists: Some column lists values or several joins.
@@ -496,15 +535,21 @@ def how_to_read(
     Returns:
         The mode's sentence, one paragraph per form present, in the order of
         `_FORM_PARAGRAPHS`, then the closing notes that apply. The mode's
-        sentence is the same for every export of the mode, so it may speak of
-        fact tables or of a "joins" mark this export has none of. What follows
-        it names no form and no column the export does not hold, and on a
-        range it does not say that the change log shows how an item looked
-        earlier.
+        sentence may speak of fact tables or of a "joins" mark this export has
+        none of. It and the calendar's paragraph call what a column joins a key
+        only where no query table declares a link: such a link may lead to any
+        column. What follows the mode's sentence names no form and no column the
+        export does not hold, and on a range it does not say that the change log
+        shows how an item looked earlier.
     """
-    paragraphs = [_MODE_SENTENCES[mode]]
+    joins_keys_only = not any(
+        table.query is not None and table.references for table in tables
+    )
+    joins = _JOINS_A_KEY if joins_keys_only else _JOINS_ANY_COLUMN
+    paragraphs = [_MODE_SENTENCES[mode].format(joins=joins)]
     paragraphs.extend(
-        _form_paragraph(form, tables, windowed) for form in _present_forms(tables)
+        _form_paragraph(form, tables, windowed, joins_keys_only)
+        for form in _present_forms(tables)
     )
     epoch_times = any(
         is_epoch(render)
@@ -514,7 +559,10 @@ def how_to_read(
             *(change.render for change in table.counted_changes),
         )
     )
-    paragraphs.extend(_closing_notes(fmt, windowed, lists, raw_times, epoch_times))
+    empty_texts = fmt == "csv" and any(table.query is not None for table in tables)
+    paragraphs.extend(
+        _closing_notes(fmt, windowed, lists, raw_times, epoch_times, empty_texts)
+    )
     return "\n\n".join(paragraphs)
 
 
@@ -534,6 +582,33 @@ def _form_line(table: TableReport) -> str | None:
     if shape.start is None or shape.end is None:
         return unbounded
     return bounded.format(start=code_span(shape.start), end=code_span(shape.end))
+
+
+def query_line(
+    table: TableReport, windowed: WindowedArtifactState | None, manifest_filename: str
+) -> str | None:
+    """What a query table is made from, and where its query stands.
+
+    Args:
+        table: The table's report.
+        windowed: The window's facts, or None for a full export.
+        manifest_filename: The manifest's basename.
+
+    Returns:
+        One line naming the tables the query reads, if any; in a `--from` /
+        `--to` range it adds that the query read them whole, since the export
+        may hold only some of their rows. None for every other table.
+    """
+    if table.query is None:
+        return None
+    manifest = code_span(manifest_filename)
+    if not table.query.tables:
+        return _MADE_BY_QUERY_LINE.format(manifest=manifest)
+    names = word_list([code_span(name) for name in table.query.tables], "and")
+    line = _MADE_FROM_LINE.format(tables=names, manifest=manifest)
+    if windowed is not None and _is_range(windowed):
+        return f"{line} {_QUERY_READ_ALL}"
+    return line
 
 
 def _range_delivery_line(table: TableReport) -> str | None:

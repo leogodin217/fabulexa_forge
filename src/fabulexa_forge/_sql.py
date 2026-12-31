@@ -14,8 +14,19 @@ if TYPE_CHECKING:
 
     import duckdb
     import pyarrow as pa
+    from duckdb.functional import PythonUDFType
 
     from fabulexa_forge.config.models import BoolTexts, PredicateValue
+
+NO_EXTENSIONS: Final[dict[str, str | int | bool]] = {
+    "autoinstall_known_extensions": False,
+    "autoload_known_extensions": False,
+}
+"""The `duckdb.connect` settings of every connection that reads the bundle, runs an
+author's query or casts to a type that a sidecar or a config names. DuckDB's own default
+downloads and loads an extension as soon as a statement names something of it: the
+result would depend on the machine's home folder and its internet connection. What
+DuckDB's Python package has built in (JSON, time zones) is no such extension."""
 
 
 def quote_identifier(name: str) -> str:
@@ -33,6 +44,38 @@ def quote_identifier(name: str) -> str:
         The DuckDB double-quoted identifier string.
     """
     return '"' + name.replace('"', '""') + '"'
+
+
+def catalog_key(name: str) -> bytes:
+    """A name as DuckDB's catalog compares it: ASCII letters fold, others do not."""
+    return name.encode("utf-8").lower()
+
+
+def first_alike(names: "Iterable[str]") -> tuple[str, str] | None:
+    """The first two names that are one name to DuckDB (`catalog_key`).
+
+    Args:
+        names: The names of one namespace: a target's tables, or a table's columns.
+
+    Returns:
+        The first name that repeats an earlier one, behind that earlier one, each
+        as written; None when every name is its own.
+    """
+    earlier: dict[bytes, str] = {}
+    for name in names:
+        key = catalog_key(name)
+        if key in earlier:
+            return earlier[key], name
+        earlier[key] = name
+    return None
+
+
+def case_note(first: str, second: str) -> str:
+    """What a refusal of two names that `first_alike` found says behind them: why
+    they are one name, or nothing where they are written alike."""
+    if first == second:
+        return ""
+    return "; to DuckDB, upper and lower case are the same"
 
 
 def sql_literal(value: str) -> str:
@@ -288,6 +331,26 @@ def cast_to_declared_type(expr: str, sql_type: str, *, try_cast: bool) -> str:
     return f"{function}({expr} AS {sql_type})"
 
 
+def empty_relation_sql(columns: "Sequence[tuple[str, str]]") -> str:
+    """A SELECT of no rows whose columns have these names and types.
+
+    Args:
+        columns: (name, DuckDB type) pairs, in order.
+
+    Returns:
+        `SELECT CAST(NULL AS <type>) AS "<name>", … WHERE false`.
+
+    Raises:
+        SidecarStructureError: As `cast_to_declared_type`.
+    """
+    nulls = ", ".join(
+        f"{cast_to_declared_type('NULL', sql_type, try_cast=False)}"
+        f" AS {quote_identifier(name)}"
+        for name, sql_type in columns
+    )
+    return f"SELECT {nulls} WHERE false"
+
+
 def render_typed_literal(value: str, sql_type: str) -> str:
     """Render a scalar value as a SQL literal of a declared type.
 
@@ -538,7 +601,7 @@ def _duckdb_cast_text(element: str, sql_type: str, zone: str) -> str:
     import duckdb
 
     literal = render_typed_literal(element, sql_type)
-    with duckdb.connect(":memory:") as conn:
+    with duckdb.connect(":memory:", config=NO_EXTENSIONS) as conn:
         conn.execute(f"SET TimeZone = {sql_literal(zone)}")
         try:
             row = conn.execute(f"SELECT CAST({literal} AS VARCHAR)").fetchone()
@@ -1898,13 +1961,16 @@ def register_render_functions(conn: "duckdb.DuckDBPyConnection") -> None:
             held already.
     """
     import duckdb
-    from duckdb.functional import PythonUDFType
-    from duckdb.typing import VARCHAR
 
+    # The type is asked of the connection and the kind given as text: the modules
+    # that name them, `duckdb.typing` and `duckdb.functional`, are gone in DuckDB
+    # 1.5. `duckdb.type` would open DuckDB's default connection beside this one.
+    varchar = conn.type("VARCHAR")
+    whole_columns = cast("PythonUDFType", "arrow")
     for name, function, arity in _RENDER_FUNCTIONS:
         try:
             conn.create_function(
-                name, function, [VARCHAR] * arity, VARCHAR, type=PythonUDFType.ARROW
+                name, function, [varchar] * arity, varchar, type=whole_columns
             )
         except duckdb.NotImplementedException as refusal:
             # What a connection says of a function it registered itself.

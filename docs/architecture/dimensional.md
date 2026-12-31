@@ -5,7 +5,7 @@
 [`config/`](../../src/fabulexa_forge/config/),
 [`writers/`](../../src/fabulexa_forge/writers/), and
 [`tests/exporters/dimensional/`](../../tests/exporters/dimensional/). Public API:
-[`exporters/dimensional/engine.py`](../../src/fabulexa_forge/exporters/dimensional/engine.py).
+[`exporters/dimensional/export.py`](../../src/fabulexa_forge/exporters/dimensional/export.py).
 
 The `mode: dimensional` exporter reshapes one base-layer emit into a star schema —
 `dim_*` + `fact_*` tables, typed columns, SCD-2 — declaratively and
@@ -50,14 +50,17 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
 |---|---|
 | [`config/models.py`](../../src/fabulexa_forge/config/models.py) | The two-tier config grammar (`ExportConfig`, `DimensionalConfig`, `TableDecl`, `SourceDecl`, `ColumnDecl`, `FkClause`, `DerivedSpec`, …) and its parse-time validators |
 | [`config/loader.py`](../../src/fabulexa_forge/config/loader.py) | `load_export_config` — YAML → validated `ExportConfig` |
-| [`exporters/dimensional/engine.py`](../../src/fabulexa_forge/exporters/dimensional/engine.py) | `build_query_specs`, `export_dimensional`, `QuerySpec` — the compile + dispatch entry points. `build_query_specs` takes an optional `window` and a required `base_relations: Mapping[str, str] \| None` (the full-export and windowed callers pass `None`; the playback seam's tier-2 `state` passes a truncated-relation mapping — [`playback.md`](playback.md) § The compile indirection), and `QuerySpec` carries `write_mode` / `view_name` / `view_sql`, for the windowed compile path ([`incremental.md`](incremental.md)) |
+| [`exporters/dimensional/engine.py`](../../src/fabulexa_forge/exporters/dimensional/engine.py) | `build_query_specs`, `QuerySpec` — the compile entry point. `build_query_specs` takes an optional `window` and a required `base_relations: Mapping[str, str] \| None` (the full-export and windowed callers pass `None`; a dimensional `state(T)` compiles through `build_state_query_specs`, over a truncated-relation mapping — [`playback.md`](playback.md) § The compile indirection), and `QuerySpec` carries `write_mode` / `view_name` / `view_sql`, for the windowed compile path ([`incremental.md`](incremental.md)) |
+| [`exporters/dimensional/warehouse.py`](../../src/fabulexa_forge/exporters/dimensional/warehouse.py) | `Warehouse` — the one place that puts a warehouse together: the declared tables, then `dim_date`, then the supplements, behind the range guard, then the query tables. `export_dimensional` asks it for the tape's end, `export_window` for a window, a shaped playback for a window or the state at T and, at open, for the list of tables, which also checks the query tables by their columns |
+| [`exporters/dimensional/whole_tables.py`](../../src/fabulexa_forge/exporters/dimensional/whole_tables.py) | `WholeTables` — the tables wanted whole beside what is delivered, and what the compile stored of them |
+| [`exporters/dimensional/export.py`](../../src/fabulexa_forge/exporters/dimensional/export.py) | `export_dimensional` — the full export: asks `Warehouse` for every table, refuses what the names show, writes the tables and the companion artifacts |
 | [`exporters/dimensional/grains.py`](../../src/fabulexa_forge/exporters/dimensional/grains.py) | `build_grain_sql` and the per-grain SQL builders — composing the reader faithful-read, versioned-intervals and journey relations; a table's SQL is one or more ordered parts (§ Determinism and ordering) |
 | [`exporters/dimensional/journey.py`](../../src/fabulexa_forge/exporters/dimensional/journey.py) | The `journey` grain's surface — its lifecycles in registry order, its `where` checks, its relation per lifecycle, and the declared values of its `lifecycle` and `state` columns |
 | [`exporters/dimensional/scd.py`](../../src/fabulexa_forge/exporters/dimensional/scd.py) | `build_scd2_sql` — the SCD-2 wide reconstruction, composing the versioned-intervals derivation over `projected_tracked_props` and the reader records relation |
 | [`exporters/dimensional/fk.py`](../../src/fabulexa_forge/exporters/dimensional/fk.py) | `build_fk_expr` — the labeled-edge pathfind, composing the reference-path and membership-edge derivations; `build_value_fk_expr` / `value_fk_hops` — the `via: value` edge; `find_membership_table` (delegating to the reader's membership locator) / `check_member_kind_declared` — the static member-kind check |
 | [`exporters/dimensional/populations.py`](../../src/fabulexa_forge/exporters/dimensional/populations.py) | `fk_destination_population_sql` — the population an FK closes over; `state_selected_sql` / `owner_selected_sql` — the `state` and owner-key narrowings a grain and its population share; `resolve_fk_surface` — the edge's elected identity surface |
 | [`exporters/dimensional/columns.py`](../../src/fabulexa_forge/exporters/dimensional/columns.py) | `build_column_expr` — the seven column source modes; `render_date_ref_expr` — the `date_ref` mode over the bare temporal and declared-parse renderers |
-| [`exporters/date_dimension.py`](../../src/fabulexa_forge/exporters/date_dimension.py) | `compile_date_dimension_spec`, `stage_guarded_specs`, `check_date_refs_in_range` — the generated calendar and the range guard, read by this mode, the incremental driver, and the shaped playback head alike ([`date-dimension.md`](date-dimension.md)) |
+| [`exporters/date_dimension.py`](../../src/fabulexa_forge/exporters/date_dimension.py) | `compile_date_dimension_spec`, `stage_guarded_specs`, `check_date_refs_in_range` — the generated calendar and the range guard, called by `Warehouse` ([`date-dimension.md`](date-dimension.md)) |
 | [`exporters/dimensional/lookup.py`](../../src/fabulexa_forge/exporters/dimensional/lookup.py) | `build_lookup_expr`, `check_lookup_temporal_safety` — the `lookup` mode (composing the reference-path derivation, terminal `prop__<property>`) and its type-1 temporal-safety business rule |
 | [`exporters/dimensional/validation.py`](../../src/fabulexa_forge/exporters/dimensional/validation.py) | The business rules run against the sidecar before any SQL is emitted |
 | [`exporters/dimensional/windowing.py`](../../src/fabulexa_forge/exporters/dimensional/windowing.py) | The one horizon-variance reading `KeyColumnsStable` and the delivery classifier share |
@@ -76,25 +79,56 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
   CSV and a file for DuckDB.
 - **Supplements.** `export_dimensional` takes the resolved supplement set
   beside the overlay (`supplements: Sequence[ResolvedSupplement]`, empty when the
-  config declares none — [`supplements.md`](supplements.md)). After the plan
-  compile and before any write it compiles each supplement to a `QuerySpec`
-  (`compile_supplement_specs`, `write_mode='create'`), runs the source-is-output
-  gate over the invocation's planned output paths, and validates the overlay's
-  `table:` slots against the union of plan and supplement names. Supplement specs
-  are appended after the declared tables in declaration order and flow through
-  the same write dispatch and companion write. A supplement is not a kind: it is
+  config declares none — [`supplements.md`](supplements.md)) and hands it to the
+  warehouse, which compiles each supplement to a `QuerySpec`
+  (`compile_supplement_specs`) after the plan compile and appends the specs after
+  the declared tables in declaration order. They flow through the same write
+  dispatch and companion write. Before any write `export_dimensional` runs the
+  source-is-output gate over the invocation's planned output paths and validates
+  the overlay's `table:` slots against the union of plan and supplement names (the
+  `check_names` it gives the warehouse). A supplement is not a kind: it is
   neither an `fk` target nor a `lookup` source, takes no key election, and no
   `render:` / `derived:` election reaches it.
-- **Date dimension.** With `date_dimension` declared, `export_dimensional`
-  compiles the generated calendar to a `QuerySpec` after the plan compile
-  (`compile_date_dimension_spec`, `write_mode='create'`) and appends it after
-  the declared tables and before the supplement specs; the overlay's `table:`
+- **Date dimension.** With `date_dimension` declared, the warehouse compiles the
+  generated calendar to a `QuerySpec` after the plan compile
+  (`compile_date_dimension_spec`) and puts it after the declared tables and
+  before the supplement specs; the overlay's `table:`
   slots and the source-is-output gate read the union of plan, `dim_date`, and
   supplement names. The range guard (`check_date_refs_in_range`) is the last
   pre-write gate — after the plan compile, the calendar compile, the supplement
   gates, the source-is-output gate, and the overlay check — so every
   declaration-level refusal surfaces before a data probe runs
   ([`date-dimension.md`](date-dimension.md)).
+- **Query tables.** An author's `query_tables` come last, in config order
+  ([`exporters/query_tables.py`](../../src/fabulexa_forge/exporters/query_tables.py);
+  the design is [`pending/query-tables.md`](pending/query-tables.md)). Their names are in
+  the overlay check and the source-is-output gate like all others. Before these
+  (`plan_query_tables`) every query is checked against empty tables of the columns and types
+  that it will read: what the columns show is refused before a table is built. The warehouse
+  describes those tables for it (`table_columns`), registering what each reads immediately
+  before; in a portion or an ask that builds the truncated tape's relations, which the tables
+  need anyway. While DuckDB describes or runs an author's text, a table of the bundle named in
+  it does not exist ([`reader.md`](reader.md) § Three read surfaces); a type or function of a
+  DuckDB extension is refused on every machine (§ DuckDB resources there). The queries
+  run after the range guard, so none is run for an export that is refused anyway.
+  `compile_query_tables` gets each table that a query reads or links to, whole, and builds
+  them first, so that what fails there is told of the declared table. Each query
+  runs once, in order, on one thread, its answer a staged relation, and its key is counted;
+  last, the links are. Every refusal is a `QueryTableRefused` that names the table, before
+  anything is written. On a marked bundle the plan settles which query tables there are, and
+  most refusals are notices (§ Over a corrupted bundle).
+- **Whole tables.** The warehouse has what its query tables read or link to compiled
+  *whole* (`WholeTables`), as it stands at the moment exported, whether it delivers them
+  whole, as a window's changes, or not at all. Such a table's rows are stored once, as
+  staged relations of that moment ([`reader.md`](reader.md) § Three read surfaces), and
+  the key count, the range guard, the changes and the write read them there, so the
+  table's own query runs once. A table in several parts is stored part by part, since
+  a window's changes are ordered within each, and handed out as one SELECT over the
+  parts in order. The key of a table that is only wanted whole may repeat, for that is a
+  rule of delivering by key. A table that a query reads beside `dim_date`
+  (`read_beside`, by way of other query tables too) is held to the calendar whole,
+  delivered or not, once for all that is made of it: a join would drop a row outside the
+  range without a word. Any other is held to it as it is delivered. Without a query table nothing more is stored.
 - **Reader-first; authors no base-table SQL.** Every table and column fact flows from
   the `Sidecar`; the engine hard-codes no column list and opens `run.duckdb` only
   through `Emit`. The engine **names no base table in SQL it authors** — it composes
@@ -1175,6 +1209,14 @@ against the five structural record columns (`fork_path`, `record_id`, `active`,
 `deactivated_at`, `last_mutation_sim_time`) before suggesting a stripped name; the
 author edits freely thereafter.
 
+**Upper and lower case are the same.** No two tables of an export, and no two columns
+of a table, may have names that differ only in case: `table_names_unique` and
+`column_names_unique` refuse them at load, for both formats alike. DuckDB holds one
+table of such a pair and renames the second column (`valid_to` beside `VALID_TO_1`),
+while the CSV writer would give both. Every check of output names, in all three modes,
+compares by `first_alike` in [`_sql.py`](../../src/fabulexa_forge/_sql.py), which folds
+names as DuckDB's catalog does; so do the names that forge keeps for itself.
+
 **`last_mutation_sim_time` is a reserved output name** — the presentation-name
 posture. The column is a sim-internal bookkeeping high-water mark; its value is
 freely projectable (it is the default records-grain `timestamp.source` and any
@@ -1186,7 +1228,7 @@ the playback seam presents the column as the recorded trail under `state`
 ([`playback.md`](playback.md) § The recorded trail).
 
 A supplement's `name` shares the output-table namespace: it is a SQL identifier,
-may not equal another supplement's or a declared table's `name` (parse-time,
+may not equal another supplement's or a declared table's `name`, case aside (parse-time,
 `supplements_names_unique` — both lists are on the config, so the collision is
 decidable before any emit opens), and may not be a bookkeeping name
 (`is_reserved_table_name`, applied to the supplement set at plan compile with
@@ -1195,7 +1237,7 @@ its own message). Its CSV file is `<name>.csv` like any table's
 gate).
 
 `dim_date` is the generated calendar's published name. With `date_dimension`
-declared, no declared table and no supplement may carry it (parse-time,
+declared, no declared table and no supplement may carry it, in any case (parse-time,
 `dim_date_name_reserved`); without the block the name is the author's to use.
 It joins the output-name list every caller hands the source-is-output gate, so
 a supplement sourced from a `dim_date.csv` the invocation would write is refused
@@ -1266,7 +1308,7 @@ an empty cell from that instant, never as "no change":
 | type 1 dimension, or a fact's own column | empty when the record ends empty |
 | fact key `fk: {via: reference}` through the column | empty for every fact of a record that ends empty, earlier facts too: the key is read from the record as it stands at the tape's end |
 | history fact, `fk: {via: value}` | a row with an empty key for the gap; `where: {value: {not_in: [null]}}` leaves it out, and the rows before and after keep their own ends |
-| any table, written as CSV | an empty field, the same as an empty text |
+| any table, written as CSV | nothing between the commas; an empty text is `""` |
 
 The queries below run on this config over the pathway recipe world
 ([`../recipes/README.md`](../recipes/README.md) § The pathway world), where Cara
@@ -1474,6 +1516,14 @@ in § Validation Rules (or, for a `where` or `state` key, the reader's error or
 | an `fk` into an omitted table, in any table | the root column's site | `foreign key '<t>.<c>' into omitted table '<target>' is omitted`, so the export holds no dangling reference |
 | a records or membership `source.where` key; a `state` entry, whose column is `prop__state__<L>` | `output table '<t>' (where)` · `(state)` | `the predicate matches no row`: the table is written with zero rows, and every fk into it is `NULL` |
 | an `fk` `where` key | `… column '<c>' (fk where)` | `the predicate matches no row`: the fk is `NULL` |
+
+**Query tables** follow what the bundle lost ([`pending/query-tables.md`](pending/query-tables.md)
+§ On a corrupted bundle), each with a [notice](notices.md) of its own. One that reads an omitted
+table or column, or a type its query cannot take, is left out with every one that reads it; an
+entry of `descriptions` or `references` that names what is gone is dropped; a key that repeats
+and a link without a row are reported, and the table is written. A README note
+(`table: <name>`) for a query table that is left out is refused, as one for an omitted declared
+table is (`ReadmeOverlayUnknownTable`). A value that a query cannot take is refused.
 
 The column is the config's spelling: the `prop__…` name at every site but
 `lookup`, whose column is the clause's bare `property` and whose bundle table is

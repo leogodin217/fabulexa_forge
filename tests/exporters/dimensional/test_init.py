@@ -50,7 +50,7 @@ from _support.sidecar_builder import (
 from _support.spanning import constant_property
 
 from fabulexa_forge.config.loader import load_export_config
-from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.exporters.dimensional.init import generate_init_config
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import RegistryValueError

@@ -24,6 +24,7 @@ one test of a type printed in the session's zone, and the producer-declared
 type surface: `is_declared_type_name` and the one cast, `cast_to_declared_type`.
 Also covers `render_wire_instant_expr`, an instant's text on the stream wire,
 against Python's `isoformat`, and `instant_family`, which types it takes.
+Also covers `first_alike`, against the names DuckDB itself takes for one.
 """
 
 from __future__ import annotations
@@ -53,12 +54,14 @@ from fabulexa_forge import _sql
 from fabulexa_forge._sql import (
     DurationUnit,
     bool_text_unmatched_sql,
+    case_note,
     cast_predicate_element,
     cast_to_declared_type,
     date_key_expr,
     date_parse_denoted_type,
     date_parse_expr,
     duration_inexact_sql,
+    first_alike,
     holds_zoned_instant,
     instant_family,
     is_declared_type_name,
@@ -1852,7 +1855,7 @@ def test_registered_functions_carry_no_annotations() -> None:
     """DuckDB reads no annotation off a registered function. It evaluates each
     one it finds and tries it as a type name, about 17 ms apiece at every open,
     or a NameError for a name imported for type checking only."""
-    conn = Mock(spec=["create_function"])
+    conn = Mock(spec=["create_function", "type"])
 
     register_render_functions(conn)
 
@@ -1863,6 +1866,23 @@ def test_registered_functions_carry_no_annotations() -> None:
         assert signature.return_annotation is inspect.Signature.empty
         for parameter in signature.parameters.values():
             assert parameter.annotation is inspect.Parameter.empty
+
+
+def test_registration_imports_no_module_that_newer_versions_lack(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The functions register and answer where `duckdb.functional` and
+    `duckdb.typing` can neither be imported nor read off `duckdb`. DuckDB 1.5 has
+    neither: a use that comes back would keep every bundle from opening there."""
+    for name in ("functional", "typing"):
+        monkeypatch.setitem(sys.modules, f"duckdb.{name}", None)
+        monkeypatch.delattr(duckdb, name, raising=False)
+
+    with duckdb.connect(":memory:") as conn:
+        register_render_functions(conn)
+        rows = conn.execute(f"SELECT {_expressions(_ONE_CELL)}").fetchall()
+
+    assert rows == [('{"a":1}', '{"a":1}')]
 
 
 def test_register_render_functions_twice_on_one_connection() -> None:
@@ -1957,7 +1977,7 @@ def test_registration_raises_a_catalog_error_of_another_kind(
 def test_registration_raises_any_other_refusal(refusal: duckdb.Error) -> None:
     """Only the two refusals of the very function being registered are taken as
     "held already"; the same class or the same text alone is not enough."""
-    conn = Mock(spec=["create_function"])
+    conn = Mock(spec=["create_function", "type"])
     conn.create_function.side_effect = refusal
 
     with pytest.raises(type(refusal)) as raised:
@@ -2375,3 +2395,37 @@ def test_instant_family_names_the_temporal_types() -> None:
             assert instant_family(sql_type) == instant_family(row[0]) is not None
     for other in ("VARCHAR", "BIGINT", "DATE[]", "TIME WITH TIME ZONE", "TIMETZ"):
         assert instant_family(other) is None
+
+
+@pytest.mark.parametrize(
+    ("names", "alike"),
+    [
+        ([], None),
+        (["a", "b", "ab"], None),
+        (["a", "b", "A", "B"], ("a", "A")),
+        (["b", "a", "a"], ("a", "a")),
+        (["É", "é"], None),
+        (["K", "\N{KELVIN SIGN}"], None),
+        (["Éa", "ÉA"], ("Éa", "ÉA")),
+    ],
+)
+def test_the_first_two_alike_names_are_those_duckdb_refuses(
+    names: list[str], alike: tuple[str, str] | None
+) -> None:
+    """Would catch Python's own lower case, which makes one name of `É` and `é`,
+    two tables to DuckDB, and refuses a config that exports."""
+    assert first_alike(iter(names)) == alike
+    with duckdb.connect() as conn:
+        try:
+            for name in names:
+                conn.execute(f"CREATE TABLE {quote_identifier(name)} (x INTEGER)")
+        except duckdb.CatalogException as refused:
+            assert alike is not None
+            assert f'"{alike[1]}" already exists' in str(refused)
+        else:
+            assert alike is None
+
+
+def test_only_names_written_differently_need_a_reason() -> None:
+    assert case_note("id", "id") == ""
+    assert "upper and lower case" in case_note("id", "ID")

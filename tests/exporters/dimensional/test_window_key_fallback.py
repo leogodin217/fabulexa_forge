@@ -44,8 +44,8 @@ from fabulexa_forge.corrupters.engine import corrupt_emit
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.dimensional.engine import (
     build_query_specs,
-    export_dimensional,
 )
+from fabulexa_forge.exporters.dimensional.export import export_dimensional
 from fabulexa_forge.exporters.dimensional.windowing import (
     resolve_upsert_delivery,
     window_delivery_class,

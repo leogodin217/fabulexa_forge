@@ -17,7 +17,9 @@ tables go with the connection at `close`, the bundle untouched; a statement
 over a staged relation returns the rows, in order, of the same statement over
 its recipe; a failing build statement raises RunDatabaseError and leaves no
 table; a build interrupted between its statements leaves no table and the
-relation unbuilt, so the next read rebuilds it; a statement naming an
+relation unbuilt, so the next read rebuilds it; an author's query runs on one
+thread and finds no table of the bundle, and the connection has its own setting
+again afterwards, whether it finished, failed or was interrupted; a statement naming an
 unregistered staged name (never registered, evicted, or read once already) is
 refused before it runs, building nothing.
 
@@ -433,6 +435,102 @@ def test_interrupted_build_leaves_no_table_and_rebuilds_on_next_read() -> None:
         with store.reading(conn, sql, consumes=True):
             rows = conn.execute(f"{sql} ORDER BY n").fetchall()
     assert rows == [(1,), (2,)]
+
+
+_SETTING_SQL = (
+    "SELECT current_setting('threads') AS threads,"
+    " current_setting('search_path') AS path"
+)
+"""What `author_setting` changes."""
+
+
+def test_an_authors_query_has_a_setting_of_its_own(emit: Emit) -> None:
+    """Built as a relation or asked beside its answer, it runs on one thread and finds
+    no table of the bundle, while a relation it reads is built from the bundle under
+    the setting the emit was opened with; that holds again afterwards."""
+    before = emit.query(_SETTING_SQL, ())
+    assert before != [(1, "")]
+    orders = 'main."records__order"'
+    count = emit.query(f"SELECT count(*) FROM {orders}", ())[0][0]
+    inner = staged_relation(
+        partial(
+            _create_from,
+            f"SELECT *, (SELECT count(*) FROM {orders}) FROM ({_SETTING_SQL})",
+        ),
+        10,
+        False,
+    )
+    over = f"SELECT * FROM ({staged_reference(inner)}), ({_SETTING_SQL})"
+    answer = staged_relation(partial(_create_from, over), 10, False, author_query=True)
+    own = (1, "temp.main")
+
+    emit.register_staged([inner, answer])
+    assert emit.probe_author_query(over) == [(*before[0], count, *own)]
+    emit._staging.drop_built(emit._conn)
+    assert emit.query(staged_reference(answer), ()) == [(*before[0], count, *own)]
+    assert emit.query(_SETTING_SQL, ()) == before
+
+    for table in ("history", "main.history", '"records__order"', orders):
+        reading = f"SELECT count(*) AS n FROM {table}"
+        lost = staged_relation(
+            partial(_create_from, reading), 10, False, author_query=True
+        )
+        emit.register_staged([lost])
+        for refused in (
+            partial(emit.probe_author_query, reading),
+            partial(emit.probe_author_query, f"DESCRIBE {reading}"),
+            partial(emit.query, staged_reference(lost), ()),
+        ):
+            with pytest.raises(RunDatabaseError, match="does not exist"):
+                refused()
+            assert emit.query(_SETTING_SQL, ()) == before
+        assert emit.query(reading, ()) != [(0,)]
+
+
+_ENDINGS = {
+    "a value fails": None,
+    "interrupted between two statements": "INSERT INTO",
+    "interrupted before the path is set": "SET search_path = 'temp'",
+    "interrupted while the threads are put back": "SET threads = '3'",
+    "interrupted while the path is put back": "SET search_path = ''",
+}
+"""How a build ends early: the statement that Ctrl-C hits, None for a value that does
+not cast."""
+
+
+@pytest.mark.parametrize("ending", _ENDINGS)
+def test_an_authors_query_that_ends_early_gives_the_setting_back(ending: str) -> None:
+    """The error comes through, no table is left, and both settings are put back. Would
+    catch: an emit that finds no table of the bundle any more after one Ctrl-C."""
+    hit = _ENDINGS[ending]
+    arms = ("SELECT 1 AS n", "SELECT CAST('x' AS INTEGER) AS n")
+    relation = staged_relation(partial(_arms_into, arms), 10, False, author_query=True)
+    store = StagingStore()
+    with duckdb.connect(config={"threads": 3}) as conn:
+        store.register(conn, [relation])
+        building = (
+            conn
+            if hit is None
+            else cast("duckdb.DuckDBPyConnection", _InterruptOnce(conn, hit))
+        )
+        with (
+            pytest.raises(
+                duckdb.ConversionException if hit is None else KeyboardInterrupt
+            ),
+            store.reading(building, staged_reference(relation), consumes=True),
+        ):
+            pytest.fail("the body ran after a build that ended early")
+        assert conn.execute(_SETTING_SQL).fetchall() == [(3, "")]
+        assert store.built == {}
+        assert conn.execute(_CATALOG_SQL).fetchall() == []
+
+
+def test_an_authors_query_mends_a_path_that_was_left(emit: Emit) -> None:
+    """Should an interrupt ever leave it, the next one does not keep it for good."""
+    before = emit.query(_SETTING_SQL, ())
+    emit.query("SET search_path = 'temp'", ())
+    emit.probe_author_query("SELECT 1")
+    assert emit.query(_SETTING_SQL, ()) == before
 
 
 _REFUSAL = (

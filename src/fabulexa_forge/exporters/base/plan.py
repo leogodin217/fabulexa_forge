@@ -30,7 +30,8 @@ Layer-direction invariant: imports only the reader (including the
 structural-temporal surface `structural_instant_columns`), the derivations
 layer (the state-at derivation's column order / presentation-id helpers,
 and the reference graph's `column_target_kinds`),
-fabulexa_forge.errors, the mode-neutral reserved_names, notices (for
+fabulexa_forge.errors, `_sql` (`first_alike`, `case_note`), the mode-neutral
+reserved_names, notices (for
 `Notice` and `BundleTableSites`, and `NoticeSink` TYPE_CHECKING-only), the
 mode-neutral query_spec and election modules (`TableKeys`, `build_carried_provenance`;
 `ColumnProvenance` TYPE_CHECKING only; `Election`, `resolve_election`,
@@ -66,6 +67,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.sidecar import Sidecar
 
+from fabulexa_forge._sql import case_note, first_alike
 from fabulexa_forge.anchor import rebase_hint, requires_anchor
 from fabulexa_forge.config.models import (
     DateParseElection,
@@ -105,7 +107,6 @@ from fabulexa_forge.exporters.instant_formats import (
 from fabulexa_forge.exporters.json_keys import kept_keys_by_property
 from fabulexa_forge.exporters.query_spec import TableKeys, build_carried_provenance
 from fabulexa_forge.exporters.reserved_names import (
-    RESERVED_PRESENTATION_COLUMN_NAME,
     is_reserved_column_name,
     is_reserved_table_name,
 )
@@ -1295,7 +1296,8 @@ def _output_columns(spec: BaseTableSpec) -> tuple[str, ...]:
 
 
 def _check_collisions(specs: tuple[BaseTableSpec, ...]) -> None:
-    """Enforce BaseNameCollision: unique table names, unique columns per table.
+    """Enforce BaseNameCollision: unique table names, unique columns per table,
+    upper and lower case being the same.
 
     Args:
         specs: The resolved output table specs.
@@ -1304,24 +1306,21 @@ def _check_collisions(specs: tuple[BaseTableSpec, ...]) -> None:
         BaseNameCollision: Two specs share a name, or one spec's columns
             share an output name.
     """
-    name_counts: dict[str, int] = {}
-    for spec in specs:
-        name_counts[spec.table_name] = name_counts.get(spec.table_name, 0) + 1
-    duplicate_names = sorted(n for n, count in name_counts.items() if count > 1)
-    if duplicate_names:
+    alike = first_alike(spec.table_name for spec in specs)
+    if alike is not None:
+        first, second = alike
         raise BaseNameCollision(
-            f"output table name {duplicate_names[0]!r} is produced by two kinds"
+            f"two kinds produce one output table name: {first!r},"
+            f" {second!r}{case_note(first, second)}"
         )
 
     for spec in specs:
-        col_counts: dict[str, int] = {}
-        for out in _output_columns(spec):
-            col_counts[out] = col_counts.get(out, 0) + 1
-        duplicate_cols = sorted(n for n, count in col_counts.items() if count > 1)
-        if duplicate_cols:
+        alike = first_alike(_output_columns(spec))
+        if alike is not None:
+            first, second = alike
             raise BaseNameCollision(
-                f"output column name {duplicate_cols[0]!r} is produced by two"
-                f" columns on table {spec.table_name!r}"
+                f"two columns on table {spec.table_name!r} produce one output"
+                f" column name: {first!r}, {second!r}{case_note(first, second)}"
             )
 
 
@@ -1346,16 +1345,11 @@ def _check_reserved_names(specs: tuple[BaseTableSpec, ...]) -> None:
                 f"table '{spec.table_name}': name is reserved under incremental export"
             )
         for out in _output_columns(spec):
-            if out == RESERVED_PRESENTATION_COLUMN_NAME:
+            if is_reserved_column_name(out):
                 raise ExportError(
                     f"table '{spec.table_name}': column '{out}' names the"
                     " reserved last_mutation_sim_time column — it is"
                     " sim-internal bookkeeping and is never emitted by base"
-                )
-            if is_reserved_column_name(out):
-                raise ExportError(
-                    f"table '{spec.table_name}': column '{out}' is reserved"
-                    " under incremental export"
                 )
 
 

@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
     import duckdb as duckdb_mod
 
-from fabulexa_forge._sql import quote_identifier
+from fabulexa_forge._sql import catalog_key, quote_identifier
 from fabulexa_forge.errors import ExportRuntimeError, OutputTargetExists
 from fabulexa_forge.exporters.companion.artifacts import companion_artifact_paths
 from fabulexa_forge.writers.csv import csv_output_paths
@@ -130,8 +130,8 @@ def refuse_existing_tables(out: Path, table_names: Sequence[str]) -> None:
             f"cannot open the existing output {out} as a DuckDB file: {exc}"
         ) from exc
 
-    wanted = {_catalog_key(name) for name in table_names}
-    existing = sorted(name for name in present if _catalog_key(name) in wanted)
+    wanted = {catalog_key(name) for name in table_names}
+    existing = sorted(name for name in present if catalog_key(name) in wanted)
     if existing:
         raise OutputTargetExists(
             f"{out} already holds tables this export writes: {_name_first(existing)}"
@@ -285,11 +285,6 @@ def _name_first(names: list[str]) -> str:
     named = ", ".join(names[:_NAMED_IN_REFUSAL])
     rest = len(names) - _NAMED_IN_REFUSAL
     return f"{named} and {rest} more" if rest > 0 else named
-
-
-def _catalog_key(name: str) -> bytes:
-    """A name as DuckDB's catalog compares it: ASCII letters fold, others do not."""
-    return name.encode("utf-8").lower()
 
 
 def _catalog_names(conn: duckdb_mod.DuckDBPyConnection) -> list[str]:

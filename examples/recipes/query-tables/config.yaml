@@ -1,0 +1,131 @@
+# Recipe: query-tables
+# ============================================================
+# Tables made by a query over the finished tables of the same export. The language
+# is DuckDB's SELECT, and the tables are read by the names they are published
+# under, so whoever has the export can run the same query and get the same table.
+#
+# Three of them, each a different use:
+#   status_stay_wide   -- several tables joined into one: every status a patient
+#                         held, with what the patient's own table says of them
+#   patient_now        -- the latest row for each thing. It reads the table above:
+#                         a query may read another query table, in any order in
+#                         this file
+#   status_summary     -- counts and sums, in an order of its own
+#
+# What each entry says:
+#   key           the columns that together name one row. Forge counts: a key that
+#                 repeats stops the export.
+#   references    links, column: table.column. A value without a row there stops
+#                 the export; a missing value is no link.
+#   descriptions  prose for any column of the result, one copied from another table
+#                 included. Nothing is taken over from the table it came from.
+#   query         without an ORDER BY at its end the rows are sorted by the key.
+#
+# Fixture world (recipe emit):
+#   history            -- patient.status: p001 pending@1*DAY, active@2*DAY,
+#                         discharged@3*DAY; p002 pending@2*DAY
+#   records__patient   -- p001 Alice, p002 Bob
+#
+# Output:
+#   dim_patient        -- 2 rows
+#   fact_status_stay   -- 4 rows, one per stretch of time in one status
+#   status_stay_wide   -- the same 4 rows, with the patient's name and birth date
+#   patient_now        -- 2 rows: Alice discharged, Bob pending
+#   status_summary     -- 3 rows: pending first, for two patients held it
+
+title: "Riverside Hospital: data warehouse"
+mode: dimensional
+
+dimensional:
+  tables:
+    - name: dim_patient
+      role: dim
+      scd: type1
+      source:
+        grain: records
+        kind: patient
+      key: [patient_id]
+      columns:
+        - name: patient_id
+          from: record_id
+        - name: full_name
+          from: prop__name
+        - name: birth_date
+          derived:
+            date_parse:
+              from: prop__dob
+              format: "%Y-%m-%d"
+
+    - name: fact_status_stay
+      role: fact
+      source:
+        grain: history_interval
+        kind: patient
+        property: status
+      key: [patient_id, started_at]
+      columns:
+        - name: patient_id
+          from: record_id
+        - name: status
+          from: value
+        - name: started_at
+          derived:
+            timestamp:
+              source: sim_time
+        - name: ended_at
+          derived:
+            timestamp:
+              source: lead_sim_time
+
+query_tables:
+  - name: patient_now
+    description: "One row per patient: the status they hold at the end of the data."
+    key: [patient_id]
+    references:
+      patient_id: dim_patient.patient_id
+    descriptions:
+      patient_id: "The patient."
+      full_name: "The patient's name."
+      status: "The latest status."
+      since: "When it began."
+    query: |
+      SELECT patient_id, full_name, status, started_at AS since
+      FROM status_stay_wide
+      QUALIFY row_number() OVER (PARTITION BY patient_id ORDER BY started_at DESC) = 1
+
+  - name: status_stay_wide
+    description: "One row per stretch of time a patient spent in one status, with who they are."
+    key: [patient_id, started_at]
+    references:
+      patient_id: dim_patient.patient_id
+    descriptions:
+      patient_id: "The patient."
+      status: "The status held during the stretch."
+      started_at: "When the stretch began."
+      ended_at: "When it ended. NULL while the patient still holds the status."
+      full_name: "The patient's name."
+      birth_date: "The patient's date of birth."
+    query: |
+      SELECT stay.*, patient.* EXCLUDE (patient_id)
+      FROM fact_status_stay AS stay
+      JOIN dim_patient AS patient USING (patient_id)
+
+  - name: status_summary
+    description: "One row per status: how often it was held, and for how long."
+    key: [status]
+    descriptions:
+      status: "The status."
+      stays: "How many stretches of time a patient spent in it."
+      hours: "Whole hours of the stretches that ended, added up. NULL if none has."
+    # - The seconds: date_diff('hour', ...) counts the hour marks passed, so 10:59 to
+    #   11:01 would be an hour. // divides and drops the rest.
+    # - The cast: DuckDB sums whole numbers to a HUGEINT, which few tools know.
+    # - The ORDER BY ends in a unique column. Two statuses held equally often would
+    #   stand in either order without it.
+    query: |
+      SELECT status,
+             count(*) AS stays,
+             CAST(sum(date_diff('second', started_at, ended_at)) // 3600 AS BIGINT) AS hours
+      FROM fact_status_stay
+      GROUP BY status
+      ORDER BY stays DESC, status

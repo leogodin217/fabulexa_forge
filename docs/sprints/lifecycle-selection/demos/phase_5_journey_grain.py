@@ -66,7 +66,7 @@ from _support.sidecar_builder import (  # noqa: E402
 
 from fabulexa_forge.cli import main as forge_main  # noqa: E402
 from fabulexa_forge.config.models import ExportConfig  # noqa: E402
-from fabulexa_forge.exporters.dimensional.engine import (  # noqa: E402
+from fabulexa_forge.exporters.dimensional.export import (  # noqa: E402
     export_dimensional,
 )
 from fabulexa_forge.reader.emit import open_emit  # noqa: E402

@@ -8,13 +8,13 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.table_reports import plain_table_report
 
 from exporters.companion._fixtures import (
     built_manifest,
     column_lines,
     documented_actor_table_report,
     event_log_table_report,
-    plain_table_report,
     rendered_readme,
     write_documented_emit,
 )
