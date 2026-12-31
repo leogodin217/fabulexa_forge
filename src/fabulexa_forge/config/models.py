@@ -2761,18 +2761,21 @@ class QueryTableDecl(StrictBaseModel):
 
     @model_validator(mode="after")
     def query_table_key_well_formed(self) -> Self:
-        """`key` names at least one column, and none twice; as in DuckDB, upper
-        and lower case are the same.
+        """`key` names at least one column, and none twice, upper and lower case
+        being the same.
 
         Raises:
             ValueError: It is empty, or repeats a column.
         """
         if not self.key:
             raise ValueError(f"query table '{self.name}': 'key' must not be empty")
-        _require_distinct_nonempty(
-            [column.lower() for column in self.key],
-            f"query table '{self.name}': 'key'",
-        )
+        alike = first_alike(self.key)
+        if alike is not None:
+            first, second = alike
+            raise ValueError(
+                f"query table '{self.name}': 'key' contains duplicate column"
+                f" names: '{first}', '{second}'{case_note(first, second)}"
+            )
         return self
 
     @model_validator(mode="after")
