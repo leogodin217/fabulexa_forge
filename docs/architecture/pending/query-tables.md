@@ -84,6 +84,9 @@ wording, "in every file format of the warehouse export", stands.
 2. **At compile** the tables that a query reads or links to are built once, as temporary tables on the
    bundle's connection, each as it stands *whole* at the moment exported. What is written of
    such a table, whole or as a day's changes, is taken from the same temporary table.
+   A table that a query reads is held to the calendar whole, like a delivered one, in every
+   export, portion, range and ask, since a join to `dim_date` would drop a row outside the
+   calendar's range without a word.
 3. **Each query runs once**, in order, on one thread. The published names exist for that query
    alone, as a `WITH` in front of it; on the connection the stored tables keep forge's own
    staged names, so a warehouse table called `history` never hides the bundle's. Its answer is a temporary table too, which later queries and the writer read.
@@ -195,9 +198,11 @@ have; a `key`, `descriptions` or `references` entry naming a column or a target 
   target is: a link that holds only for some values is not declared. In a range a link is marked
   `partial` as every reference is today.
 
-Two numbers, or a day and an instant, are compared as DuckDB's `=` does; columns of other
-types that differ, as text. The README's "compare as text" follows the same rule
-(`links_as_text`).
+Two numbers, or a day and a time without a zone, are compared as DuckDB's `=` does; columns
+of other types that differ, as text. The README's "compare as text" follows the same rule
+(`links_as_text`). A time with a zone against a day or a time without one is therefore refused:
+as `=` it would hold in one reader's zone and not in another's. The message names both types
+and the cast.
 
 A link may lead to a column that is not unique (owner): a join may well be meant to find several
 rows. Forge neither refuses nor counts it, and README and manifest say nothing that would be

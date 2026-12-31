@@ -28,7 +28,7 @@ from _support.slice_emit import slice_emit
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.compare.engine import compare_datasets
 from fabulexa_forge.compare.render import render_comparison_text
-from fabulexa_forge.errors import QueryTableRefused
+from fabulexa_forge.errors import DateRefOutOfRange, QueryTableRefused
 from fabulexa_forge.exporters.supplements import load_supplements
 from fabulexa_forge.incremental.driver import export_incremental_next, export_window
 from fabulexa_forge.incremental.windows import parse_range
@@ -331,6 +331,59 @@ def test_a_link_into_a_dimension_that_still_grows(
     with pytest.raises(QueryTableRefused, match=r"1 value\(s\) have no row.*'c003'"):
         _next(shop, config, out, fmt)
     assert not out.exists() or list(out.iterdir()) == []
+
+
+_ORDER_DAY: dict[str, object] = {
+    "name": "order_day",
+    "key": ["order_id"],
+    "query": "SELECT order_id, month FROM fact_order JOIN dim_date USING (date_key)",
+}
+
+
+@pytest.mark.parametrize("fmt", ["csv", "duckdb"])
+def test_a_range_is_refused_whose_query_would_lose_rows_to_the_calendar(
+    shop: Path, tmp_path: Path, fmt: Format
+) -> None:
+    """The calendar covers every order of February, and the query reads January's two
+    as well: the join would leave them out without a word. Without the query the range
+    is written, and so it is where the query only links to the orders."""
+    calendar = {"from": "2024-02-01", "to": "2024-12-31"}
+    february = ("2024-02-01", "2024-03-01")
+    config = shop_config([_ORDER_DAY], date_dimension=calendar)
+    with pytest.raises(DateRefOutOfRange) as refused:
+        _range(shop, config, _out(tmp_path, fmt), fmt, *february)
+    assert str(refused.value) == (
+        "table 'fact_order' column 'date_key': date key 20240106 lies outside"
+        " date_dimension 2024-02-01..2024-12-31; query table 'order_day' reads all its"
+        " rows, so the range has to cover them"
+    )
+    assert list(tmp_path.iterdir()) == []
+
+    returned = {
+        "name": "returned",
+        "key": ["order_id"],
+        "query": "SELECT 'o001' AS order_id FROM fact_return",
+        "references": {"order_id": "fact_order.order_id"},
+    }
+    for queries in ([], [returned]):
+        out = _out(tmp_path, fmt, f"with_{len(queries)}")
+        config = shop_config(queries, date_dimension=calendar)
+        _range(shop, config, out, fmt, *february)
+        assert len(_tables(out, ["fact_order"])["fact_order"]) == 2
+
+
+def test_a_portion_whose_query_would_lose_rows_is_not_written(
+    shop: Path, tmp_path: Path
+) -> None:
+    """The calendar ends with January: that portion stands, February's is refused."""
+    calendar = {"from": "2024-01-01", "to": "2024-01-31"}
+    config = shop_config([_ORDER_DAY], date_dimension=calendar)
+    out = _out(tmp_path, "duckdb")
+    _next(shop, config, out, "duckdb")
+    with pytest.raises(DateRefOutOfRange, match="'fact_order' .* 'order_day' reads"):
+        _next(shop, config, out, "duckdb")
+    orders = [("o001", 1), ("o002", 1)]
+    assert _tables(out, ["order_day"]) == {"order_day": orders}
 
 
 def test_a_link_into_a_table_that_a_range_delivers_in_part(

@@ -460,7 +460,9 @@ make rows out of their arguments (`range`, `unnest`) work as in DuckDB.
 
 The table is in the README and the manifest like any other, and the manifest shows the query.
 Every daily portion holds it whole, as the query answers at that moment. A `--from` / `--to`
-range does too: its query reads all rows up to the range's end, not only the period's.
+range does too: its query reads all rows up to the range's end, not only the period's. So
+`date_dimension` has to cover the dates of all those rows, or the export stops: a join to
+`dim_date` would drop the others without a word.
 
 ### What is refused, and what to write instead
 
