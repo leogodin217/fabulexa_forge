@@ -13,7 +13,7 @@
 | 4 | The config takes query tables and refuses what their text shows | – | done | 24da0c47 |
 | 5 | README and manifest can describe a query table | 1 | done | b155c9e0 |
 | 6 | The compile hands out whole tables beside what it delivers | 2 | done | d28c89b1 |
-| 7 | Query tables in an export: whole, in portions, as a range | 3, 4, 5, 6, 12 | building | |
+| 7 | Query tables in an export: whole, in portions, as a range | 3, 4, 5, 6, 12 | done | 210bbbcb |
 | 8 | Query tables in playback | 7 | open | |
 | 9 | Query tables on a corrupted bundle | 8 | open | |
 | 10 | `CLAUDE.md`, the author documentation, the lists of features | 7, 11 | open | |
@@ -44,12 +44,14 @@ Found while building and reviewing.
 
 9. **An order made of fixed values is no order**: `row_number() OVER (ORDER BY 1)`, `ORDER BY NULL LIMIT 5`. Refused; whatever may differ from row to row is an order, a count included. The rule is in the design. (Step 4)
 10. **What stands before a dot is an argument**: `ts.age()` is `age(ts)` and read the clock. (Step 4)
-11. **The first part of `WITH RECURSIVE t` reads the finished `t`**, only the repeated part reads itself; `USING KEY`, bare `current_schema`, `current_setting()`, `$1` and `PIVOT … IN` a type are refused as well. (Step 4)
+11. **A `WITH` that reads the finished table whose name it takes** cannot be run by the learner: DuckDB calls it a circular reference on the published file. Refused, the first part of `WITH RECURSIVE t` included; one that only takes the name is allowed. `USING KEY`, bare `current_schema`, `current_setting()`, `$1` and `PIVOT … IN` a type are refused as well. (Steps 4, 7)
 12. **Two finished tables whose names differ only in case**: a query that reads one is refused as ambiguous. (Step 4)
 13. **A link to `dim_date.date_key` stopped README and manifest**, because forge's text for such a key looks up a source column that a query table has not. (Step 5)
 14. **A link may lead to a column that is no key, but the README calls every such column one.** The link is allowed and nothing is counted (the owner, 30 December; a rule of the coordinator that refused it is withdrawn). The text is put right. (Step 12)
 15. **A table in several parts is stored part by part**, and the whole reads them in order: its changes are ordered within each part. (Step 6)
 16. **A supplement's `TIMESTAMPTZ` without an offset depends on the session's zone**, so pinning a zone drops what is built. (Step 6)
+17. **A subquery silently renames a repeated result column** (`a`, `a_1`). Refused, as a column that is there twice. (Step 7)
+18. **A link between a date and a date with a time, or between two kinds of number, was compared as text** and refused though it holds. Compared as DuckDB's `=` does; other differing types as text, and the README says which. (Step 7)
 
 ## For every step
 
@@ -268,6 +270,10 @@ These hold today; look for the test of each and add the one that is missing.
 
 **New:** nothing with a name of its own.
 
+**From the steps before**
+- Playback asked for every table returns query tables already, but `tables()` does not list them. Step 7 checks a query's columns over empty typed tables, which is what opening a playback needs.
+- An ask for a fact alone with its dimension wanted whole gives the delivered spec a reference to that dimension (`_with_references`). Playback hands out no references and must not begin to read them.
+
 **Cases**
 - `state` at several moments equals the query over the other tables of the same answer, and the last one equals the full export. `window` gives the table as it stands at the window's end, whole. On the recipe, and by hand on retail at the design's four moments.
 - An ask for one table, for several and for all gives the same answer for each. A query table on top of another, alone. Asks at many moments, back and forth.
@@ -288,6 +294,8 @@ These hold today; look for the test of each and add the one that is missing.
 ## Step 9. Query tables on a corrupted bundle
 
 **Afterwards** the queries read the damaged tables, and an export fails only where it fails today. The design's "On a corrupted bundle".
+
+**From the steps before:** a table that the bundle lost has no entry in `WholeTables.specs`; a query that reads one ends in a `KeyError` today (read by step 7, not run).
 
 **New:** notices, with codes: a repeated key, a broken link, a table left out. Used by the CLI and by playback's caller.
 
@@ -314,6 +322,10 @@ These hold today; look for the test of each and add the one that is missing.
 - **`.claude/skills/export-config/SKILL.md`**: the list of top-level blocks (130), what an output value may trace to (1675), and when to reach for a query table.
 - **Lists that would leave it out:** `docs/CAPABILITIES.md`, `docs/architecture/README.md` (status, `ExportConfig`), `docs/architecture/date-dimension.md` (20 and 485: "three named exceptions"), `docs/architecture/references.md` (216).
 - The design's own status line: built. Moving it into the permanent documents is not part of this.
+
+- **More for the author, from the steps before:** a sum of lengths of time over 2,562,047 hours comes out wrong, give it as a number of hours; `json_group_array` takes no `ORDER BY`, write `to_json(list(x ORDER BY y))`; a whole-number time needs a description, or the README reads it as nanoseconds; a `WITH` may not take the name of the finished table that it reads; what a wide table costs (retail, 128,865 rows, 35 monthly portions: DuckDB 34 MB for 18, CSV 883 MB for 60; a full CSV export 4.3 s for 2.0 s).
+- **More for who runs the query again:** `read_csv` returns a length as text, `CAST(x AS INTERVAL)`; it guesses types, so a text column that looks like numbers needs its type named.
+- **`docs/architecture/references.md`** as well: 3-4 (a reference's "value names a row of another table") and 179 (`partial` "decides whether a foreign-key constraint may be declared") are untrue of a query table's link to a column that is not unique.
 
 **Cases:** every example in the new section is run by a test, those that are refused included. `grep -rn "three named\|Exactly three" CLAUDE.md docs .claude` finds nothing about these exceptions but in `docs/sprints`.
 **Moves** nothing. **Files:** the texts above and one test under `tests/recipes`.
