@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import duckdb
 import pytest
@@ -165,29 +165,36 @@ class _Asked(Warehouse):
     """A warehouse asked for tables whole, as its query tables ask for theirs."""
 
     def full_with(self, whole: WholeTables | None) -> list[QuerySpec]:
-        return self._assemble(
-            partial(self._compile_tape, None), None, "create", None, *_asked(whole)
-        )
+        return self._assembled(partial(self._compile_tape, None), None, "create", whole)
 
     def window_with(
         self, window: Window, tables: frozenset[str] | None, whole: WholeTables | None
     ) -> list[QuerySpec]:
-        return self._assemble(
-            partial(self._compile_tape, window), tables, "replace", None, *_asked(whole)
+        return self._assembled(
+            partial(self._compile_tape, window), tables, "replace", whole
         )
 
     def state_with(
         self, at: int, tables: frozenset[str] | None, whole: WholeTables | None
     ) -> list[QuerySpec]:
-        return self._assemble(
-            partial(self._compile_state, at), tables, "create", None, *_asked(whole)
+        return self._assembled(
+            partial(self._compile_state, at), tables, "create", whole
         )
 
-
-def _asked(whole: WholeTables | None) -> tuple[WholeTables, dict[str, str]]:
-    """The tables wanted whole, each read by the query table `q`."""
-    asked = WholeTables(frozenset()) if whole is None else whole
-    return asked, dict.fromkeys(asked.names, "q")
+    def _assembled(
+        self,
+        compile_declared: Callable[
+            [frozenset[str] | None, WholeTables], list[QuerySpec]
+        ],
+        tables: frozenset[str] | None,
+        write_mode: Literal["create", "replace"],
+        whole: WholeTables | None,
+    ) -> list[QuerySpec]:
+        """The tables but for query tables, each wanted whole read by one called `q`."""
+        asked = WholeTables(frozenset()) if whole is None else whole
+        declared, static = self._compiled(compile_declared, tables, write_mode, asked)
+        read_by = dict.fromkeys(asked.names, "q")
+        return [*self._in_calendar(declared, asked, read_by), *static]
 
 
 def _window(start_ns: int, end_ns: int) -> Window:

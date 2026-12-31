@@ -504,11 +504,10 @@ def test_the_types_found_at_open_are_those_of_every_ask(
     plan = query_tables.plan_query_tables
 
     def recording(*args: Any) -> Any:
-        unmade, columns = plan(*args)
-        found.append(columns)
-        return unmade, columns
+        planned = plan(*args)
+        found.append(dict(planned.columns))
+        return planned
 
-    monkeypatch.setattr(query_tables, "plan_query_tables", recording)
     monkeypatch.setattr(warehouse, "plan_query_tables", recording)
     with open_emit(bundle) as opened:
         head = _head(opened, config)

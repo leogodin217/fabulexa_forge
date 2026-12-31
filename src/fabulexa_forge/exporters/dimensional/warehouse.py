@@ -47,15 +47,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
     from fabulexa_forge.anchor import EffectiveAnchor
-    from fabulexa_forge.config.models import (
-        DateDimensionConfig,
-        DimensionalConfig,
-        ExportConfig,
-    )
+    from fabulexa_forge.config.models import DimensionalConfig, ExportConfig
     from fabulexa_forge.exporters.election import Election
     from fabulexa_forge.exporters.horizon import WindowDelivery
     from fabulexa_forge.exporters.query_spec import QuerySpec
-    from fabulexa_forge.exporters.query_tables import QueryTable
+    from fabulexa_forge.exporters.query_tables import QueryPlan, QueryTable
     from fabulexa_forge.exporters.supplements import ResolvedSupplement
     from fabulexa_forge.incremental.windows import Window
     from fabulexa_forge.notices import NoticeSink
@@ -139,7 +135,8 @@ class Warehouse:
         full export does (`resolve_table`), then compiles the calendar and the
         supplements, then checks the query tables by their columns
         (`plan_query_tables`), which are the same at every moment. A table a marked
-        bundle omits (its `key` loses a column) is left out, as no moment delivers it.
+        bundle omits (its `key` loses a column), or a query table it leaves out, is
+        not listed, as no moment delivers it.
 
         Returns:
             Table name -> delivery class, in the warehouse's order: a declared
@@ -184,10 +181,10 @@ class Warehouse:
             classes[spec.table_name] = "snapshot"
             if spec.table_name in needed:
                 selects[spec.table_name] = spec.sql
-        plan_query_tables(self._emit, self._queries, selects, "create")
-        for decl in self._config.query_tables or []:
-            classes[decl.name] = "snapshot"
-        return classes
+        plan = plan_query_tables(
+            self._emit, self._queries, selects, "create", self._notice_sink
+        )
+        return classes | dict.fromkeys(self._in_config_order(plan, None), "snapshot")
 
     def full(
         self,
@@ -304,82 +301,90 @@ class Warehouse:
     ) -> "list[QuerySpec]":
         """The selected tables of one moment, the query tables last, in config order.
 
+        The query tables are checked by their columns as soon as the declared tables
+        are compiled, before any is built: on a marked bundle that settles which of
+        them there are, and one that is left out holds no table to the calendar.
+
         Args:
-            compile_declared: As `_assemble`.
+            compile_declared: Compiles the named declared tables (None: every
+                one) at the moment, storing those wanted whole.
             tables: The selected names, or None for every table.
-            static_write_mode: As `_assemble`, and the query tables' write_mode.
+            static_write_mode: The calendar's, the supplements' and the query
+                tables' write_mode.
             check_names: The caller's refusals over the names of the answer's
                 tables, or None. Runs before the range guard and before any query,
                 so what the names show is refused before a fact is built.
 
         Returns:
-            As `_assemble`, then one QuerySpec per selected query table. What a
-            query only reads, or a link only names, is not in it.
+            One QuerySpec per selected table; with a calendar, every table the
+            range guard reads staged (`_in_calendar`), so whoever writes it reads
+            the rows the guard read. A table that a query reads or links to is read
+            from its stored rows, and is not returned unless it is selected.
 
         Raises:
-            ExportError: As `_assemble`; a query table is refused
-                (`read_query_tables` before anything is compiled,
-                `compile_query_tables` after everything else).
+            ExportError: A supplement is refused, or DateRefOutOfRange; a query table
+                is refused (`read_query_tables` before anything is compiled,
+                `plan_query_tables` after the supplements, `compile_query_tables`
+                after everything else).
         """
-        selected = [
+        queries = (
+            self._queries if tables is None else with_needed(self._queries, tables)
+        )
+        whole = WholeTables(frozenset().union(*(query.needs for query in queries)))
+        declared, static = self._compiled(
+            compile_declared, tables, static_write_mode, whole
+        )
+        plan = plan_query_tables(
+            self._emit, queries, whole.selects, static_write_mode, self._notice_sink
+        )
+        selected = self._in_config_order(plan, tables)
+        if check_names is not None:
+            check_names([*(s.table_name for s in (*declared, *static)), *selected])
+        declared = self._in_calendar(
+            declared, whole, read_beside(plan.queries, DATE_DIMENSION_TABLE_NAME)
+        )
+        made = compile_query_tables(self._emit, plan, whole.specs, self._notice_sink)
+        return [*declared, *static, *(made[name] for name in selected)]
+
+    def _in_config_order(
+        self, plan: "QueryPlan", tables: frozenset[str] | None
+    ) -> list[str]:
+        """The selected query tables of a plan (None: every one), in the config's
+        order."""
+        planned = {query.decl.name for query in plan.queries}
+        return [
             decl.name
             for decl in self._config.query_tables or []
-            if tables is None or decl.name in tables
+            if decl.name in planned and (tables is None or decl.name in tables)
         ]
-        queries = with_needed(self._queries, selected)
-        whole = WholeTables(frozenset().union(*(query.needs for query in queries)))
-        specs = self._assemble(
-            compile_declared,
-            tables,
-            static_write_mode,
-            None
-            if check_names is None
-            else lambda names: check_names([*names, *selected]),
-            whole,
-            read_beside(queries, DATE_DIMENSION_TABLE_NAME),
-        )
-        made = compile_query_tables(self._emit, queries, whole.specs, static_write_mode)
-        return [*specs, *(made[name] for name in selected)]
 
-    def _assemble(
+    def _compiled(
         self,
         compile_declared: (
             "Callable[[frozenset[str] | None, WholeTables], list[QuerySpec]]"
         ),
         tables: frozenset[str] | None,
         static_write_mode: Literal["create", "replace"],
-        check_names: "Callable[[Sequence[str]], None] | None",
         whole: WholeTables,
-        read_by: "Mapping[str, str]",
-    ) -> "list[QuerySpec]":
-        """The selected tables of one moment but for the query tables, in the
-        warehouse's order, guarded.
+    ) -> "tuple[list[QuerySpec], list[QuerySpec]]":
+        """The selected declared tables of one moment, and the selected ones of the
+        calendar and the supplements.
 
         A selection of the calendar and supplements alone compiles no declared
         table: no horizon or tape is opened and no notice given.
 
         Args:
-            compile_declared: Compiles the named declared tables (None: every
-                one) at the moment, storing those wanted whole.
+            compile_declared: As `_answer`.
             tables: The selected names, or None for every table.
             static_write_mode: The calendar's and the supplements' write_mode.
-            check_names: The caller's refusals over the names of the assembled
-                tables, or None. Runs before the range guard, so what the names
-                show is refused before a fact is built.
             whole: The tables wanted whole at the moment, selected or not; filled
                 here. What only is wanted whole is not returned.
-            read_by: Each table that a query reads beside the calendar -> such a
-                query table (`read_beside`). All its rows have to lie in the
-                calendar, delivered or not.
 
         Returns:
-            One QuerySpec per selected table; with a calendar, every table the
-            range guard reads staged (`_in_calendar`), so whoever writes it reads
-            the rows the guard read. A table wanted whole is read from its stored
-            rows.
+            Both, each in the warehouse's order.
 
         Raises:
-            ExportError: A supplement is refused, or DateRefOutOfRange.
+            ExportError: As `build_query_specs`, or a supplement is refused.
         """
         declarations = {decl.name for decl in self._dimensional.tables}
         if tables is None:
@@ -399,20 +404,13 @@ class Warehouse:
             )
             if tables is None or spec.table_name in tables
         ]
-        if check_names is not None:
-            check_names([spec.table_name for spec in (*declared, *static)])
-        if self._config.date_dimension is not None:
-            declared = self._in_calendar(
-                declared, whole, read_by, self._config.date_dimension
-            )
-        return [*declared, *static]
+        return declared, static
 
     def _in_calendar(
         self,
         declared: "list[QuerySpec]",
         whole: WholeTables,
         read_by: "Mapping[str, str]",
-        calendar: "DateDimensionConfig",
     ) -> "list[QuerySpec]":
         """The range guard over the delivered tables and those a query reads beside
         the calendar, each once: a join of the two would drop a row outside the range
@@ -422,16 +420,21 @@ class Warehouse:
         Args:
             declared: The delivered declared tables.
             whole: The tables stored whole at the moment.
-            read_by: As `_assemble`.
-            calendar: The `date_dimension` block.
+            read_by: Each table that a query reads beside the calendar -> such a
+                query table (`read_beside`). All its rows have to lie in the
+                calendar, delivered or not.
 
         Returns:
-            `declared`, those guarded as delivered staged (`stage_guarded_specs`).
+            `declared`, those guarded as delivered staged (`stage_guarded_specs`);
+            unchanged without a calendar.
 
         Raises:
             DateRefOutOfRange: The first table in the config's order with a date key
                 outside the calendar.
         """
+        calendar = self._config.date_dimension
+        if calendar is None:
+            return declared
         read = {name: s for name, s in whole.specs.items() if name in read_by}
         delivered = {
             spec.table_name: spec

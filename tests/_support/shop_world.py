@@ -50,6 +50,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
     from fabulexa_forge.exporters.query_spec import ExportReport
+    from fabulexa_forge.notices import NoticeSink
 
 DAY = 86_400_000_000_000
 HOUR = DAY // 24
@@ -244,6 +245,7 @@ def export_shop(
     out: Path,
     fmt: Literal["csv", "duckdb"],
     overlay: ReadmeOverlay | None = None,
+    notice_sink: NoticeSink = discard_notice_sink,
 ) -> ExportReport:
     """The full export of `emit_dir` under `config`, as the command line runs it."""
     with open_emit(emit_dir) as emit:
@@ -253,7 +255,7 @@ def export_shop(
             out,
             fmt,
             resolve_effective_anchor(emit.sidecar.runtime(), None, None, None),
-            discard_notice_sink,
+            notice_sink,
             overlay,
             load_supplements(config, Path()),
         )

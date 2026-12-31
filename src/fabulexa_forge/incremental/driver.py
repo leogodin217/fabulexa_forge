@@ -462,7 +462,8 @@ def export_window(
         DateRefOutOfRange: A `date_ref` value lies outside the declared
             `date_dimension` range, checked before this window's write.
         QueryTableRefused: What a query table's columns or rows show at the
-            window's end, before any write.
+            window's end, before any write; on a marked bundle only a value its
+            query fails on.
         SupplementValueInvalid / TemporalRenderRequiresAnchor: Per
             `compile_supplement_specs`, before any write.
         SupplementSourceIsOutput: A file supplement's resolved source is a

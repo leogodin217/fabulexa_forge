@@ -657,7 +657,8 @@ class QueryTableRefused(ExportError):
     """A query table is refused for what its columns or its rows show: the query
     fails; a result column has no usable name; its key, descriptions or links name
     a column or a table that does not exist; its key repeats; a link's value has no
-    row in its target. Names the query table, and leaves nothing written."""
+    row in its target. On a bundle `corrupt` marked only a query that fails on a value
+    is; the rest are notices. Names the query table, and leaves nothing written."""
 
 
 class SupplementFileMissing(ConfigError):

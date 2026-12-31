@@ -545,9 +545,13 @@ query_tables:
 
 The query reads the damaged tables, and the damage shows in its result.
 
-- A key that repeats or a link that leads nowhere is a notice; the table is written.
+- A key that repeats or a link that leads nowhere is a notice; the table is written. README and
+  manifest say nothing of it.
 - A table or column that the corruption removed, or a type the query cannot take, leaves the
-  query table out, with a notice, and every one that reads it.
+  query table out, with a notice, and every one that reads it. The same ones are missing in every
+  daily portion. An entry of `descriptions` or `references` that names what is gone is dropped,
+  with a notice.
+- A misspelt column does the same there, so try a config on the clean bundle first.
 - A value the query cannot take stops the export. `TRY(…)` makes it a missing value instead:
 
 ```sql
