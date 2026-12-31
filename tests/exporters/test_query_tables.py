@@ -786,6 +786,30 @@ def test_a_link_between_types_is_counted_as_text(shop: Path, tmp_path: Path) -> 
     )
 
 
+@pytest.mark.parametrize("target", ["dim_date.date", "fact_order.ordered_at"])
+@pytest.mark.parametrize("cast", ["", "::DATE"])
+def test_a_link_from_a_zoned_time_needs_a_cast(
+    shop: Path, tmp_path: Path, target: str, cast: str
+) -> None:
+    """In UTC, where forge counts, `=` finds every row; a reader's join in New York
+    finds none. Cast, the published column is a day, the same for every reader."""
+    query = _one(
+        "q",
+        "id",
+        f"SELECT (ordered_at AT TIME ZONE 'UTC'){cast} AS id FROM fact_order",
+        references={"id": target},
+    )
+    config = shop_config([query])
+    if cast:
+        assert len(_rows(shop, config, tmp_path, "q")) == 4
+        return
+    message = _refusal(shop, tmp_path, config, QueryTableRefused)
+    assert message == (
+        f"query table 'q': references: 'id' links to '{target}', but 4 value(s) have"
+        " no row there, such as '2024-01-06 00:00:00+00'"
+    )
+
+
 def test_a_link_that_duckdb_cannot_compare_is_refused(
     shop: Path, tmp_path: Path
 ) -> None:

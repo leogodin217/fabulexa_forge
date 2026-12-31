@@ -56,8 +56,10 @@ if TYPE_CHECKING:
 _COLUMN_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 """The rule a declared column's name is held to."""
 
-_MOMENT_TYPE_RE = re.compile(r"DATE|TIMESTAMP(_S|_MS|_NS| WITH TIME ZONE)?")
-"""The types that name a day or an instant, as DuckDB reports them."""
+_MOMENT_TYPE_RE = re.compile(r"DATE|TIMESTAMP(_S|_MS|_NS)?")
+"""The types that name a day or a time of a day without a zone, as DuckDB reports
+them. A `TIMESTAMP WITH TIME ZONE` equals such a value in one reader's zone and not
+in another's."""
 
 _QUOTED_LINE_RE = re.compile(r"^LINE (\d+): (.*\n)( *\^)", re.MULTILINE)
 """The line DuckDB quotes at the end of a message, and the mark under it."""
@@ -120,8 +122,9 @@ def links_as_text(sql_type: str, target_type: str) -> bool:
     """Whether a query table's link between columns of these types is compared as
     text, by forge when it counts and by the README's reader when they join.
 
-    Two numbers, or two of a day and an instant, are compared as DuckDB's own `=`
-    does; between other types it can fail on a value.
+    Two numbers, or two of a day and a time without a zone, are compared as DuckDB's
+    own `=` does. Between other types it can fail on a value, or, where only one side
+    has a zone, find other rows in another reader's zone.
 
     Args:
         sql_type: The linking column's DuckDB type.

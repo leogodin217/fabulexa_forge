@@ -195,9 +195,10 @@ have; a `key`, `descriptions` or `references` entry naming a column or a target 
   target is: a link that holds only for some values is not declared. In a range a link is marked
   `partial` as every reference is today.
 
-Two numbers, or a day and an instant, are compared as DuckDB's `=` does; columns of other
-types that differ, as text. The README's "compare as text" follows the same rule
-(`links_as_text`).
+Two numbers, or a day and a time without a zone, are compared as DuckDB's `=` does; columns
+of other types that differ, as text. The README's "compare as text" follows the same rule
+(`links_as_text`). A time with a zone against a day or a time without one is therefore refused:
+as `=` it would hold in one reader's zone and not in another's. The author casts it.
 
 A link may lead to a column that is not unique (owner): a join may well be meant to find several
 rows. Forge neither refuses nor counts it, and README and manifest say nothing that would be
