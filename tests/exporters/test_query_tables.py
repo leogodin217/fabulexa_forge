@@ -782,7 +782,8 @@ def test_a_link_between_types_is_counted_as_text(shop: Path, tmp_path: Path) -> 
     )
     assert message == (
         "query table 'q': references: 'id' links to 'dim_date.date_key', but 2 value(s)"
-        " have no row there, such as '1'"
+        " have no row there, such as '1'; the link leads from VARCHAR to INTEGER,"
+        " which are compared as text: cast 'id' to INTEGER in the query"
     )
 
 
@@ -792,7 +793,7 @@ def test_a_link_from_a_zoned_time_needs_a_cast(
     shop: Path, tmp_path: Path, target: str, cast: str
 ) -> None:
     """In UTC, where forge counts, `=` finds every row; a reader's join in New York
-    finds none. Cast, the published column is a day, the same for every reader."""
+    finds none. The message says why such a value has none, and what to do. Cast, the published column is a day, the same for every reader."""
     query = _one(
         "q",
         "id",
@@ -804,9 +805,12 @@ def test_a_link_from_a_zoned_time_needs_a_cast(
         assert len(_rows(shop, config, tmp_path, "q")) == 4
         return
     message = _refusal(shop, tmp_path, config, QueryTableRefused)
+    to = "DATE" if target == "dim_date.date" else "TIMESTAMP"
     assert message == (
         f"query table 'q': references: 'id' links to '{target}', but 4 value(s) have"
-        " no row there, such as '2024-01-06 00:00:00+00'"
+        " no row there, such as '2024-01-06 00:00:00+00'; the link leads from"
+        f" TIMESTAMP WITH TIME ZONE to {to}, which are compared as text: cast 'id' to"
+        f" {to} in the query"
     )
 
 

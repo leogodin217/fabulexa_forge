@@ -537,8 +537,9 @@ def _check_links(
         columns: Every table's columns and types.
 
     Raises:
-        QueryTableRefused: Such a value; the message counts them. Or DuckDB cannot
-            compare the two columns.
+        QueryTableRefused: Such a value; the message counts them, and where they were
+            compared as text names both types. Or DuckDB cannot compare the two
+            columns.
     """
     own_types = dict(columns[spec.table_name])
     for column, (reference,) in spec.references.items():
@@ -547,7 +548,9 @@ def _check_links(
         register_spec_staging(emit, (spec, target))
         value, there = quote_identifier(column), quote_identifier(reference.column)
         target_types = dict(columns[reference.table])
-        if links_as_text(own_types[column], target_types[reference.column]):
+        types = own_types[column], target_types[reference.column]
+        as_text = links_as_text(*types)
+        if as_text:
             value, there = f"CAST({value} AS VARCHAR)", f"CAST({there} AS VARCHAR)"
         link = f"references: '{column}' links to '{reference.table}.{reference.column}'"
         with _author_mistakes(spec.table_name, f"{link}, but they"):
@@ -562,5 +565,11 @@ def _check_links(
             count, example = lost[0]
             _refuse(
                 spec.table_name,
-                f"{link}, but {count} value(s) have no row there, such as {example!r}",
+                f"{link}, but {count} value(s) have no row there, such as {example!r}"
+                + (
+                    f"; the link leads from {types[0]} to {types[1]}, which are"
+                    f" compared as text: cast '{column}' to {types[1]} in the query"
+                    if as_text
+                    else ""
+                ),
             )
