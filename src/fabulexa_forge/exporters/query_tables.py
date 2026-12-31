@@ -5,8 +5,9 @@ can be made; `compile_query_tables` turns them into compiled tables like any oth
 beside the calendar and the supplements. It knows compiled tables by name and
 nothing of grains, windows or tapes: whoever calls it hands it each table a query
 reads or links to, whole at the moment exported. `plan_query_tables` is its first
-half, all that shows without a row: a playback runs it when it is opened, and an
-export before anything is built.
+half, all that shows without a row, from the columns of those tables
+(`table_columns`): a playback runs it when it is opened, and an export before any of
+them is built.
 
 A query sees the finished tables under their published names only while it runs, as
 a `WITH` in front of it, so none of them ever hides a table of the bundle. Its
@@ -64,6 +65,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.query_text import QueryText
     from fabulexa_forge.reader.emit import Emit
+    from fabulexa_forge.reader.staging import StagedRelation
 
 _MOMENT_TYPE_RE = re.compile(r"DATE|TIMESTAMP(_S|_MS|_NS)?")
 """The types that name a day or a time of a day without a zone, as DuckDB reports
@@ -232,16 +234,40 @@ class QueryPlan:
         return tuple(query for query, _ in self.tables)
 
 
+def table_columns(
+    emit: "Emit", select: str, staged: "Iterable[StagedRelation]"
+) -> list[tuple[str, str]]:
+    """A compiled table's columns, as `plan_query_tables` wants them. DuckDB describes
+    the SELECT without running it, but the staged relations it reads have to be there:
+    they are registered immediately before, whatever was asked in between, and built
+    if they are not yet.
+
+    Args:
+        emit: The open emit whose session describes it.
+        select: The table as one SELECT (`one_select` of its parts).
+        staged: What that reads (`QuerySpec.staged`); empty for one that reads the
+            bundle itself.
+
+    Returns:
+        Each column's name and DuckDB type, in order.
+
+    Raises:
+        RunDatabaseError: DuckDB cannot describe the SELECT, or build what it reads.
+    """
+    emit.register_staged(staged)
+    return _described(emit, f"DESCRIBE {select}")
+
+
 def plan_query_tables(
     emit: "Emit",
     queries: "Sequence[QueryTable]",
-    selects: "Mapping[str, str]",
+    finished: "Mapping[str, Sequence[tuple[str, str]]]",
     write_mode: Literal["create", "replace"],
     notice_sink: "NoticeSink",
 ) -> QueryPlan:
     """Everything about the query tables but their rows: each query is checked by its
-    columns alone, over empty tables of the right types. No query runs, and DuckDB
-    describes a SELECT without running it.
+    columns alone, over empty tables of the right types. No query runs, and no table
+    is read or built.
 
     On a bundle `corrupt` marked, a query whose columns show a mistake is left out
     with a notice, and so is every one that reads it; an entry of `descriptions` or
@@ -252,8 +278,8 @@ def plan_query_tables(
         emit: The open emit whose session describes them.
         queries: The query tables to make, each after those it reads, with every one
             that another reads or links to.
-        selects: Every other table they read or link to, as one SELECT; without
-            those that a marked bundle omits.
+        finished: The columns and types of every other table they read or link to
+            (`table_columns`); without those that a marked bundle omits.
         write_mode: 'create' for a full export, 'replace' for a windowed one: a row
             of a query's answer can go, so a day's changes are never enough.
         notice_sink: Receiver for the notices.
@@ -264,11 +290,8 @@ def plan_query_tables(
     Raises:
         QueryTableRefused: On an unmarked bundle, DuckDB refuses a query, or its
             columns show a mistake.
-        RunDatabaseError: DuckDB cannot describe a table of `selects`.
     """
-    columns = {
-        name: _described(emit, f"DESCRIBE {select}") for name, select in selects.items()
-    }
+    columns = dict(finished)
     kept: list[QueryTable] = []
     for query in queries:
         with _noticed(

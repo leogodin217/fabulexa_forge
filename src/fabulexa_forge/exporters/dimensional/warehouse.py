@@ -34,11 +34,13 @@ from fabulexa_forge.exporters.dimensional.validation import (
 )
 from fabulexa_forge.exporters.dimensional.whole_tables import WholeTables
 from fabulexa_forge.exporters.dimensional.windowing import window_delivery_class
+from fabulexa_forge.exporters.query_spec import one_select
 from fabulexa_forge.exporters.query_tables import (
     compile_query_tables,
     plan_query_tables,
     read_beside,
     read_query_tables,
+    table_columns,
     with_needed,
 )
 from fabulexa_forge.exporters.supplements import compile_supplement_specs
@@ -181,8 +183,12 @@ class Warehouse:
             classes[spec.table_name] = "snapshot"
             if spec.table_name in needed:
                 selects[spec.table_name] = spec.sql
+        columns = {
+            name: table_columns(self._emit, select, ())
+            for name, select in selects.items()
+        }
         plan = plan_query_tables(
-            self._emit, self._queries, selects, "create", self._notice_sink
+            self._emit, self._queries, columns, "create", self._notice_sink
         )
         return classes | dict.fromkeys(self._in_config_order(plan, None), "snapshot")
 
@@ -334,8 +340,12 @@ class Warehouse:
         declared, static = self._compiled(
             compile_declared, tables, static_write_mode, whole
         )
+        columns = {
+            name: table_columns(self._emit, one_select(spec.parts), spec.staged)
+            for name, spec in whole.compiled.items()
+        }
         plan = plan_query_tables(
-            self._emit, queries, whole.selects, static_write_mode, self._notice_sink
+            self._emit, queries, columns, static_write_mode, self._notice_sink
         )
         selected = self._in_config_order(plan, tables)
         if check_names is not None:

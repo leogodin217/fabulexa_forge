@@ -462,7 +462,7 @@ def test_a_warehouse_table_called_history_hides_nothing(
         plan = query_tables.plan_query_tables(
             emit,
             queries,
-            {"history": "SELECT 'x' AS id"},
+            {"history": [("id", "VARCHAR")]},
             "create",
             discard_notice_sink,
         )
