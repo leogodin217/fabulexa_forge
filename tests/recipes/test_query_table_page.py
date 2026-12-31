@@ -294,6 +294,35 @@ def test_a_join_to_a_short_calendar_loses_rows_and_the_advice_does_not(
     assert kept == {"joined": 1, "left_joined": 4, "joined_to_all": 4}
 
 
+def test_compare_stops_at_a_list_and_both_ways_round_it_work(
+    recipe_emit_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Would catch: a page that warns of what `compare` takes by now, or advice that
+    does not get the other tables compared."""
+    ((listed,), (as_json,)) = next(row for row in _ALLOWED if "list(" in row[0][0])
+    (others,) = re.findall(r"`(--tables [^`]*)`", _PAGE)
+    outs = {}
+    for name, example in (("listed", listed), ("as_json", as_json)):
+        outs[name] = tmp_path / f"{name}.duckdb"
+        blocks = _with_query(_query(example), ["patient_id"])
+        code, printed = _export(recipe_emit_dir, outs[name], blocks)
+        assert code == 0, printed
+
+    def compared(name: str, *flags: str) -> tuple[int, str]:
+        capsys.readouterr()
+        code = main(["compare", str(outs[name]), str(outs[name]), *flags])
+        printed = capsys.readouterr()
+        return code, printed.out + printed.err
+
+    code, said = compared("listed")
+    assert (code, "example.value has unsupported type VARCHAR[]" in said) == (2, True)
+    assert "dim_patient" not in said
+    code, said = compared("listed", *others.split())
+    assert (code, "dim_patient: equal" in said) == (0, True)
+    code, said = compared("as_json")
+    assert (code, "example: equal" in said) == (0, True)
+
+
 def _portions(emit_dir: Path, out: Path, blocks: dict[str, Any]) -> tuple[int, str]:
     """Daily portions until there is no more, or one is refused.
 

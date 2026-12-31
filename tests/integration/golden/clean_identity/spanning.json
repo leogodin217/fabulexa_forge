@@ -2,8 +2,8 @@
   "drip-base": {
     "exit": 0,
     "files": {
-      ".fabulexa-forge-cursor.json": "ee48b4c997a5de050ac27d07c753d269bd4f09e3ace84fc6f52fccec8296c539",
-      "base-manifest.json": "3f006b4429a59cc271391cb9b5bc02c555a07b8eb7e1a0ea7e91b564c86c0f97",
+      ".fabulexa-forge-cursor.json": "436ca91fc51eb18942f12b4495e1290b8f8589c68ab560e9f06093c278ed3276",
+      "base-manifest.json": "bd8de0993e4a1923da6c3ba89e6f1c13010c69aaab50f982ff22af333f91f288",
       "base-readme.md": "f33e10efeea9cb1414fc6f3ae7d140c15e4ab6d69790a7bb70b7eec3e90c8cb7",
       "w00000_ns0/courier.csv": "e14884eb8aba085e14458ed454d92d1f9476f5f5d866d0ff8cc8501820e67797",
       "w00000_ns0/customer.csv": "624d3e795fa12988446575990cbe7f5945d92bc947df813afe826b8c813f1e56",
@@ -64,8 +64,8 @@
   "drip-dimensional": {
     "exit": 0,
     "files": {
-      ".fabulexa-forge-cursor.json": "49deffc0ef43ff4b36fcd1bc60ed42327fd8bfad49019e67813b2714aaa0c841",
-      "dimensional-manifest.json": "9841a75417e9b4f980eaa932a535e1b9bd18dca1defd2af8a08ea5383550294d",
+      ".fabulexa-forge-cursor.json": "493f8e638d84cc690bed931cff532473772de51c2cd813662e844f93f2aafe87",
+      "dimensional-manifest.json": "8fdc8479e1fd596df32892bcb494c3097cd62bf15decd9345beee2a03b239c2d",
       "dimensional-readme.md": "58c80d22ece8c936a5335ae04de86c9b00a6cda7bcdb043936187c86b82a49f2",
       "w00000_ns0/dim_order.csv": "6622653740e96d7c9db83726dd3d9b7234803907394932cc0ffdb810318568ed",
       "w00000_ns0/fact_allocation.csv": "d30b47e3905a782031195f681d4aae1225942d3d6290b81c17056ef74e41bd64",
@@ -89,8 +89,8 @@
   "drip-source": {
     "exit": 0,
     "files": {
-      ".fabulexa-forge-cursor.json": "1bdc519a23d8b6b6f375d1b3ec6c3ae4cfdfa096a3f3f741d206fa6d023055ea",
-      "source-manifest.json": "6ff013544ed33becd89a93b7c09288a9be21a1945cb23dc4098800bdc0f2c68a",
+      ".fabulexa-forge-cursor.json": "f0abe58fe8df8008292606e19d9ed4a695d7459ce3a4745935def60c8e6adf1b",
+      "source-manifest.json": "2ab81f981f56666b8aba1bc41281256bf3ade822257b93a111be00292cba3079",
       "source-readme.md": "700c467c4cf9698b36dc1597c95604204e90962baa4aea131f91e95302108bc7",
       "w00000_2024-01-01/courier.csv": "cc9958b26aa1518e61c6b924cd40d7b9b9802862de9b18fd66a2a1f32be671e0",
       "w00000_2024-01-01/customer.csv": "7c961ec63d002abd00f7e1d8ae246c5934a7c0e5833ecde03c069cf96f9c21de",
@@ -108,7 +108,7 @@
   "export-base": {
     "exit": 0,
     "files": {
-      "base-manifest.json": "df812825206855461147e3efc456e406712cfb5d232a9a0d528f97ad425a42f5",
+      "base-manifest.json": "a70159c127284612b948bf3fb2295a5a7b76248da171ffebaf9d6c6ff2a234e8",
       "base-readme.md": "ee544a347e3ca65c05227077633611483b796ca03ec0f3b016c876d524561c83",
       "courier.csv": "cf2eacfcfe728fa6288f1bcbeeb152becca4ec0f6b44ae1cd63fc9ab8d2f8655",
       "customer.csv": "34989d76f63609c1e3f1c2f307ee04533266941a8e84d9f5545ab99c2a6e27e5",
@@ -134,7 +134,7 @@
   "export-base-slice-50": {
     "exit": 0,
     "files": {
-      "base-manifest.json": "0e9f87df6fdcbf94820000acc99334a66730b7c019debb8acd125160f3648c24",
+      "base-manifest.json": "e61a9b892198abf448bc40643ee454bd464f96d426a1bd85876613757834da33",
       "base-readme.md": "ee544a347e3ca65c05227077633611483b796ca03ec0f3b016c876d524561c83",
       "courier.csv": "5ee5f48a6f0502e205ce0ae52b9500c03bd3243601363183b16e7cab686f7f0e",
       "customer.csv": "34989d76f63609c1e3f1c2f307ee04533266941a8e84d9f5545ab99c2a6e27e5",
@@ -163,7 +163,7 @@
       "dim_courier.csv": "50588f980706ce11acd07772fd34c9d4c1e6dcf0d8fb4309b001716c3999bfb6",
       "dim_customer.csv": "1ea6da9844c8ee1866981ebd0c840c450089e6ac1b2051f411cd9e8dce16245c",
       "dim_depot.csv": "e70f25650d8a5a7e388212fe913d062af74e25f44f1344c658d84be47cf811d0",
-      "dimensional-manifest.json": "cc0f6d9871b04f2f8c9a995dc642633fbc9d374c60097ccc8cd346d000c72473",
+      "dimensional-manifest.json": "984fa0a8131c10390f4cd0d08383b17cc8710753bbaa0e66ec35b055faaa762d",
       "dimensional-readme.md": "07ca5ba0b9d65195bf747822bf22ffd8c3c8c79283d97e9f603c5070c19baf33",
       "fact_customer_journey.csv": "0e2db038afc2aa90a2594ea4d0f7cd3eff5253c2142aad508540a34afdd315a3",
       "fact_order.csv": "0b29ad20605e0286aa662aa1277c35badc6ab7300d770db39e48e62c0939b143",
@@ -176,7 +176,7 @@
     "exit": 0,
     "files": {
       "dim_order.csv": "89edc0754369715ff14699e26b044337fbae1ec02931997fdc2f8f48cc54749e",
-      "dimensional-manifest.json": "2c167ce3731d688e960d4c2fe32c0ae77cff1bc68e5439b80ed595e7aeff1f05",
+      "dimensional-manifest.json": "9e3632c197fe5b390266fcf8cfad8ac84cc1c746149fb058801d1418b133dec1",
       "dimensional-readme.md": "4e1984a79afd84f55aa715d8fc553ae988ee3d314149b546be80485ee9ab782d",
       "fact_allocation.csv": "925b600fcf647d618f9ab6807f4e39e18fd8d82d5ff94cb2bde9e066a14e1709",
       "fact_courier_holder.csv": "f2814ea1ead3e5f95e5bc2fcf2667783d96198b5fb76f0fbfee1c50cca97796e",
@@ -197,7 +197,7 @@
       "pairing.csv": "65bc922a5847554ffa7f8ba8490d5a1349af60be449fd8395d047df27a0d054d",
       "parcel.csv": "92ff4eec660c07029ac6458161863078dfeadbd69f977ce4bad38aa9ea863771",
       "queue.csv": "e86ba69188963f4cd75e9bb5fe2ef6eb888a5cc6f31094c1fd49ee4c62c3c188",
-      "source-manifest.json": "8459621cc0f3ee7b1d9948fbf4efc2c340e36329f7144f2a9e7377eb8de325cb",
+      "source-manifest.json": "b69d37855e373bb9be7361ec1e6ad8a20c4425572a6f18ca45a40d7ada512511",
       "source-readme.md": "3cea59c6ef6862bc888fd5062d6c6985f6caf097df6a53a2ce8eb5610ddc5fb1",
       "versions.csv": "8afd18c28b47d22a7a15b3d6833457124a8aa3eff6134cc605f0e61bff9fade0"
     },

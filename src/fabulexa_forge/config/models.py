@@ -52,7 +52,8 @@ if TYPE_CHECKING:
 # Identifier validation (author-supplied names spliced into SQL / filenames)
 # ---------------------------------------------------------------------------
 
-_SQL_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+SQL_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+"""What a name an author gives is held to, that of a query's result column included."""
 
 # Kafka-convention topic name: also safe as a filename stem (no separator,
 # no traversal), so a `groups` target can never escape the jsonl output dir.
@@ -98,7 +99,7 @@ def _require_sql_identifier(value: str, context: str) -> None:
     Raises:
         ValueError: `value` does not match ^[A-Za-z_][A-Za-z0-9_]*$.
     """
-    if not _SQL_IDENTIFIER_RE.fullmatch(value):
+    if not SQL_IDENTIFIER_RE.fullmatch(value):
         raise ValueError(
             f"{context} {value!r} must be a valid SQL identifier"
             " (letters, digits, underscores; not starting with a digit:"
@@ -2604,7 +2605,7 @@ class SupplementDecl(StrictBaseModel):
 
     @model_validator(mode="after")
     def supplement_name_is_sql_identifier(self) -> Self:
-        """`name` matches `_SQL_IDENTIFIER_RE`.
+        """`name` matches `SQL_IDENTIFIER_RE`.
 
         Raises:
             ValueError: It does not.
@@ -2749,7 +2750,7 @@ class QueryTableDecl(StrictBaseModel):
 
     @model_validator(mode="after")
     def query_table_name_is_sql_identifier(self) -> Self:
-        """`name` matches `_SQL_IDENTIFIER_RE`.
+        """`name` matches `SQL_IDENTIFIER_RE`.
 
         Raises:
             ValueError: It does not.
@@ -2801,7 +2802,7 @@ class QueryTableDecl(StrictBaseModel):
             raise ValueError(f"{label} must be non-empty when present")
         for column, target in self.references.items():
             parts = target.split(".")
-            if len(parts) != 2 or not all(map(_SQL_IDENTIFIER_RE.fullmatch, parts)):
+            if len(parts) != 2 or not all(map(SQL_IDENTIFIER_RE.fullmatch, parts)):
                 raise ValueError(
                     f"{label}: column '{column}' links to '{target}'; write"
                     " table.column"

@@ -13,6 +13,7 @@ from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING
 
+from fabulexa_forge.exporters.query_spec import one_select
 from fabulexa_forge.reader.staging import (
     create_temp_table_from,
     staged_reference,
@@ -64,9 +65,7 @@ class WholeTables:
         """
         if spec.table_name not in self.names:
             return spec
-        self.selects[spec.table_name] = " UNION ALL ".join(
-            f"SELECT * FROM ({part})" for part in spec.parts
-        )
+        self.selects[spec.table_name] = one_select(spec.parts)
         relations = tuple(
             staged_relation(partial(create_temp_table_from, part), horizon, False)
             for part in spec.parts

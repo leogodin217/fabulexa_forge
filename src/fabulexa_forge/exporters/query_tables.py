@@ -26,10 +26,11 @@ from functools import partial
 from typing import TYPE_CHECKING, Literal, NoReturn
 
 from fabulexa_forge._sql import (
-    cast_to_declared_type,
+    empty_relation_sql,
     is_numeric_type,
     quote_identifier,
 )
+from fabulexa_forge.config.models import SQL_IDENTIFIER_RE
 from fabulexa_forge.errors import ExportError, QueryTableRefused
 from fabulexa_forge.exporters.query_spec import (
     ColumnReference,
@@ -63,9 +64,6 @@ if TYPE_CHECKING:
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.query_text import QueryText
     from fabulexa_forge.reader.emit import Emit
-
-_COLUMN_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-"""The rule a declared column's name is held to."""
 
 _MOMENT_TYPE_RE = re.compile(r"DATE|TIMESTAMP(_S|_MS|_NS)?")
 """The types that name a day or a time of a day without a zone, as DuckDB reports
@@ -419,16 +417,6 @@ def _over(names: "Iterable[str]", relation_of: "Mapping[str, str]") -> str:
     return f"WITH {tables} " if tables else ""
 
 
-def _empty_relation(columns: "Sequence[tuple[str, str]]") -> str:
-    """A SELECT of no rows with these columns."""
-    nulls = ", ".join(
-        f"{cast_to_declared_type('NULL', sql_type, try_cast=False)}"
-        f" AS {quote_identifier(name)}"
-        for name, sql_type in columns
-    )
-    return f"SELECT {nulls} WHERE false"
-
-
 def _build(emit: "Emit", spec: QuerySpec) -> None:
     """Store a finished table's rows now, before a query or a count of links reads
     them: what fails here is the table's own, and no query's.
@@ -506,7 +494,7 @@ def _result_columns(
     for read in query.text.reads:
         if read not in columns:
             _refuse(name, f"it reads '{read}', which this export does not have")
-    empty = {read: _empty_relation(columns[read]) for read in query.text.reads}
+    empty = {read: empty_relation_sql(columns[read]) for read in query.text.reads}
     with _author_mistakes(name):
         found = _described(
             emit,
@@ -515,7 +503,7 @@ def _result_columns(
         )
     seen: set[str] = set()
     for column, sql_type in found:
-        if not _COLUMN_NAME_RE.fullmatch(column):
+        if not SQL_IDENTIFIER_RE.fullmatch(column):
             _refuse(
                 name,
                 f"result column '{column}' has no usable name; name it with AS"
