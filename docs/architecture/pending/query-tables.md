@@ -119,7 +119,8 @@ knows none of them.
 - **The search path.** While an author's text is described or run, and only then, the
   connection's search path is `temp`. A bundle's table named in it, plainly or as `main.history`, is then
   one that does not exist, where today it answers with raw rows. The path is put back however the
-  statement ends, as the number of threads is.
+  statement ends, as the number of threads is, each of the two by itself: an interrupt while one is put
+  back must not leave the other.
 - **It belongs to the same mark as the one thread.** Only the answer to an author's query is built on
   one thread today, so the staged relation's `one_thread` becomes the mark of an author's query, and
   it means both. The reader describes an author's text under the same setting.
@@ -129,7 +130,7 @@ knows none of them.
 - **No extensions.** Forge's connections neither install nor load a DuckDB extension by themselves.
   Today `'10.0.0.1'::INET` downloads program code into the author's home folder, and the export then
   depends on the computer. With both settings off a query that needs an extension is refused before
-  anything is built, whatever the home folder holds. What DuckDB's Python package has built in (JSON,
+  any query runs, whatever the home folder holds. What DuckDB's Python package has built in (JSON,
   time zones) goes on working.
 
 The text check stays: it gives the good messages, the order of the queries, and the refusals of clock
@@ -239,8 +240,8 @@ and return a time or a length of time, these three read the clock.
 
 **From the columns, before a query runs:** a column that does not exist (DuckDB's own message,
 with its suggestions); a type or function that lives in a DuckDB extension (*mend*; forge's own
-message, since DuckDB's advises to install it: a query cannot use an extension, and such a value is
-kept as text); a result column without a usable name, held to the rule declared columns
+message, since DuckDB's advises to install it: a query can use only what DuckDB has built in; for a
+type, keep the value as text); a result column without a usable name, held to the rule declared columns
 have; a `key`, `descriptions` or `references` entry naming a column or a target that does not exist.
 
 **From the rows:**
