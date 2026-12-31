@@ -605,6 +605,12 @@ _WITH_QUERIES = [
     ("WITH raw AS (FROM t) SELECT (SELECT max(v) FROM raw) AS v", {"finished t"}),
     ("FROM t UNION ALL (WITH raw AS (FROM b) FROM raw)", {"finished t", "finished b"}),
     ("WITH a AS (WITH raw AS (FROM b) FROM raw) FROM a", {"finished b"}),
+    # Inside itself a name is the outer WITH's, if there is one.
+    (
+        "WITH raw AS (SELECT 'outer' AS v) FROM"
+        " (WITH raw AS (SELECT v || '?' AS v FROM raw) FROM raw)",
+        {"outer?"},
+    ),
     (
         "WITH RECURSIVE raw AS (FROM t UNION"
         " SELECT v || 'x' FROM raw WHERE length(v) < 11) FROM raw",

@@ -453,7 +453,8 @@ A recipe lands with the feature, and shows that a query table need not be a summ
   author documentation says to write each `WITH` before its use and to give each name once.
 - Two words that DuckDB answers itself where the table has no such column are not refused (owner: rather
   advice than ever more rules). `PIVOT … GROUP BY current_date`, and the other clock words there, reads
-  the clock: DuckDB's tree holds what follows as plain text. `user`, `current_user`, `session_user` and
+  the clock, and `current_catalog` and `current_schema` there the open database, of which the first has
+  another name for the learner: DuckDB's tree holds what follows as plain text. `user`, `current_user`, `session_user` and
   `current_role` give the database user's name, the same in every row. The author documentation says
   how to write such a column so that a missing one is an error.
 

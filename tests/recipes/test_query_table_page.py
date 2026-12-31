@@ -475,6 +475,7 @@ def test_a_word_of_sqls_own_stands_in_for_a_missing_column(
     for query, key, found in (
         ("SELECT patient_id, user AS x FROM dim_patient", "patient_id", "duckdb"),
         (f"PIVOT fact_status_stay {pivot} current_date", "current_date", None),
+        (f"PIVOT fact_status_stay {pivot} current_catalog", "current_catalog", None),
         (f"PIVOT ({stays.format('stay.started_at::DATE')}) {pivot} day", "day", None),
     ):
         code, printed = _export(recipe_emit_dir, out, _with_query(query, [key]))
