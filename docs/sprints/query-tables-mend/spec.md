@@ -16,7 +16,7 @@
 | 2 | Planning gets columns, and what they are read from is registered | – | done | d60a2755 |
 | 3 | A `WITH` may not take the name of a finished table | – | done | c6c1e17b |
 | 4 | An author's query reaches neither the bundle nor an extension | 2, 3 | done | 82b7edda |
-| 5 | Two names that differ only in case are one name, everywhere | 3; its last commit 4 | open | |
+| 5 | Two names that differ only in case are one name, everywhere | 3; its last commit 4 | done | 3b2d5720 |
 | 6 | What the review of the whole finds, all in one go | 1–5 | open | |
 
 **Side by side:** 1, 2 and 3; then 4 and 5. Step 5 leaves `exporters/query_tables.py` alone until 4 is merged; what it changes there is its last commit.
