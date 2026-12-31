@@ -12,7 +12,7 @@
 
 | Step | What | Needs | State | Commit |
 |---|---|---|---|---|
-| 1 | Forge opens a bundle with DuckDB 1.3 to 1.5 | – | open | |
+| 1 | Forge opens a bundle with DuckDB 1.3 to 1.5 | – | done | d4f57a5a |
 | 2 | Planning gets columns, and what they are read from is registered | – | open | |
 | 3 | A `WITH` may not take the name of a finished table | – | open | |
 | 4 | An author's query reaches neither the bundle nor an extension | 2, 3 | open | |
@@ -28,8 +28,8 @@ One line each: what, how it was settled, the stage that found it, the stage that
 1. **One `WITH` name at two depths, or one used before it is written,** reads differently from DuckDB 1.4 on, with no published name in it. Not refused (a limit in the design); the author page says how to write it (step 3). Found while planning; the evaluation could have.
 2. **The search path does not reach `run.main.history` or `duckdb_tables()`.** There the text check stays alone, and the design says so. Found while planning.
 3. **Base tables, base and source columns, and a source table against the event log have the fault of "names" too,** and `_EXPORT_META` gets past the check on reserved names. The finding had not looked. In step 5. Found while planning.
-
 4. **Three slips in the design's change:** "before anything is built" was untrue of a portion (describing a table builds what it reads), path and threads have to be put back separately, and "keep it as text" does not fit a function. Mended. Found by the reader of the change; planning could have.
+5. **Two ways to a changing or fixed value get past the text check:** `PIVOT … GROUP BY current_date` reads the clock, and a bare `user`, `current_user`, `session_user` or `current_role` gives the database user's name where the table has no such column. Wording for authors, no refusal (owner); the design names it as a limit (step 3). Found by reviewers in another session; the review of the first build could have.
 
 ## What a trial of all five showed
 
@@ -114,6 +114,9 @@ Steps 2 and 4 run all examples; 1 and 5 run `retail ride-sharing-marketplace`; 3
 - Changed with the rule: `test_a_with_name_hides_a_finished_table_where_duckdb_says_so` (what remains of it: names that are no table's), `test_a_with_that_reads_the_table_whose_name_it_takes`, `test_a_with_name_may_be_a_finished_tables` (`tests/exporters/test_query_tables.py`, 384), two rows of `tests/recipes/test_query_table_page.py`.
 
 **The author page** (`docs/recipes/README.md`): the last two rows of "What is refused" become one. Where the page speaks of `WITH`, one sentence more: write each before the part that reads it, and give each name once, for newer DuckDB versions read the rest differently.
+Two lines more, and **no check for either** (owner, 31 December: "Maybe wording in the doc for best practices would be better"):
+- under "What forge does not refuse": a column whose name SQL also uses for something of its own (`user`, `current_date`) is written with its table, `fact.user`; then a missing column is an error and not a fixed value;
+- at the top of "What is refused": forge catches the usual ways to get another answer another time, not every one, and the author answers for the rest.
 
 **Moves** nothing. **Files:** `query_text.py`, `tests/test_query_text.py`, `docs/recipes/README.md` and the two test files above. Step 2 also changes `tests/exporters/test_query_tables.py`, elsewhere in it.
 **Tests:** `tests/test_query_text.py tests/config/test_query_tables.py tests/exporters/test_query_tables.py tests/recipes tests/integration`
