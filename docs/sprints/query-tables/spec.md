@@ -19,7 +19,7 @@
 | 10 | `CLAUDE.md`, the author documentation, the lists of features | 7, 11 | done | 5ee64329 |
 | 11 | A supplement's CSV file is read by the same rule | 3 | done | 882aefe8 |
 | 12 | The README says of a link only what is true of every link | 5 | done | 6ef812e2 |
-| 13 | The stored results of `test_clean_identity.py` | 9 | building | |
+| 13 | The stored results of `test_clean_identity.py`, and what the review of the whole asked for | 9 | done | ff7037f2 |
 
 **Side by side:** first 1, 3 and 4; then 2 and 5; then 6; then 7; then 8 followed by 9, with 10 beside them. No two that run together change the same source or test file. Of the documents, `dimensional.md` is changed by 2 and 3 and `incremental.md` by 2 and 4, in passages far apart. Each gets a worktree `~/projects/worktrees/warehouse-queries-step-<n>` and `uv sync`. Nothing is generated again after a merge.
 
@@ -58,6 +58,7 @@ Found while building and reviewing.
 21. **A corrupted bundle that lost a warehouse table called `history`**: DuckDB would have read the bundle's own. Forge refuses to ask it. (Step 9)
 22. **What fails while a declared table is built was told as the query's failure**, with the advice `TRY(…)`. It is told as that table's own, whoever asks first. (Step 9)
 23. **A subquery that finds a doubled row fails, and `TRY` does not help.** The message advises a join. (Step 9)
+24. **No step's tests led to `tests/integration`**, whose stored results hold every manifest and cursor. Two failures in the first run of the whole suite, both the new config key alone. (Step 13)
 
 ## For every step
 
