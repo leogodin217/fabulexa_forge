@@ -461,8 +461,8 @@ make rows out of their arguments (`range`, `unnest`) work as in DuckDB.
 The table is in the README and the manifest like any other, and the manifest shows the query.
 Every daily portion holds it whole, as the query answers at that moment. A `--from` / `--to`
 range does too: its query reads all rows up to the range's end, not only the period's. If the
-query reads `dim_date` as well, `date_dimension` has to cover the dates of all those rows, or
-the export stops: a join would drop the others without a word.
+query reads `dim_date` as well, `date_dimension` has to cover the date keys (`date_ref` columns)
+of all those rows, or the export stops: a join would drop the others without a word.
 
 ### What is refused, and what to write instead
 
@@ -494,6 +494,7 @@ the published tables. The message names the table and says why, and no file is w
 | `avg(date_diff('second', started_at, ended_at) / 3600)` | the hours are `DOUBLE` values, and the last digits of their sum or average can differ when the query is run again | `round(avg(date_diff('second', started_at, ended_at) / 3600), 2)` |
 | `sum(date_diff('second', started_at, ended_at))` | whole numbers add up to a `HUGEINT`, which few tools know and playback hands out as text | `CAST(sum(date_diff('second', started_at, ended_at)) AS BIGINT)` |
 | `count(*) / count(ended_at)` | gives `inf` where nothing has ended | `count(*) / nullif(count(ended_at), 0)` |
+| `SELECT patient_id, started_at, day_name FROM fact_status_stay JOIN dim_date ON date = started_at::DATE` | a stay that began on a day outside `date_dimension` is gone without a word. Forge holds a table's date keys (`date_ref` columns) to the calendar, and this table has none | a calendar that covers all the data, or `SELECT patient_id, started_at, day_name FROM fact_status_stay LEFT JOIN dim_date ON date = started_at::DATE` |
 
 **A sum that counts twice.** Forge checks that the key is unique, not that a sum is right. An
 order joined to its two returns stands there twice, and so does its amount. Sum each table by

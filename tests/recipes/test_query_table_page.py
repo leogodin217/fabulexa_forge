@@ -29,6 +29,9 @@ from .test_page_queries import section
 _PAGE = section(REPO_ROOT / "docs" / "recipes" / "README.md", "## Query tables")
 _RECIPE = REPO_ROOT / "examples" / "recipes" / "query-tables" / "config.yaml"
 
+_CALENDAR = {"date_dimension": {"from": "2024-01-01", "to": "2024-01-02"}}
+"""Too short on purpose: one of the four stays began in it."""
+
 _BLOCKS = re.findall(r"^```(\w+)\n(.*?)^```$", _PAGE, re.M | re.S)
 _SPAN = re.compile(r"`([^`]+)`")
 _WHOLE_QUERY = re.compile(r"(SELECT|FROM|WITH|PIVOT)\b")
@@ -110,12 +113,13 @@ def _query(example: str) -> str:
 def _export(
     emit_dir: Path, out: Path, blocks: dict[str, Any], *flags: str
 ) -> tuple[int, str]:
-    """Export the recipe's declared tables with the page's `blocks` beside them.
+    """Export the recipe's declared tables, which have no date key, with the short
+    calendar and the page's `blocks` beside them.
 
     Returns:
         The CLI's exit code and all it printed.
     """
-    config = yaml.safe_load(_RECIPE.read_text(encoding="utf-8")) | blocks
+    config = yaml.safe_load(_RECIPE.read_text(encoding="utf-8")) | _CALENDAR | blocks
     config_path = out.parent / "config.yaml"
     config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
     fmt = "duckdb" if out.suffix == ".duckdb" else "csv"
@@ -261,6 +265,30 @@ def test_what_the_page_advises_or_allows_passes(
     exported = _rows(out, "FROM example")
     assert exported
     assert len(exported) == len(rows)
+
+
+def test_a_join_to_a_short_calendar_loses_rows_and_the_advice_does_not(
+    recipe_emit_dir: Path, tmp_path: Path
+) -> None:
+    """Would catch: a page that warns of a loss forge refuses by now, or advice that
+    loses the rows as well."""
+    ((joined,), (left_joined,)) = next(
+        row for row in _ALLOWED if "JOIN dim_date" in row[0][0]
+    )
+    wide = {"date_dimension": {"from": "2024-01-01", "to": "2024-12-31"}}
+    kept = {}
+    for name, query, calendar in (
+        ("joined", joined, _CALENDAR),
+        ("left_joined", left_joined, _CALENDAR),
+        ("joined_to_all", joined, wide),
+    ):
+        blocks = _with_query(query, ["patient_id", "started_at"]) | calendar
+        out = tmp_path / f"{name}.duckdb"
+        code, printed = _export(recipe_emit_dir, out, blocks)
+        assert code == 0, printed
+        assert "notice" not in printed
+        ((kept[name],),) = _rows(out, "SELECT count(*) FROM example")
+    assert kept == {"joined": 1, "left_joined": 4, "joined_to_all": 4}
 
 
 def _portions(emit_dir: Path, out: Path, blocks: dict[str, Any]) -> tuple[int, str]:
