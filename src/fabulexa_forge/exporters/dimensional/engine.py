@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.derivations import TruncatedTape
     from fabulexa_forge.exporters.dimensional.whole_tables import WholeTables
     from fabulexa_forge.exporters.election import Election
+    from fabulexa_forge.exporters.query_spec import ColumnProvenance
     from fabulexa_forge.incremental.windows import Window
     from fabulexa_forge.notices import Notice, NoticeSink
     from fabulexa_forge.reader.emit import Emit
@@ -1083,18 +1084,9 @@ def _compile_tables(
         if resolution.omitted:
             continue
         table_decl = resolution.table_decl
-        parts, provenance = build_grain_sql(
-            table_decl,
-            resolution.source_table_name,
-            sidecar,
-            anchor,
-            fork_path,
-            config,
-            election=election,
-            reconcile_at=reconcile_at,
+        parts, provenance = _grain_parts(
+            resolution, sidecar, anchor, fork_path, config, election, reconcile_at
         )
-        if resolution.matches_no_row:
-            parts = tuple(matching_no_row_sql(part) for part in parts)
         parts = tuple(map(wrap, parts))
         _guard_fk_columns(
             emit, sidecar, fork_path, table_decl, config, election, notice_sink
@@ -1137,6 +1129,66 @@ def _compile_tables(
             )
         )
     return _with_references(compiled, election)
+
+
+def _grain_parts(
+    resolution: TableResolution,
+    sidecar: "Sidecar",
+    anchor: "EffectiveAnchor | None",
+    fork_path: str,
+    config: DimensionalConfig,
+    election: "Election",
+    reconcile_at: int | None,
+) -> "tuple[tuple[str, ...], Mapping[str, ColumnProvenance]]":
+    """One resolved table's parts and provenance (`build_grain_sql`), narrowed to no
+    row when its predicate names an absent column. Pure: reads no emit data."""
+    parts, provenance = build_grain_sql(
+        resolution.table_decl,
+        resolution.source_table_name,
+        sidecar,
+        anchor,
+        fork_path,
+        config,
+        election=election,
+        reconcile_at=reconcile_at,
+    )
+    if resolution.matches_no_row:
+        parts = tuple(matching_no_row_sql(part) for part in parts)
+    return parts, provenance
+
+
+def table_select(
+    resolution: TableResolution,
+    sidecar: "Sidecar",
+    anchor: "EffectiveAnchor | None",
+    config: DimensionalConfig,
+    election: "Election",
+) -> str:
+    """One resolved table at the tape's end as a single SELECT, compiled without the
+    guards that read data: for whoever wants to know its columns and their types,
+    which are the same at every moment.
+
+    Args:
+        resolution: The table's resolution, not an omitted one.
+        sidecar: The open emit's sidecar.
+        anchor: The resolved EffectiveAnchor, or None.
+        config: The dimensional config.
+        election: The resolved election.
+
+    Returns:
+        The SELECT, its parts one after the other.
+    """
+    fork_path = require_single_branch(sidecar)
+    parts, _ = _grain_parts(
+        resolution,
+        sidecar,
+        anchor,
+        fork_path,
+        config,
+        election,
+        branch_slice_at(sidecar, fork_path),
+    )
+    return " UNION ALL ".join(f"SELECT * FROM ({part})" for part in parts)
 
 
 def _with_references(

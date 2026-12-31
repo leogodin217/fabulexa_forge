@@ -25,6 +25,7 @@ from fabulexa_forge.exporters.date_dimension import (
 from fabulexa_forge.exporters.dimensional.engine import (
     build_query_specs,
     build_state_query_specs,
+    table_select,
 )
 from fabulexa_forge.exporters.dimensional.validation import (
     check_instant_formats,
@@ -34,6 +35,7 @@ from fabulexa_forge.exporters.dimensional.whole_tables import WholeTables
 from fabulexa_forge.exporters.dimensional.windowing import window_delivery_class
 from fabulexa_forge.exporters.query_tables import (
     compile_query_tables,
+    plan_query_tables,
     read_query_tables,
     with_needed,
 )
@@ -129,16 +131,19 @@ class Warehouse:
         marked instants the config ships without a format, all at once
         (`check_instant_formats`), then resolves every declaration as the
         full export does (`resolve_table`), then compiles the calendar and the
-        supplements. A table a marked bundle omits (its `key` loses a column)
-        is left out, as no moment delivers it.
+        supplements, then checks the query tables by their columns
+        (`plan_query_tables`), which are the same at every moment. A table a marked
+        bundle omits (its `key` loses a column) is left out, as no moment delivers it.
 
         Returns:
             Table name -> delivery class, in the warehouse's order: a declared
             table's is `window_delivery_class` of its resolved declaration, the
-            calendar's and a supplement's 'snapshot'.
+            calendar's, a supplement's and a query table's 'snapshot'.
 
         Raises:
-            ExportError: A business rule fails.
+            ExportError: A business rule fails, or a query table is refused
+                (`read_query_tables` before anything is resolved, `plan_query_tables`
+                after everything else).
             TemporalClassUnavailableError: A consulted column's temporal pair is
                 unavailable (non-conformant emit).
             SidecarStructureError: A name is absent and the bundle's
@@ -149,7 +154,9 @@ class Warehouse:
         """
         config, sidecar = self._dimensional, self._emit.sidecar
         check_instant_formats(config.tables, sidecar, self._anchor)
+        needed = frozenset().union(*(query.needs for query in self._queries))
         classes: dict[str, WindowDelivery] = {}
+        selects: dict[str, str] = {}
         for table_decl in config.tables:
             resolution = resolve_table(
                 table_decl,
@@ -163,7 +170,18 @@ class Warehouse:
                 classes[table_decl.name] = window_delivery_class(
                     resolution.table_decl, config, sidecar
                 )
-        return classes | {spec.table_name: "snapshot" for spec in self._static_specs}
+                if table_decl.name in needed:
+                    selects[table_decl.name] = table_select(
+                        resolution, sidecar, self._anchor, config, self._election
+                    )
+        for spec in self._static_specs:
+            classes[spec.table_name] = "snapshot"
+            if spec.table_name in needed:
+                selects[spec.table_name] = spec.sql
+        plan_query_tables(self._emit, self._queries, selects, "create")
+        for decl in self._config.query_tables or []:
+            classes[decl.name] = "snapshot"
+        return classes
 
     def full(
         self,

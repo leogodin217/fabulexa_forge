@@ -4,7 +4,8 @@
 can be made; `compile_query_tables` turns them into compiled tables like any other,
 beside the calendar and the supplements. It knows compiled tables by name and
 nothing of grains, windows or tapes: whoever calls it hands it each table a query
-reads or links to, whole at the moment exported.
+reads or links to, whole at the moment exported. `plan_query_tables` is its first
+half, all that shows without a row: a playback runs it when it is opened.
 
 A query sees the finished tables under their published names only while it runs, as
 a `WITH` in front of it, so none of them ever hides a table of the bundle. Its
@@ -164,6 +165,38 @@ def with_needed(
     return [query for query in queries if query.decl.name in needed]
 
 
+def plan_query_tables(
+    emit: "Emit",
+    queries: "Sequence[QueryTable]",
+    selects: "Mapping[str, str]",
+    write_mode: Literal["create", "replace"],
+) -> "tuple[list[QuerySpec], dict[str, list[tuple[str, str]]]]":
+    """Everything about the query tables but their rows: each query is checked by its
+    columns alone, over empty tables of the right types. No query runs, and DuckDB
+    describes a SELECT without running it.
+
+    Args:
+        emit: The open emit whose session describes them.
+        queries: As `compile_query_tables`.
+        selects: Every other table they read or link to, as one SELECT.
+        write_mode: As `compile_query_tables`.
+
+    Returns:
+        Each query's compiled table without its parts, `queries`' order; and every
+        table's columns and types, by its name.
+
+    Raises:
+        QueryTableRefused: DuckDB refuses a query, or its columns show a mistake.
+        RunDatabaseError: DuckDB cannot describe a table of `selects`.
+    """
+    columns = {
+        name: _described(emit, f"DESCRIBE {select}") for name, select in selects.items()
+    }
+    for query in queries:
+        columns[query.decl.name] = _result_columns(emit, query, columns)
+    return [_documented(query, columns, write_mode) for query in queries], columns
+
+
 def compile_query_tables(
     emit: "Emit",
     queries: "Sequence[QueryTable]",
@@ -172,8 +205,8 @@ def compile_query_tables(
 ) -> dict[str, QuerySpec]:
     """Make the query tables of one moment.
 
-    First every query is checked by its columns alone, over empty tables of the
-    right types; then each runs, in order, and its key is counted; then the links.
+    First every query is checked by its columns alone (`plan_query_tables`); then each
+    runs, in order, and its key is counted; then the links.
 
     Args:
         emit: The open emit whose session runs the queries.
@@ -192,13 +225,8 @@ def compile_query_tables(
             of memory or disk.
     """
     register_spec_staging(emit, finished.values())
-    columns = {
-        name: _described(emit, f"DESCRIBE {spec.sql}")
-        for name, spec in finished.items()
-    }
-    for query in queries:
-        columns[query.decl.name] = _result_columns(emit, query, columns)
-    unmade = [_documented(query, columns, write_mode) for query in queries]
+    selects = {name: spec.sql for name, spec in finished.items()}
+    unmade, columns = plan_query_tables(emit, queries, selects, write_mode)
 
     tables = dict(finished)
     for query, spec in zip(queries, unmade, strict=True):

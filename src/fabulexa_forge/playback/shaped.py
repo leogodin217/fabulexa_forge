@@ -31,7 +31,8 @@ dimensional warehouse module, the source plan/engine modules,
 
 A dimensional shape is a warehouse (`exporters.dimensional.warehouse`): open
 lists its tables (`Warehouse.delivery_classes` — the declared ones, then the
-generated calendar, then the supplements), and `window()` / `state()` ask it for
+generated calendar, then the supplements, then the query tables, these checked by
+their columns without reading data), and `window()` / `state()` ask it for
 a resolved selection (`_resolve_selection`). Its supplements' files are read
 (`load_supplements`, against the config's own `config_dir`) and gated exactly as
 a full export gates them — reserved names, the TIMESTAMPTZ anchor rule, the
@@ -298,8 +299,9 @@ class ShapedPlayback:
         mode's deterministic full-export enumeration order for a source
         shape), followed by `ShapedTableDecl(DATE_DIMENSION_TABLE_NAME,
         'snapshot')` when the shape declares `date_dimension`, then one
-        `ShapedTableDecl(name, 'snapshot')` per supplement in declaration
-        order — the union the per-ask selection gates range over.
+        `ShapedTableDecl(name, 'snapshot')` per supplement, then one per query
+        table, each in declaration order — the union the per-ask selection
+        gates range over.
 
         Returns:
             One ShapedTableDecl per table window() and state() will deliver,
@@ -326,13 +328,15 @@ class ShapedPlayback:
         class is 'upsert' or 'append'; the source event log). The answer for
         a table is identical whichever selection it is asked in (projection
         invariance). The selection resolves over the union (declared tables,
-        the calendar, and the supplements), which the warehouse answers
-        (`Warehouse.window`): the declared tables compiled as above and, with
+        the calendar, the supplements, and the query tables), which the warehouse
+        answers (`Warehouse.window`): the declared tables compiled as above and, with
         `date_dimension`, checked against the declared range before any relation
         materializes (a violation refuses the whole ask atomically), then the
         calendar and the supplements as 'snapshot' with their whole relation,
-        identical for every window. A selection of only those opens no horizon,
-        runs no mode compile, and emits no plan notice.
+        identical for every window, then the query tables as 'snapshot', each its
+        query over the whole tables as the window's end leaves them. A selection of
+        only the calendar and supplements opens no horizon, runs no mode compile,
+        and emits no plan notice.
 
         Args:
             start_sim_time: Inclusive lower bound (ns); >= 0.
@@ -359,9 +363,11 @@ class ShapedPlayback:
                 temporal pair absent or out of enum
                 (TemporalClassUnavailableError, non-conformant emit); a
                 selected table's `date_ref` value outside the declared
-                `date_dimension` range (DateRefOutOfRange); a statement
-                that failed (RunDatabaseError). The ask is atomic: any of
-                these refuses every selected table.
+                `date_dimension` range (DateRefOutOfRange); what the rows of
+                a selected query table show, or of one it reads or links to
+                (QueryTableRefused); a statement that failed
+                (RunDatabaseError). The ask is atomic: any of these refuses
+                every selected table.
         """
         if start_sim_time < 0 or end_sim_time < start_sim_time:
             raise PlaybackError(
@@ -417,8 +423,9 @@ class ShapedPlayback:
         ask (`Warehouse.state`): with `date_dimension`, the declared tables are
         checked against the declared range before any relation materializes (a
         violation refuses the whole ask atomically); the calendar and the
-        supplements follow them, 'snapshot', identical at every T. A selection
-        of only those opens no truncated tape and emits no notice.
+        supplements follow them, 'snapshot', identical at every T, then the query
+        tables, each its query over the whole tables at T. A selection of only the
+        calendar and supplements opens no truncated tape and emits no notice.
 
         Args:
             at_sim_time: The inclusive position T (ns); >= 0.
@@ -444,9 +451,11 @@ class ShapedPlayback:
                 (source); a consulted column's temporal pair absent or out
                 of enum (TemporalClassUnavailableError, non-conformant
                 emit); a selected table's `date_ref` value outside the
-                declared `date_dimension` range (DateRefOutOfRange); a
-                statement that failed (RunDatabaseError). The ask is
-                atomic: any of these refuses every selected table.
+                declared `date_dimension` range (DateRefOutOfRange); what
+                the rows of a selected query table show, or of one it reads
+                or links to (QueryTableRefused); a statement that failed
+                (RunDatabaseError). The ask is atomic: any of these refuses
+                every selected table.
         """
         if at_sim_time < 0:
             raise PlaybackError(_STATE_TIME_INVALID_MSG.format(at_sim_time=at_sim_time))
@@ -495,7 +504,8 @@ def open_shaped_playback(
     last_mutation_sim_time by the mode's reserved output-name check (the
     presentation-name posture). After open, the only ask-time refusals are
     the data guards (WindowKeyDuplicate on an unmarked bundle,
-    ElectedKeyDuplicate, a source business rule), each as `PlaybackRefused`,
+    ElectedKeyDuplicate, a source business rule, what a query table's rows
+    show), each as `PlaybackRefused`,
     and the selection gates (`PlaybackError`). The shape is the config's mode + mode
     section + shared exporter features; the config's rebase block is not
     read (the caller resolves the anchor) and its incremental block is not
@@ -517,7 +527,9 @@ def open_shaped_playback(
     the reserved-name rule, the TIMESTAMPTZ anchor rule, and the before-any-write
     cell probe), each a pure function of the declaration, the resolved rows, and
     the anchor, so open still reads no base-table data and no supplement ask ever
-    refuses for a reason the compile itself doesn't name. The head keeps both.
+    refuses for a reason the compile itself doesn't name. The head keeps both. Last
+    come the query tables: DuckDB describes what each reads, and each query over
+    empty tables of those types, and runs none of it.
 
     Args:
         emit: An open emit (version-gated by open_emit).
@@ -541,8 +553,9 @@ def open_shaped_playback(
         PlaybackError: A seam-level open gate fails (source shape with
             anchor=None).
         ExportError: The mode's own config validation fails, the
-            single-branch guard trips, or a supplement name collides with
-            a reserved bookkeeping table name (all passed through
+            single-branch guard trips, a supplement's or query table's name
+            collides with a reserved bookkeeping table name, or a query table's
+            columns show a mistake (QueryTableRefused) (all passed through
             unchanged).
         SupplementFileMissing / SupplementFileInvalid /
             SupplementHeaderMismatch: per load_supplements.

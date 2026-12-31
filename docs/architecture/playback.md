@@ -563,8 +563,8 @@ table cannot be windowed: `tables()` carries the complete windowability surface
 (the delivery class), and no `window()` ask raises a rule the one-shot export
 of the same config would not. The only ask-time refusals are a dimensional shape's
 data guards on an unmarked bundle (`WindowKeyDuplicate` over an `upsert` table's
-end-horizon relation, `ElectedKeyDuplicate` on a guarded fk edge or a reached dim)
-and the selection gates below. On a bundle `corrupt` marked, neither guard refuses:
+end-horizon relation, `ElectedKeyDuplicate` on a guarded fk edge or a reached dim),
+what the rows of a query table show, and the selection gates below. On a bundle `corrupt` marked, neither guard refuses:
 a window whose end-horizon state repeats an `upsert` table's key delivers that table
 as a `snapshot` with one `window-key-duplicate` notice, and a broken elected key
 draws the `elected-key-duplicate` notice and answers
@@ -610,6 +610,22 @@ them (§ Shaped state, Realization: staged relations). A violation refuses the a
 (`PlaybackRefused`, chained from `DateRefOutOfRange`) — the one way a
 `date_ref`-bearing ask refuses after open.
 
+**Query tables.** With `query_tables` declared, a dimensional shape's table set ends
+in them ([`pending/query-tables.md`](pending/query-tables.md)), after the supplements,
+in the config's order. At every position a query table is its query over the other
+tables as they stand there, whole.
+
+| Question | Answer |
+|---|---|
+| Delivery | `snapshot` always. `window(T1, T2)` gives the table of `state(T2 − 1)`, whole, whatever part of its inputs the window delivers |
+| What open refuses | A bookkeeping name, and all that the columns show: a column that does not exist, a result column without a usable name, a `key`, `descriptions` or `references` entry that points nowhere. DuckDB describes each input's compiled query and then the author's over empty tables of those types (`Warehouse.delivery_classes`). It runs none of them, and reads no emit data |
+| What an ask refuses | What the rows show: a value the query fails on, a repeated key, a link without a row (`PlaybackRefused`, chained from `QueryTableRefused`). It can hold at one position and not at another; the head answers the next ask as if this one had not been |
+| An ask for a query table alone | What it reads or links to is built and not delivered. The rules of delivering such a table do not apply to it: a repeated `upsert` key, a `date_ref` value outside the calendar. Its plan notices are given, for they speak of values in the answer |
+| A query that reads only the calendar, supplements or nothing | No horizon opened, no notice |
+| A `HUGEINT`, such as DuckDB's sum of whole numbers | Text, its field naming the type, as every type Arrow cannot carry; cast in the query, it is a number |
+
+Examples: [`tests/playback/test_shaped_query_tables.py`](../../tests/playback/test_shaped_query_tables.py).
+
 **Table selection.** `tables` is any non-empty collection of the names
 `tables()` reports (a singleton included), or `None` for the whole shape. Set
 semantics: a repeated name selects its table once; the answer is the selected
@@ -639,8 +655,9 @@ sibling in that ask is delivered. Isolation is the caller's, by asking
 separately: two tables asked together share one fate; asked in two calls, a
 key duplicate on one refuses that one alone (an unmarked bundle; a marked one
 answers with notices, above). An unselected table's own gates
-never affect a selected table. The one way an unselected table's name appears
-in a selected ask's refusal is the dim-side leg guard: a selected table's fk
+never affect a selected table. A selected query table is refused with every query
+table it reads or links to, under that one's name. Otherwise the one way an unselected
+table's name appears in a selected ask's refusal is the dim-side leg guard: a selected table's fk
 edge reaches a dim whose declared `key` projects the edge's resolved surface
 and whose population surface fails uniqueness; the ask refuses with the
 engine's label (`"<dim> (dim-side leg)"`). That is the selected edge's guard —
@@ -665,10 +682,11 @@ an ask is therefore a per-ask floor (one horizon opened per delta-free or
 source ask, two per delta-bearing dimensional one; for a source shape one
 whole-config plan build) plus a per-selected-table marginal, never a
 sibling's.
-A selection naming no dimensional table — supplements and the calendar only — opens no horizon,
-runs no dimensional compile, and emits no plan notices: the horizon economy at
-its floor. A mixed selection compiles the dimensional part as above and appends
-the selected supplements in declaration order.
+A selection of supplements and the calendar only, or of query tables that read nothing
+else, opens no horizon, runs no dimensional compile, and emits no plan notices: the
+horizon economy at its floor. A mixed selection compiles the dimensional part as above,
+with the declared tables that its query tables read or link to, and appends the selected
+supplements, then the query tables, in declaration order.
 
 ### Shaped state (tier 2): the truncated tape
 
@@ -676,8 +694,9 @@ the selected supplements in declaration order.
 realized literally, not per class: the mode's full-export compile runs over the
 **truncated tape**, the derivations-owned presentation of the emit sliced at T
 (see [`derivations.md`](derivations.md) § The truncated-tape surface).
-Delivery is `snapshot` on every table, a dimensional shape's supplement and
-calendar tables included — identical at every `T`. Because the compile is the shipped
+Delivery is `snapshot` on every table; a dimensional shape's supplement and
+calendar tables are identical at every `T`, and a query table is the query over the
+answer's position. Because the compile is the shipped
 full-export compile, as-of-T correctness is by construction — no per-class
 rules: type-1 dims read as-of-T values, SCD-2's `LEAD` over truncated `history`
 yields change points ≤ T, records-grain facts reconstruct as of T, source's
@@ -1038,8 +1057,8 @@ accessor naming an atom outside the head's selection, each a `PlaybackError`.
 Enforced in [`selection.py`](../../src/fabulexa_forge/playback/selection.py),
 [`head.py`](../../src/fabulexa_forge/playback/head.py) and
 [`shaped.py`](../../src/fabulexa_forge/playback/shaped.py). Tier-2 additionally
-runs the mode's own full config validation at open (passed through as
-`ExportError`), the supplement resolver's rules at open (passed through as
+runs the mode's own full config validation at open, a query table's columns
+included (passed through as `ExportError`), the supplement resolver's rules at open (passed through as
 `ConfigError`), the source-shape anchor requirement at open, and the three
 table-selection gates on every `window` / `state` ask — a bare `str`, an empty
 collection, an undeclared name (§ Shaped window). Every static rule of the
@@ -1305,6 +1324,7 @@ any id.
 | [`slice-only.md`](slice-only.md) | The `slice_only` policy the seam inherits at selection and at open |
 | [`supplements.md`](supplements.md) | The supplement tables a dimensional shape carries — in the table set and the selection domain, every gate at open |
 | [`date-dimension.md`](date-dimension.md) | The generated calendar a dimensional shape carries — in the table set and the selection domain; the per-ask range guard |
+| [`pending/query-tables.md`](pending/query-tables.md) | The tables an author's query makes of a dimensional shape's finished ones |
 | [`anchor.md`](anchor.md) | The `EffectiveAnchor` both tiers render wallclock through |
 | [`temporal-elections.md`](temporal-elections.md) | The election vocabulary tier 2 renders by reusing the modes' own compile and validation surfaces directly |
 | [`notices.md`](notices.md) | The mode-neutral notice channel both tiers deliver through; `column-absent-from-corrupted-bundle`, `elected-key-duplicate`, and tier 2's `reference-unrenderable` and `window-key-duplicate` |
