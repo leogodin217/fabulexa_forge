@@ -314,8 +314,8 @@ def check_date_refs_in_range(
         emit: The open emit whose session evaluates each relation.
         specs: The compiled specs of the invocation / window / ask.
         config: The validated `date_dimension` block.
-        read_by: Table -> a query table that reads all its rows, whatever part of
-            them is delivered; None for none.
+        read_by: Table -> a query table that reads all its rows and the calendar,
+            whatever part of them is delivered; None for none.
 
     Raises:
         DateRefOutOfRange: A non-NULL value lies outside `[from, to]`; names
@@ -368,7 +368,8 @@ def _raise_out_of_range(
         key: The offending date key.
         config: The validated `date_dimension` block, for the range in the
             message.
-        reader: The query table that reads all the table's rows, or None.
+        reader: The query table that reads all the table's rows and the calendar, or
+            None.
 
     Raises:
         DateRefOutOfRange: Always.
@@ -376,8 +377,8 @@ def _raise_out_of_range(
     why = (
         ""
         if reader is None
-        else f"; query table '{reader}' reads all its rows, so the range has to cover"
-        " them"
+        else f"; query table '{reader}' reads all its rows and the calendar, so the"
+        " range has to cover them"
     )
     raise DateRefOutOfRange(
         f"table '{table_name}' column '{column}': date key {key} lies"

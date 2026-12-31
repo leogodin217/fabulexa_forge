@@ -607,7 +607,7 @@ selection gates and `WindowKeyDuplicate` and before any table of the ask is
 materialized: each part of a `date_ref`-bearing table is staged once as a single-read
 relation, the guard aggregates the staged rows, and the ask's materialization reads
 them (§ Shaped state, Realization: staged relations). A table that a selected query
-table reads is guarded whole instead, selected or not. A violation refuses the ask
+table reads beside the calendar is guarded whole instead, selected or not. A violation refuses the ask
 (`PlaybackRefused`, chained from `DateRefOutOfRange`) — the one way a
 `date_ref`-bearing ask refuses after open.
 
@@ -621,7 +621,7 @@ tables as they stand there, whole.
 | Delivery | `snapshot` always. `window(T1, T2)` gives the table of `state(T2 − 1)`, whole, whatever part of its inputs the window delivers |
 | What open refuses | A bookkeeping name, and all that the columns show: a column that does not exist, a result column without a usable name, a `key`, `descriptions` or `references` entry that points nowhere. DuckDB describes each input's compiled query and then the author's over empty tables of those types (`Warehouse.delivery_classes`). It runs none of them, and reads no emit data |
 | What an ask refuses | What the rows show: a value the query fails on, a repeated key, a link without a row (`PlaybackRefused`, chained from `QueryTableRefused`). It can hold at one position and not at another; the head answers the next ask as if this one had not been |
-| An ask for a query table alone | What it reads or links to is built and not delivered. A repeated `upsert` key of such a table is no refusal, for that rule is about delivering by key. A `date_ref` value outside the calendar is one in a table that a query reads: a join to `dim_date` would drop the row without a word, so the ask is refused as the one for both tables is, in a window that delivers only later rows too. Its plan notices are given, for they speak of values in the answer |
+| An ask for a query table alone | What it reads or links to is built and not delivered. A repeated `upsert` key of such a table is no refusal, for that rule is about delivering by key. A `date_ref` value outside the calendar is one where the query reads `dim_date` as well, either of the two also by way of other query tables: a join would drop the row without a word, so the ask is refused as the one for both tables is, in a window that delivers only later rows too. A query that does not read the calendar loses nothing and is answered. Its plan notices are given, for they speak of values in the answer |
 | Two heads with different zones on one emit | An open emit has one zone, the last anchor pinned on it ([`reader.md`](reader.md) § The session-zone pin). Opening the second head changes what the first one's queries make of a zoned time, such as `…::DATE`. Open the bundle once for each zone |
 | A query that reads only the calendar, supplements or nothing | No horizon opened, no notice |
 | A `HUGEINT`, such as DuckDB's sum of whole numbers | Text, its field naming the type, as every type Arrow cannot carry; cast in the query, it is a number |

@@ -209,7 +209,7 @@ surface mid-dispatch after earlier tables were written.
 | A table declares no `date_ref` column | Not probed |
 | Windowed invocation | The guard runs per window over that window's compiled relations (the delta or the snapshot the window delivers), before the window's write |
 | Shaped playback ask | The guard runs over the ask's materialized tables before the ask returns; a violation raises `DateRefOutOfRange` from the ask |
-| A query table of the invocation reads the table | The guard runs over the whole table as it stands at the moment exported, whatever part of it the window or range delivers, and also where a playback ask does not select it: a join to `dim_date` would drop a row outside the range without a word. The message adds `query table '<name>' reads all its rows, so the range has to cover them`. A table that a query table only links to is guarded as it is delivered |
+| A query table of the invocation reads both the table and `dim_date`, either also by way of other query tables | The guard runs over the whole table as it stands at the moment exported, whatever part of it the window or range delivers, and also where a playback ask does not select it: a join would drop a row outside the range without a word. The message adds `query table '<name>' reads all its rows and the calendar, so the range has to cover them`. A table that no query reads beside the calendar, or that one only links to, is guarded as it is delivered |
 | `NULL` keys | Never a violation |
 
 The probe (`check_date_refs_in_range`) is one aggregate query per

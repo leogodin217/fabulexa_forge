@@ -165,6 +165,30 @@ def with_needed(
     return [query for query in queries if query.decl.name in needed]
 
 
+def read_beside(queries: "Sequence[QueryTable]", table: str) -> dict[str, str]:
+    """What is read by a query that reads `table` as well, each of the two directly or
+    by way of other query tables: there a join of the two may lose rows.
+
+    Args:
+        queries: The query tables to make, each after those it reads.
+        table: An output name.
+
+    Returns:
+        Each such name, `table` and query tables among them -> the first query table
+        in `queries` that reads both.
+    """
+    behind: dict[str, set[str]] = {}
+    found: dict[str, str] = {}
+    for query in queries:
+        reads = query.text.reads
+        names = {*reads}.union(*(behind.get(name, ()) for name in reads))
+        behind[query.decl.name] = names
+        if table in names:
+            for name in names:
+                found.setdefault(name, query.decl.name)
+    return found
+
+
 def plan_query_tables(
     emit: "Emit",
     queries: "Sequence[QueryTable]",
