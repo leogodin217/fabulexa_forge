@@ -187,7 +187,17 @@ Two lines more, and **no check for either** (owner, 31 December: "Maybe wording 
 
 ## Step 6. What the review of the whole finds
 
-`/review-sprint` runs on the merged branch, with its two readers. All that it says is to be fixed before landing is this one step, by one fresh builder; a fresh reviewer looks at those fixes and at nothing else. What that one finds beyond something serious becomes a finding. It is the first time this rule is tried: note in the report what it cost and what it left.
+**The six points,** from the review at 915855c1 (two readers, 5 and 9 points; no wrong output, nothing for the owner). Texts, one message and one line of code; no new refusal.
+1. **Ties in `arg_max`, `max_by`, `mode`:** with two equal values the answer depends on the order of rows, so a learner who runs the query again can get another one. `docs/recipes/README.md`, "What forge does not refuse", the row on ties, names them; `_POSITIONAL_AGGREGATES` in `query_text.py` says why they are not in the list.
+2. **`exporters/query_tables.py:738` takes the first horizon it finds** and does not say that there is only ever one. Say it there, or pass `None` if that is right by the store's own rule: with it the second reader's 253 tests passed.
+3. **`key: [Region, region]`** is refused with `must be distinct: ['region']`. Use the helpers of step 5 like the other checks, both names as written, with the reason (`config/models.py:2772`).
+4. **`docs/architecture/notices.md:63`:** the reason in `query-table-left-out` can also be forge's own text (an extension, a bad column name, a `key`).
+5. **The design, "No extensions":** true of the connections that read the bundle, run an author's query or cast to a named type; not of `compare` and four helpers, which keep DuckDB's defaults.
+6. **`exporters/dimensional/warehouse.py:187` and `:344`** find a table's columns in two ways that have to agree, or a playback opens and then fails. One sentence at each, naming the test that holds it.
+
+**Moves** nothing. **Tests:** `tests/config tests/test_query_text.py tests/exporters/test_query_tables.py tests/exporters/test_query_tables_corrupted.py tests/playback/test_shaped_query_tables.py tests/incremental tests/recipes tests/integration`; for point 2 all examples if code changes.
+
+**How:** `/review-sprint` runs on the merged branch, with its two readers. All that it says is to be fixed before landing is this one step, by one fresh builder; a fresh reviewer looks at those fixes and at nothing else. What that one finds beyond something serious becomes a finding. It is the first time this rule is tried: note in the report what it cost and what it left.
 
 **Then, on that commit, and this is the end:**
 - `make check` on the second PC, green, with 1.3.2.
