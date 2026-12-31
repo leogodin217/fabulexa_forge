@@ -469,7 +469,9 @@ of all those rows, or the export stops: a join would drop the others without a w
 ### What is refused, and what to write instead
 
 Forge refuses a query that could answer differently another time, or that nobody could run on
-the published tables. The message names the table and says why, and no file is written.
+the published tables. The message names the table and says why, and no file is written. It
+catches the usual ways to get another answer another time, not every one: for the rest the
+author answers.
 
 | Refused | Because | Write instead |
 |---|---|---|
@@ -492,6 +494,7 @@ the published tables. The message names the table and says why, and no file is w
 
 | Allowed | But | Better |
 |---|---|---|
+| `SELECT patient_id, user AS entered_by FROM dim_patient` | the table has no column `user`, and SQL has a word `user` of its own: every row says `duckdb`. So do `current_user`, `session_user` and `current_role`. With the table in front, as in `patient.user`, a missing column is an error. After `GROUP BY` in a `PIVOT`, `current_date` becomes today's date in the same way, and no table can stand in front of it: give the column another name in a subquery first, `PIVOT (SELECT status, stay.current_date AS day FROM fact_status_stay AS stay) …` | `SELECT patient_id, patient.full_name AS entered_by FROM dim_patient AS patient` |
 | `SELECT status, count(*) AS stays FROM fact_status_stay GROUP BY status ORDER BY stays DESC LIMIT 2` | two statuses tie for second place. Forge does not look for ties; somebody who runs the query may get the other one | `SELECT status, count(*) AS stays FROM fact_status_stay GROUP BY status ORDER BY stays DESC, status LIMIT 2` |
 | `avg(date_diff('second', started_at, ended_at) / 3600)` | the hours are `DOUBLE` values, and the last digits of their sum or average can differ when the query is run again | `round(avg(date_diff('second', started_at, ended_at) / 3600), 2)` |
 | `sum(date_diff('second', started_at, ended_at))` | whole numbers add up to a `HUGEINT`, which few tools know and playback hands out as text | `CAST(sum(date_diff('second', started_at, ended_at)) AS BIGINT)` |
