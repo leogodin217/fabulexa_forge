@@ -19,6 +19,7 @@
 | 10 | `CLAUDE.md`, the author documentation, the lists of features | 7, 11 | done | 5ee64329 |
 | 11 | A supplement's CSV file is read by the same rule | 3 | done | 882aefe8 |
 | 12 | The README says of a link only what is true of every link | 5 | done | 6ef812e2 |
+| 13 | The stored results of `test_clean_identity.py` | 9 | building | |
 
 **Side by side:** first 1, 3 and 4; then 2 and 5; then 6; then 7; then 8 followed by 9, with 10 beside them. No two that run together change the same source or test file. Of the documents, `dimensional.md` is changed by 2 and 3 and `incremental.md` by 2 and 4, in passages far apart. Each gets a worktree `~/projects/worktrees/warehouse-queries-step-<n>` and `uv sync`. Nothing is generated again after a merge.
 
@@ -373,6 +374,17 @@ These hold today; look for the test of each and add the one that is missing.
 
 **Moves** nothing. **Files:** `exporters/companion/reading_guide.py`, `readme.py` if needed, `tests/exporters/companion/`, `docs/architecture/companion-artifacts.md` (310-312).
 **Tests:** those of step 5.
+
+## Step 13. The stored results of `test_clean_identity.py`
+
+**Afterwards** the whole suite is green, and it is known what moved in the stored results and why. The suite at d5c75493: 16,257 passed, 2 failed, `test_every_case_matches_its_golden[spanning]` and `[spanning-rejoin]`. In both the cases `drip-*` and `export-*` differ, in all three modes.
+
+**How**
+- First the cause, without touching the stored results: write each differing case with `main` and with this branch and compare them file by file. Predicted are the line `"query_tables": null` in the config that a manifest embeds, a drip's fingerprint, and `""` for an empty text in a CSV; no more than that. Say for each case which of them it is.
+- Anything else that moves is a defect: stop and report it.
+- Only then the stored results are made anew, by the way the test itself provides. If one of the predicted causes hides others behind a digest, show that nothing else moved, by comparing with that cause taken out.
+
+**Tests:** `tests/integration` on the second PC.
 
 ---
 
