@@ -17,6 +17,7 @@ from _support.typed_rows import (
     typed_texts,
 )
 
+from fabulexa_forge._sql import cast_predicate_element
 from fabulexa_forge.reader import open_emit
 from fabulexa_forge.reader.carriage import (
     DUCKDB_TYPE_KEY,
@@ -151,6 +152,24 @@ def test_lost_type_holding_a_union_is_refused(sql_type: str) -> None:
 def test_string_that_names_no_type_is_refused(sql_type: str) -> None:
     with pytest.raises(SidecarStructureError, match="is not a DuckDB type name"):
         survives_arrow(sql_type)
+
+
+def test_a_type_of_an_extension_is_refused_on_every_machine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DuckDB is asked with a file of the extension's name in the home folder, over
+    which it would stumble if it tried to load it; also where a config's text is cast to
+    a column's type. Would catch: a sidecar's type that passes where somebody has installed `inet`."""
+    platform = duckdb.sql("PRAGMA platform").fetchall()[0][0]
+    folder = tmp_path / ".duckdb/extensions" / f"v{duckdb.__version__}" / platform
+    folder.mkdir(parents=True)
+    (folder / "inet.duckdb_extension").write_text("a stand-in")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    with pytest.raises(SidecarStructureError, match='"INET" is not in the catalog'):
+        survives_arrow("INET")
+    with pytest.raises(ValueError, match="does not cast to INET") as caught:
+        cast_predicate_element("10.0.0.1", "INET", "UTC")
+    assert '"INET" is not in the catalog' in str(caught.value.__cause__)
 
 
 def test_each_type_is_asked_once() -> None:

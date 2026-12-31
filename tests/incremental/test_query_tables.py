@@ -242,6 +242,27 @@ def test_a_portion_and_a_range_need_no_second_moment_held(
     assert _tables(february, _names()) == by_hand[60 * DAY]
 
 
+def test_portions_are_written_while_a_notebook_holds_the_warehouse_open(
+    shop: Path, by_hand: dict[int, dict[str, Rows]], tmp_path: Path
+) -> None:
+    """Under DuckDB's defaults, which are not forge's: it lets a query load extensions.
+    Would catch: a setting of forge's that keeps the file from being opened twice."""
+    config, out = shop_config(_QUERIES), _out(tmp_path, "duckdb")
+    assert _next(shop, config, out, "duckdb") is not None
+    setting = (
+        "SELECT current_setting('threads'), current_setting('search_path'),"
+        " current_setting('autoload_known_extensions')"
+    )
+    with duckdb.connect(str(out)) as notebook:
+        before = notebook.execute(setting).fetchall()
+        for end in _MONTH_ENDS[1:]:
+            assert _next(shop, config, out, "duckdb") is not None
+            for name, rows in by_hand[end].items():
+                seen = notebook.execute(f"FROM {name} ORDER BY ALL").fetchall()
+                assert seen == rows
+        assert notebook.execute(setting).fetchall() == before
+
+
 def test_the_shops_queries_lose_rows_on_the_way(
     by_hand: dict[int, dict[str, Rows]],
 ) -> None:

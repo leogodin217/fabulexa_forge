@@ -18,6 +18,16 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.config.models import BoolTexts, PredicateValue
 
+NO_EXTENSIONS: Final[dict[str, str | int | bool]] = {
+    "autoinstall_known_extensions": False,
+    "autoload_known_extensions": False,
+}
+"""The `duckdb.connect` settings of every connection that reads the bundle, runs an
+author's query or casts to a type that a sidecar or a config names. DuckDB's own default
+downloads and loads an extension as soon as a statement names something of it: the
+result would depend on the machine's home folder and its internet connection. What
+DuckDB's Python package has built in (JSON, time zones) is no such extension."""
+
 
 def quote_identifier(name: str) -> str:
     """Wrap a SQL identifier in double quotes, doubling any internal quotes.
@@ -559,7 +569,7 @@ def _duckdb_cast_text(element: str, sql_type: str, zone: str) -> str:
     import duckdb
 
     literal = render_typed_literal(element, sql_type)
-    with duckdb.connect(":memory:") as conn:
+    with duckdb.connect(":memory:", config=NO_EXTENSIONS) as conn:
         conn.execute(f"SET TimeZone = {sql_literal(zone)}")
         try:
             row = conn.execute(f"SELECT CAST({literal} AS VARCHAR)").fetchone()

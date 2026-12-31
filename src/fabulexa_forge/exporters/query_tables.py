@@ -97,7 +97,7 @@ _EXTENSION_RE = re.compile(
     r" but it exists in the (\w+) extension"
 )
 """How DuckDB's message begins for a type or function of an extension. It goes on to
-advise its installation, which forge does not allow (`reader.emit._NO_EXTENSIONS`)."""
+advise its installation, which forge does not allow (`_sql.NO_EXTENSIONS`)."""
 
 _QUOTED_LINE_RE = re.compile(r"^LINE (\d+): (.*\n)( *\^)", re.MULTILINE)
 """The line DuckDB quotes at the end of a message, and the mark under it."""

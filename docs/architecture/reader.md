@@ -829,7 +829,8 @@ batched surface opens runs under them. Two more settings are fixed: DuckDB neith
 loads an extension by itself (`autoinstall_known_extensions`, `autoload_known_extensions`),
 which it does by default as soon as a statement names something of one. A result would then
 depend on the machine's home folder and its internet connection; as it is, such a statement
-fails. JSON and time zones are built into DuckDB's Python package and work.
+fails. The same holds where forge asks DuckDB about a type that a sidecar or a config names.
+JSON and time zones are built into DuckDB's Python package and work.
 
 | Setting | Environment variable | Default | Refused at open |
 |---|---|---|---|

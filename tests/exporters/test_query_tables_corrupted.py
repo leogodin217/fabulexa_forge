@@ -423,11 +423,15 @@ def test_a_query_that_needs_an_extension_is_left_out(
     drifted: Path, tmp_path: Path
 ) -> None:
     """Like every mistake that the columns show, in one line without DuckDB's advice
-    to install it."""
+    to install it, and so is a query that reads it."""
     query = "SELECT customer_id, customer_name::INET AS x FROM dim_customer"
     customer = _declared()[0]
     config = shop_config(
-        [_query("q", "customer_id", query)], dimensional={"tables": [customer]}
+        [
+            _query("q", "customer_id", query),
+            _query("on_top", "customer_id", "SELECT customer_id FROM q"),
+        ],
+        dimensional={"tables": [customer]},
     )
     report, told = _full(drifted, config, tmp_path / "out")
     assert _names(report) == ["dim_customer", "dim_date"]
@@ -436,7 +440,12 @@ def test_a_query_that_needs_an_extension_is_left_out(
             QUERY_TABLE_LEFT_OUT,
             "query table 'q': the type INET belongs to DuckDB's extension 'inet', and a"
             f" query can use only what DuckDB has built in; keep the value as text{_LEFT_OUT}",
-        )
+        ),
+        (
+            QUERY_TABLE_LEFT_OUT,
+            "query table 'on_top': it reads 'q', which this export does not have"
+            f"{_LEFT_OUT}",
+        ),
     ]
 
 
