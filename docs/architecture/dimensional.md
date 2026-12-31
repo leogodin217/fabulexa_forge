@@ -117,9 +117,10 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
   table's own query runs once. A table in several parts is stored part by part, since
   a window's changes are ordered within each, and handed out as one SELECT over the
   parts in order. The key of a table that is only wanted whole may repeat, for that is a
-  rule of delivering by key. A table that a query reads is held to the calendar whole,
-  delivered or not, once for all that is made of it: a join to `dim_date` would drop a
-  row outside the range without a word. Without a query table nothing more is stored.
+  rule of delivering by key. A table that a query reads beside `dim_date`
+  (`read_beside`, by way of other query tables too) is held to the calendar whole,
+  delivered or not, once for all that is made of it: a join would drop a row outside the
+  range without a word. Any other is held to it as it is delivered. Without a query table nothing more is stored.
 - **Reader-first; authors no base-table SQL.** Every table and column fact flows from
   the `Sidecar`; the engine hard-codes no column list and opens `run.duckdb` only
   through `Emit`. The engine **names no base table in SQL it authors** — it composes

@@ -309,12 +309,63 @@ def test_what_a_query_reads_lies_in_the_calendar(
             assert str(refused.value) == (
                 "table 'fact_order' column 'date_key': date key 20240106 lies outside"
                 " date_dimension 2024-02-01..2024-12-31; query table 'j' reads all its"
-                " rows, so the range has to cover them"
+                " rows and the calendar, so the range has to cover them"
             )
             assert len(probed) == 1
     (later,) = head.window(31 * DAY, TAPE_END + 1, ["fact_order"])
     assert later.table.num_rows == 2
     assert head.state(TAPE_END, ["fact_session"])[0].table.num_rows == 4
+
+
+def test_only_a_query_that_meets_the_calendar_needs_it_to_reach(emit: Emit) -> None:
+    """`spent` reads the orders before the calendar and loses none. A query that joins
+    what was made of them to the calendar does, and so does one that joins them to what
+    was made of the calendar: neither names both."""
+
+    def query(name: str, key: str, text: str) -> dict[str, object]:
+        return {"name": name, "key": [key], "query": text}
+
+    config = shop_config(
+        [
+            query(
+                "later",
+                "day",
+                "SELECT min(date) AS day FROM opened JOIN dim_date USING (date_key)",
+            ),
+            query("opened", "date_key", "SELECT DISTINCT date_key FROM fact_order"),
+            query(
+                "of_month",
+                "order_id",
+                "SELECT order_id, month FROM fact_order"
+                " JOIN day_month USING (date_key)",
+            ),
+            query("day_month", "date_key", "SELECT date_key, month FROM dim_date"),
+            query(
+                "spent",
+                "cents",
+                "SELECT CAST(sum(cents) AS BIGINT) AS cents FROM fact_order",
+            ),
+        ],
+        date_dimension={"from": "2024-02-01", "to": "2024-12-31"},
+    )
+    head = _head(emit, config)
+    february = (31 * DAY, 60 * DAY)
+    for name, first in (("spent", 4200), ("opened", 20240106), ("day_month", 20240201)):
+        for (table,) in (head.state(TAPE_END, [name]), head.window(*february, [name])):
+            assert table.table.column(0)[0].as_py() == first
+    both = head.window(*february, ["fact_order", "spent", "opened"])
+    assert {table.name: table.table.num_rows for table in both} == {
+        "fact_order": 2,
+        "opened": 4,
+        "spent": 1,
+    }
+    for name in ("later", "of_month"):
+        for ask in (
+            lambda name=name: head.state(TAPE_END, [name]),
+            lambda name=name: head.window(*february, [name, "spent"]),
+        ):
+            with pytest.raises(PlaybackRefused, match=f"20240106 .* '{name}' reads"):
+                ask()
 
 
 def test_two_heads_on_one_emit_share_the_zone_of_the_last(emit: Emit) -> None:

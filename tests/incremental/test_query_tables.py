@@ -346,7 +346,8 @@ def test_a_range_is_refused_whose_query_would_lose_rows_to_the_calendar(
 ) -> None:
     """The calendar covers every order of February, and the query reads January's two
     as well: the join would leave them out without a word. Without the query the range
-    is written, and so it is where the query only links to the orders."""
+    is written; so it is where the query only links to the orders, and where it reads
+    them all and not the calendar, for then it loses none."""
     calendar = {"from": "2024-02-01", "to": "2024-12-31"}
     february = ("2024-02-01", "2024-03-01")
     config = shop_config([_ORDER_DAY], date_dimension=calendar)
@@ -355,7 +356,7 @@ def test_a_range_is_refused_whose_query_would_lose_rows_to_the_calendar(
     assert str(refused.value) == (
         "table 'fact_order' column 'date_key': date key 20240106 lies outside"
         " date_dimension 2024-02-01..2024-12-31; query table 'order_day' reads all its"
-        " rows, so the range has to cover them"
+        " rows and the calendar, so the range has to cover them"
     )
     assert list(tmp_path.iterdir()) == []
 
@@ -365,11 +366,19 @@ def test_a_range_is_refused_whose_query_would_lose_rows_to_the_calendar(
         "query": "SELECT 'o001' AS order_id FROM fact_return",
         "references": {"order_id": "fact_order.order_id"},
     }
-    for queries in ([], [returned]):
+    spent = {
+        "name": "spent",
+        "key": ["customer_id"],
+        "query": "SELECT customer_id, CAST(sum(cents) AS BIGINT) AS cents"
+        " FROM fact_order GROUP BY customer_id",
+    }
+    for queries in ([], [returned], [returned, spent]):
         out = _out(tmp_path, fmt, f"with_{len(queries)}")
         config = shop_config(queries, date_dimension=calendar)
         _range(shop, config, out, fmt, *february)
         assert len(_tables(out, ["fact_order"])["fact_order"]) == 2
+    totals = [("c001", 1500), ("c002", 2000), ("c003", 700)]
+    assert _tables(out, ["spent"]) == {"spent": totals}
 
 
 def test_a_portion_whose_query_would_lose_rows_is_not_written(

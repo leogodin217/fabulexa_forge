@@ -18,6 +18,7 @@ from functools import cached_property, partial
 from typing import TYPE_CHECKING, Literal
 
 from fabulexa_forge.exporters.date_dimension import (
+    DATE_DIMENSION_TABLE_NAME,
     check_date_refs_in_range,
     compile_date_dimension_spec,
     stage_guarded_specs,
@@ -36,6 +37,7 @@ from fabulexa_forge.exporters.dimensional.windowing import window_delivery_class
 from fabulexa_forge.exporters.query_tables import (
     compile_query_tables,
     plan_query_tables,
+    read_beside,
     read_query_tables,
     with_needed,
 )
@@ -326,11 +328,6 @@ class Warehouse:
         ]
         queries = with_needed(self._queries, selected)
         whole = WholeTables(frozenset().union(*(query.needs for query in queries)))
-        read_by = {
-            name: query.decl.name
-            for query in reversed(queries)
-            for name in query.text.reads
-        }
         specs = self._assemble(
             compile_declared,
             tables,
@@ -339,7 +336,7 @@ class Warehouse:
             if check_names is None
             else lambda names: check_names([*names, *selected]),
             whole,
-            read_by,
+            read_beside(queries, DATE_DIMENSION_TABLE_NAME),
         )
         made = compile_query_tables(self._emit, queries, whole.specs, static_write_mode)
         return [*specs, *(made[name] for name in selected)]
@@ -371,8 +368,9 @@ class Warehouse:
                 show is refused before a fact is built.
             whole: The tables wanted whole at the moment, selected or not; filled
                 here. What only is wanted whole is not returned.
-            read_by: Each table that a query reads -> such a query table. Its rows
-                have to lie in the calendar, delivered or not.
+            read_by: Each table that a query reads beside the calendar -> such a
+                query table (`read_beside`). All its rows have to lie in the
+                calendar, delivered or not.
 
         Returns:
             One QuerySpec per selected table; with a calendar, every table the
@@ -416,10 +414,10 @@ class Warehouse:
         read_by: "Mapping[str, str]",
         calendar: "DateDimensionConfig",
     ) -> "list[QuerySpec]":
-        """The range guard over the delivered tables and those a query reads, each
-        once: a join to the calendar would drop a row outside it without a word. A
-        table that a query reads is guarded whole, in its stored rows, of which what
-        is delivered is all or a part; any other as it is delivered.
+        """The range guard over the delivered tables and those a query reads beside
+        the calendar, each once: a join of the two would drop a row outside the range
+        without a word. Such a table is guarded whole, in its stored rows, of which
+        what is delivered is all or a part; any other as it is delivered.
 
         Args:
             declared: The delivered declared tables.

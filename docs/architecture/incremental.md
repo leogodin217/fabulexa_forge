@@ -194,7 +194,7 @@ reading below — its source column's for the instant and parse shapes, its
 bound's for the bound shape — so a `date_ref` over a source that can change,
 or over the `valid_to` bound, makes its table `upsert`, never `append`. The range guard (`check_date_refs_in_range`)
 runs per window over that window's compiled relations — the delta or the
-snapshot the window delivers, or, of a table that a query table reads, the whole state
+snapshot the window delivers, or, of a table that a query reads beside `dim_date`, the whole state
 at the window's end — before the window's write, after the
 upsert-delivery check (`resolve_upsert_delivery`) and the overlay check.
 
