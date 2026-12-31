@@ -14,8 +14,8 @@
 | 5 | README and manifest can describe a query table | 1 | done | b155c9e0 |
 | 6 | The compile hands out whole tables beside what it delivers | 2 | done | d28c89b1 |
 | 7 | Query tables in an export: whole, in portions, as a range | 3, 4, 5, 6, 12 | done | 210bbbcb |
-| 8 | Query tables in playback | 7 | done | ef9060e2 |
-| 9 | Query tables on a corrupted bundle | 8 | open | |
+| 8 | Query tables in playback | 7 | done | 9f25bc53 |
+| 9 | Query tables on a corrupted bundle | 8 | building | |
 | 10 | `CLAUDE.md`, the author documentation, the lists of features | 7, 11 | done | 5ee64329 |
 | 11 | A supplement's CSV file is read by the same rule | 3 | done | 882aefe8 |
 | 12 | The README says of a link only what is true of every link | 5 | done | 6ef812e2 |
@@ -53,7 +53,7 @@ Found while building and reviewing.
 17. **A subquery silently renames a repeated result column** (`a`, `a_1`). Refused, as a column that is there twice. (Step 7)
 18. **A link between a date and a date with a time, or between two kinds of number, was compared as text** and refused though it holds. Compared as DuckDB's `=` does; other differing types as text, and the README says which. (Step 7) A time with a zone against a date or a time without one stays text: whether that link holds depends on the reader's zone. (Step 8, first)
 19. **`date_diff('hour', …)` counts hour marks crossed, not hours**, so the recipe and the advice added up untrue hours. Seconds first, then divided. (Step 10)
-20. **A query that joins the calendar lost the rows outside its range without a word**, where the guard saw only what is delivered. A table that a query reads is held to the calendar whole, in every kind of export and in playback; one that is only linked to as it is delivered. (Step 8)
+20. **A query that joins the calendar lost the rows outside its range without a word**, where the guard saw only what is delivered. A table that a query meets together with the calendar, directly or by way of another query table, is held to the calendar whole, in every kind of export and in playback; every other one as it is delivered. (Step 8)
 
 ## For every step
 
@@ -299,7 +299,7 @@ These hold today; look for the test of each and add the one that is missing.
 
 **Afterwards** the queries read the damaged tables, and an export fails only where it fails today. The design's "On a corrupted bundle".
 
-**From the steps before:** a date outside the calendar in a table that a query reads refuses on a corrupted bundle too, as in a delivered table today, also in a range that does not deliver the row. The author page (`docs/recipes/README.md`, "On a corrupted bundle"), `CLAUDE.md` Principle 4, `docs/CAPABILITIES.md` and `docs/architecture/README.md` say already what this step will do: hold each sentence against what comes out. A table that the bundle lost has no entry in `WholeTables.specs`; a query that reads one ends in a `KeyError` today (read by step 7, not run).
+**From the steps before:** a date outside the calendar in a table that a query meets together with the calendar refuses on a corrupted bundle too, as in a delivered table today, also in a range that does not deliver the row. The author page (`docs/recipes/README.md`, "On a corrupted bundle"), `CLAUDE.md` Principle 4, `docs/CAPABILITIES.md` and `docs/architecture/README.md` say already what this step will do: hold each sentence against what comes out. A table that the bundle lost has no entry in `WholeTables.specs`; a query that reads one ends in a `KeyError` today (read by step 7, not run).
 
 **New:** notices, with codes: a repeated key, a broken link, a table left out. Used by the CLI and by playback's caller.
 
