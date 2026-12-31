@@ -29,7 +29,9 @@ from typing_extensions import Self
 
 from fabulexa_forge._sql import (
     DurationUnit,
+    case_note,
     date_parse_denoted_type,
+    first_alike,
     is_recognized_sql_type,
     validate_date_parse_format,
 )
@@ -1342,21 +1344,18 @@ class TableDecl(StrictBaseModel):
 
     @model_validator(mode="after")
     def column_names_unique(self) -> Self:
-        """`columns` names no output column twice.
+        """`columns` names no output column twice, upper and lower case being
+        the same.
 
         Raises:
-            ValueError: A column name appears more than once within this table.
+            ValueError: Two columns of this table have one name.
         """
-        seen: set[str] = set()
-        duplicates: list[str] = []
-        for col in self.columns:
-            if col.name in seen:
-                duplicates.append(col.name)
-            seen.add(col.name)
-        if duplicates:
+        alike = first_alike(column.name for column in self.columns)
+        if alike is not None:
+            first, second = alike
             raise ValueError(
                 f"table '{self.name}': 'columns' contains duplicate column"
-                f" names: {duplicates}"
+                f" names: '{first}', '{second}'{case_note(first, second)}"
             )
         return self
 
@@ -2098,27 +2097,24 @@ class SourceConfig(StrictBaseModel):
     @model_validator(mode="after")
     def table_source_exclusive(self) -> Self:
         """Cross-declaration checks the per-declaration validators cannot
-        see: `tables[].name` is distinct across the declaration list. Every
-        other rule the design doc's `table_source_exclusive` docstring
-        describes — exactly one of `kind` / `membership`, non-empty distinct
-        collections, `rename` values distinct, `only`/`ignore` mutually
-        exclusive — is already enforced per-declaration by
-        `SourceTableDecl.table_shape` / `SourceEventSourceDecl.source_shape`;
+        see: `tables[].name` is distinct across the declaration list, upper
+        and lower case being the same. Every other rule the design doc's
+        `table_source_exclusive` docstring describes — exactly one of `kind` /
+        `membership`, non-empty distinct collections, `rename` values distinct,
+        `only`/`ignore` mutually exclusive — is already enforced per-declaration
+        by `SourceTableDecl.table_shape` / `SourceEventSourceDecl.source_shape`;
         "at most one events block" is structural (`events` is a single
         optional field, never a list).
 
         Raises:
-            ValueError: Two `tables` entries share the same `name`.
+            ValueError: Two `tables` entries have one name.
         """
-        seen: set[str] = set()
-        duplicates: list[str] = []
-        for decl in self.tables:
-            if decl.name in seen:
-                duplicates.append(decl.name)
-            seen.add(decl.name)
-        if duplicates:
+        alike = first_alike(decl.name for decl in self.tables)
+        if alike is not None:
+            first, second = alike
             raise ValueError(
-                f"source.tables contains duplicate table names: {duplicates}"
+                "source.tables contains duplicate table names:"
+                f" '{first}', '{second}'{case_note(first, second)}"
             )
         return self
 
@@ -2292,24 +2288,21 @@ class DimensionalConfig(StrictBaseModel):
 
     @model_validator(mode="after")
     def table_names_unique(self) -> Self:
-        """`tables` names no output table twice.
+        """`tables` names no output table twice, upper and lower case being the
+        same.
 
-        Two TableDecl entries sharing a name would silently collapse to one
-        output downstream (query specs are keyed on table name), so a
-        duplicate is a load-time error (Principle #7).
+        A DuckDB target holds one table of a name, and so does a folder of CSV
+        files where the file system does not tell upper from lower case.
 
         Raises:
-            ValueError: A table name appears more than once.
+            ValueError: Two tables have one name.
         """
-        seen: set[str] = set()
-        duplicates: list[str] = []
-        for table in self.tables:
-            if table.name in seen:
-                duplicates.append(table.name)
-            seen.add(table.name)
-        if duplicates:
+        alike = first_alike(table.name for table in self.tables)
+        if alike is not None:
+            first, second = alike
             raise ValueError(
-                f"dimensional.tables contains duplicate table names: {duplicates}"
+                "dimensional.tables contains duplicate table names:"
+                f" '{first}', '{second}'{case_note(first, second)}"
             )
         return self
 
@@ -2616,10 +2609,11 @@ class SupplementDecl(StrictBaseModel):
     @model_validator(mode="after")
     def supplement_columns_well_formed(self) -> Self:
         """`columns` is non-empty; every name is a SQL identifier; every type
-        text is non-blank.
+        text is non-blank; no name is there twice, upper and lower case being
+        the same.
 
         Raises:
-            ValueError: Any of the three fails.
+            ValueError: Any of the four fails.
         """
         if not self.columns:
             raise ValueError(f"supplement '{self.name}': 'columns' must not be empty")
@@ -2629,6 +2623,13 @@ class SupplementDecl(StrictBaseModel):
                 raise ValueError(
                     f"supplement '{self.name}': column '{col_name}' has a blank type"
                 )
+        alike = first_alike(self.columns)
+        if alike is not None:
+            first, second = alike
+            raise ValueError(
+                f"supplement '{self.name}': 'columns' contains duplicate column"
+                f" names: '{first}', '{second}'{case_note(first, second)}"
+            )
         return self
 
     @model_validator(mode="after")
@@ -3005,10 +3006,9 @@ class ExportConfig(StrictBaseModel):
 
     @model_validator(mode="after")
     def supplements_names_unique(self) -> Self:
-        """A present `supplements` list is non-empty; no two supplements
-        share a `name`; no supplement `name` equals a declared dimensional
-        table's `name` (message: "supplement '{name}' collides with declared
-        table '{name}'").
+        """A present `supplements` list is non-empty, and no supplement has the
+        name of another or of a declared dimensional table, upper and lower case
+        being the same.
 
         Raises:
             ValueError: Empty list, duplicate name, or collision.
@@ -3017,22 +3017,22 @@ class ExportConfig(StrictBaseModel):
             return self
         if not self.supplements:
             raise ValueError("supplements must not be empty (omit the field instead)")
-        seen: set[str] = set()
-        for decl in self.supplements:
-            if decl.name in seen:
-                raise ValueError(f"supplements contains duplicate name '{decl.name}'")
-            seen.add(decl.name)
-        table_names = (
-            {table.name for table in self.dimensional.tables}
-            if self.dimensional is not None
-            else set()
-        )
-        for decl in self.supplements:
-            if decl.name in table_names:
-                raise ValueError(
-                    f"supplement '{decl.name}' collides with declared table"
-                    f" '{decl.name}'"
-                )
+        names = [decl.name for decl in self.supplements]
+        alike = first_alike(names)
+        if alike is not None:
+            first, second = alike
+            raise ValueError(
+                "supplements contains duplicate names:"
+                f" '{first}', '{second}'{case_note(first, second)}"
+            )
+        tables = self.dimensional.tables if self.dimensional is not None else []
+        alike = first_alike([*(table.name for table in tables), *names])
+        if alike is not None:
+            table_name, name = alike
+            raise ValueError(
+                f"supplement '{name}' collides with declared table"
+                f" '{table_name}'{case_note(table_name, name)}"
+            )
         return self
 
     @model_validator(mode="after")
@@ -3070,9 +3070,10 @@ class ExportConfig(StrictBaseModel):
     @model_validator(mode="after")
     def dim_date_name_reserved(self) -> Self:
         """With `date_dimension` present, no declared dimensional table and
-        no supplement is named `dim_date` — the generated calendar's
-        published name (the literal is spelled here; config.models does not
-        import exporters). Without the block the name is the author's to use.
+        no supplement is named `dim_date`, in any upper or lower case — the
+        generated calendar's published name (the literal is spelled here;
+        config.models does not import exporters). Without the block the name is
+        the author's to use.
 
         Raises:
             ValueError: A declared table or supplement is named `dim_date`
@@ -3080,20 +3081,19 @@ class ExportConfig(StrictBaseModel):
         """
         if self.date_dimension is None:
             return self
-        if self.dimensional is not None:
-            for table in self.dimensional.tables:
-                if table.name == "dim_date":
-                    raise ValueError(
-                        "table 'dim_date' collides with the generated"
-                        " calendar's reserved name (date_dimension is present)"
-                    )
-        if self.supplements is not None:
-            for decl in self.supplements:
-                if decl.name == "dim_date":
-                    raise ValueError(
-                        "supplement 'dim_date' collides with the generated"
-                        " calendar's reserved name (date_dimension is present)"
-                    )
+        tables = self.dimensional.tables if self.dimensional is not None else []
+        for label, names in (
+            ("table", [table.name for table in tables]),
+            ("supplement", [decl.name for decl in self.supplements or []]),
+        ):
+            alike = first_alike(["dim_date", *names])
+            if alike is not None:
+                calendar, name = alike
+                raise ValueError(
+                    f"{label} '{name}' collides with the generated calendar's"
+                    f" reserved name '{calendar}' (date_dimension is present)"
+                    f"{case_note(calendar, name)}"
+                )
         return self
 
     def _tables_before_queries(self) -> dict[str, str]:
@@ -3128,8 +3128,7 @@ class ExportConfig(StrictBaseModel):
     @model_validator(mode="after")
     def query_tables_names_unique(self) -> Self:
         """A present `query_tables` list is non-empty, and none has the name of
-        another table of the export. A query reads names as DuckDB does, so two
-        that differ only in upper and lower case are the same name.
+        another table of the export, upper and lower case being the same.
 
         Raises:
             ValueError: Empty list, or a name that is taken.
@@ -3138,14 +3137,14 @@ class ExportConfig(StrictBaseModel):
             return self
         if not self.query_tables:
             raise ValueError("query_tables must not be empty (omit the field instead)")
-        taken = {
-            name.lower(): owner for name, owner in self._tables_before_queries().items()
-        }
-        for decl in self.query_tables:
-            owner = taken.get(decl.name.lower())
-            if owner is not None:
-                raise ValueError(f"query table '{decl.name}' collides with {owner}")
-            taken[decl.name.lower()] = f"query table '{decl.name}'"
+        others = self._tables_before_queries()
+        alike = first_alike([*others, *(decl.name for decl in self.query_tables)])
+        if alike is not None:
+            first, name = alike
+            owner = others.get(first, f"query table '{first}'")
+            raise ValueError(
+                f"query table '{name}' collides with {owner}{case_note(first, name)}"
+            )
         return self
 
     @model_validator(mode="after")

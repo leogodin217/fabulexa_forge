@@ -28,7 +28,10 @@ from functools import partial
 from typing import TYPE_CHECKING, Literal, NoReturn
 
 from fabulexa_forge._sql import (
+    case_note,
+    catalog_key,
     empty_relation_sql,
+    first_alike,
     is_numeric_type,
     quote_identifier,
 )
@@ -145,7 +148,7 @@ def read_query_tables(config: "ExportConfig") -> tuple[QueryTable, ...]:
     """
     declarations = {decl.name: decl for decl in config.query_tables or []}
     for name in declarations:
-        if is_reserved_table_name(name.lower()):
+        if is_reserved_table_name(name):
             raise ExportError(
                 f"query table '{name}' collides with a reserved bookkeeping table name"
             )
@@ -403,13 +406,10 @@ def _noticed(
 
 
 def _found(written: str, names: "Iterable[str]") -> str | None:
-    """`written` as `names` spell it: the same name, else the only one that differs
-    in upper and lower case alone, as DuckDB finds it; None if there is none."""
-    known = list(names)
-    if written in known:
-        return written
-    alike = [name for name in known if name.lower() == written.lower()]
-    return alike[0] if len(alike) == 1 else None
+    """`written` as `names`, no two of them alike, spell it: upper and lower case are
+    the same, as to DuckDB. None if there is none."""
+    key = catalog_key(written)
+    return next((name for name in names if catalog_key(name) == key), None)
 
 
 def _links(
@@ -549,7 +549,6 @@ def _result_columns(
                 f" UNION ALL SELECT * FROM (\n{select})"
             )
         )
-    seen: set[str] = set()
     for column, sql_type in found:
         if not SQL_IDENTIFIER_RE.fullmatch(column):
             _refuse(
@@ -557,19 +556,12 @@ def _result_columns(
                 f"result column '{column}' has no usable name; name it with AS"
                 " (letters, digits and underscores, not starting with a digit)",
             )
-        if is_reserved_column_name(column.lower()):
+        if is_reserved_column_name(column):
             _refuse(
                 name,
                 f"result column '{column}' has a reserved name; give it another one"
                 " with AS",
             )
-        if column.lower() in seen:
-            _refuse(
-                name,
-                f"two result columns are named '{column}'; rename one with AS, or"
-                " leave it out: SELECT a.*, b.* EXCLUDE (…)",
-            )
-        seen.add(column.lower())
         try:
             survives_arrow(sql_type)
         except SidecarStructureError:
@@ -578,6 +570,15 @@ def _result_columns(
                 f"result column '{column}' is a {sql_type}, which cannot be exported;"
                 " cast it to another type",
             )
+    alike = first_alike(column for column, _ in found)
+    if alike is not None:
+        first, second = alike
+        both = f"'{first}'" if first == second else f"'{first}' and '{second}'"
+        _refuse(
+            name,
+            f"two result columns are named {both}{case_note(first, second)}; rename one"
+            " with AS, or leave it out: SELECT a.*, b.* EXCLUDE (…)",
+        )
     named: list[str] = []
     for column in query.decl.key:
         named.append(_spelled(query.decl, "key", column, found, named))

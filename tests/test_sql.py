@@ -24,6 +24,7 @@ one test of a type printed in the session's zone, and the producer-declared
 type surface: `is_declared_type_name` and the one cast, `cast_to_declared_type`.
 Also covers `render_wire_instant_expr`, an instant's text on the stream wire,
 against Python's `isoformat`, and `instant_family`, which types it takes.
+Also covers `first_alike`, against the names DuckDB itself takes for one.
 """
 
 from __future__ import annotations
@@ -53,12 +54,14 @@ from fabulexa_forge import _sql
 from fabulexa_forge._sql import (
     DurationUnit,
     bool_text_unmatched_sql,
+    case_note,
     cast_predicate_element,
     cast_to_declared_type,
     date_key_expr,
     date_parse_denoted_type,
     date_parse_expr,
     duration_inexact_sql,
+    first_alike,
     holds_zoned_instant,
     instant_family,
     is_declared_type_name,
@@ -2392,3 +2395,37 @@ def test_instant_family_names_the_temporal_types() -> None:
             assert instant_family(sql_type) == instant_family(row[0]) is not None
     for other in ("VARCHAR", "BIGINT", "DATE[]", "TIME WITH TIME ZONE", "TIMETZ"):
         assert instant_family(other) is None
+
+
+@pytest.mark.parametrize(
+    ("names", "alike"),
+    [
+        ([], None),
+        (["a", "b", "ab"], None),
+        (["a", "b", "A", "B"], ("a", "A")),
+        (["b", "a", "a"], ("a", "a")),
+        (["É", "é"], None),
+        (["K", "\N{KELVIN SIGN}"], None),
+        (["Éa", "ÉA"], ("Éa", "ÉA")),
+    ],
+)
+def test_the_first_two_alike_names_are_those_duckdb_refuses(
+    names: list[str], alike: tuple[str, str] | None
+) -> None:
+    """Would catch Python's own lower case, which makes one name of `É` and `é`,
+    two tables to DuckDB, and refuses a config that exports."""
+    assert first_alike(iter(names)) == alike
+    with duckdb.connect() as conn:
+        try:
+            for name in names:
+                conn.execute(f"CREATE TABLE {quote_identifier(name)} (x INTEGER)")
+        except duckdb.CatalogException as refused:
+            assert alike is not None
+            assert f'"{alike[1]}" already exists' in str(refused)
+        else:
+            assert alike is None
+
+
+def test_only_names_written_differently_need_a_reason() -> None:
+    assert case_note("id", "id") == ""
+    assert "upper and lower case" in case_note("id", "ID")

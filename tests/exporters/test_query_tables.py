@@ -678,6 +678,10 @@ _FROM_COLUMNS: dict[str, tuple[dict[str, Any], str]] = {
         {"query": "SELECT visit, 1 AS last_mutation_sim_time FROM fact_action"},
         "result column 'last_mutation_sim_time' has a reserved name",
     ),
+    "a reserved name, in another case": (
+        {"query": "SELECT visit, 1 AS Last_Mutation_Sim_Time FROM fact_action"},
+        "result column 'Last_Mutation_Sim_Time' has a reserved name",
+    ),
     "a name twice": (
         {
             "query": "SELECT a.*, c.* FROM fact_action a JOIN dim_customer c"
@@ -688,7 +692,8 @@ _FROM_COLUMNS: dict[str, tuple[dict[str, Any], str]] = {
     ),
     "a name twice, in another case": (
         {"query": "SELECT visit, 1 AS n, 2 AS N FROM fact_action"},
-        "two result columns are named 'N'",
+        "two result columns are named 'n' and 'N'; to DuckDB, upper and lower case are"
+        " the same; rename one with AS",
     ),
     "a type no file holds": (
         {"query": "SELECT visit, union_value(a := 1::HUGEINT) AS u FROM fact_action"},

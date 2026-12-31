@@ -46,6 +46,38 @@ def quote_identifier(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
+def catalog_key(name: str) -> bytes:
+    """A name as DuckDB's catalog compares it: ASCII letters fold, others do not."""
+    return name.encode("utf-8").lower()
+
+
+def first_alike(names: "Iterable[str]") -> tuple[str, str] | None:
+    """The first two names that are one name to DuckDB (`catalog_key`).
+
+    Args:
+        names: The names of one namespace: a target's tables, or a table's columns.
+
+    Returns:
+        The first name that repeats an earlier one, behind that earlier one, each
+        as written; None when every name is its own.
+    """
+    earlier: dict[bytes, str] = {}
+    for name in names:
+        key = catalog_key(name)
+        if key in earlier:
+            return earlier[key], name
+        earlier[key] = name
+    return None
+
+
+def case_note(first: str, second: str) -> str:
+    """What a refusal of two names that `first_alike` found says behind them: why
+    they are one name, or nothing where they are written alike."""
+    if first == second:
+        return ""
+    return "; to DuckDB, upper and lower case are the same"
+
+
 def sql_literal(value: str) -> str:
     """Render a Python string as a single-quoted SQL literal (escaped).
 

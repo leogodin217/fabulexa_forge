@@ -384,8 +384,10 @@ text and names as they are:
 - A table's description, the overlay's prose and the emit's narrative are raw markdown, and
   only their code fences are contained (§ The README). An unclosed HTML comment hides what
   follows it.
-- An index entry links to `#` and the table's name in lower case, so two tables whose names
-  differ only in case share one link, and the second row opens the first table.
+- An index entry links to `#` and the table's name in lower case. Two names that differ only
+  in the case of the letters A to Z are refused ([`dimensional.md`](dimensional.md) § Output
+  naming), but a source export may have the tables `ü` and `Ü`, two names to DuckDB: they
+  share one link, and the second row opens the first table.
 
 ### The manifest
 

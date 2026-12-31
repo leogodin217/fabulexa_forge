@@ -447,7 +447,7 @@ example of this section, the refused ones too.
 
 | Setting | What it says |
 |---|---|
-| `name` | The table's name. No other table of the export may have it |
+| `name` | The table's name. No other table of the export may have it, in other upper or lower case either: to DuckDB `Fact_Visit` and `fact_visit` are one name |
 | `key` | The columns that together name one row. A key that repeats stops the export. It may not be empty: for a total of one row name any of its columns |
 | `query` | One `SELECT`. The rows stand as the `ORDER BY` at its end puts them; without one they are sorted by the key |
 | `description` | Optional. What one row is |

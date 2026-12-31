@@ -125,7 +125,7 @@ from fabulexa_forge.exporters.partial_elections import (
     partial_source_error,
 )
 from fabulexa_forge.exporters.reserved_names import (
-    RESERVED_PRESENTATION_COLUMN_NAME,
+    is_reserved_column_name,
     is_reserved_table_name,
 )
 from fabulexa_forge.exporters.selection_spine import (
@@ -1694,7 +1694,7 @@ def check_reserved_presentation_name(table_decl: "TableDecl") -> None:
         ExportError: A column resolves to output name last_mutation_sim_time.
     """
     for col_decl in table_decl.columns:
-        if col_decl.name == RESERVED_PRESENTATION_COLUMN_NAME:
+        if is_reserved_column_name(col_decl.name):
             raise ExportError(
                 f"table '{table_decl.name}': column '{col_decl.name}' names the"
                 " reserved last_mutation_sim_time column — it is sim-internal"
