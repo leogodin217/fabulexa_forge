@@ -419,6 +419,27 @@ def test_playback_lists_and_gives_the_same_tables(drifted: Path) -> None:
             head.state(TAPE_END, ["lost_type"])
 
 
+def test_a_query_that_needs_an_extension_is_left_out(
+    drifted: Path, tmp_path: Path
+) -> None:
+    """Like every mistake that the columns show, in one line without DuckDB's advice
+    to install it."""
+    query = "SELECT customer_id, customer_name::INET AS x FROM dim_customer"
+    customer = _declared()[0]
+    config = shop_config(
+        [_query("q", "customer_id", query)], dimensional={"tables": [customer]}
+    )
+    report, told = _full(drifted, config, tmp_path / "out")
+    assert _names(report) == ["dim_customer", "dim_date"]
+    assert told == [
+        (
+            QUERY_TABLE_LEFT_OUT,
+            "query table 'q': the type INET belongs to DuckDB's extension 'inet', and a"
+            f" query can use only what DuckDB has built in; keep the value as text{_LEFT_OUT}",
+        )
+    ]
+
+
 def test_without_the_mark_each_is_refused(drifted: Path, tmp_path: Path) -> None:
     """The mark alone makes the difference. Would catch: a clean bundle whose
     misspelt query is left out with a line that nobody reads. The declared tables are

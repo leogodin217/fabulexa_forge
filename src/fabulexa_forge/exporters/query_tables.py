@@ -92,6 +92,13 @@ _JOIN_HINT = (
 )
 """What the refusal for such a subquery says in place of DuckDB's advice."""
 
+_EXTENSION_RE = re.compile(
+    r'Catalog Error: (Type|\w+ Function) with name "(.+?)" is not in the catalog,'
+    r" but it exists in the (\w+) extension"
+)
+"""How DuckDB's message begins for a type or function of an extension. It goes on to
+advise its installation, which forge does not allow (`reader.emit._NO_EXTENSIONS`)."""
+
 _QUOTED_LINE_RE = re.compile(r"^LINE (\d+): (.*\n)( *\^)", re.MULTILINE)
 """The line DuckDB quotes at the end of a message, and the mark under it."""
 
@@ -461,12 +468,12 @@ def _author_mistakes(
     """Refuse the query table `name` for whatever DuckDB finds wrong in the body,
     which runs nothing but its query, or the count of `link`, over tables that are
     there already (`_build`). `hint` ends the refusal of a query, unless a subquery
-    found several rows, which has its own.
+    found several rows, which has its own, or the query needs an extension.
 
     Raises:
         QueryTableRefused: DuckDB refuses the query or fails on a value; its message,
             on the lines of the author's text, or for a link without the line, which
-            is forge's.
+            is forge's. For what needs an extension the message is forge's own.
         RunDatabaseError: Memory or disk ran out, which may not be the query's
             mistake; it names the table all the same.
     """
@@ -482,12 +489,28 @@ def _author_mistakes(
             raise RunDatabaseError(f"query table '{name}': {exc}") from cause
         if link is None:
             message = _QUOTED_LINE_RE.sub(_on_author_line, str(cause))
-            if _SEVERAL_ROWS in message:
+            if needed := _EXTENSION_RE.match(message):
+                message, hint = _needs_extension(*needed.groups()), ""
+            elif _SEVERAL_ROWS in message:
                 message, hint = message.partition("\n")[0], _JOIN_HINT
             message += hint
         else:
             message = f"{link} cannot be compared: {str(cause).partition(chr(10))[0]}"
         raise QueryTableRefused(f"query table '{name}': {message}") from exc
+
+
+def _needs_extension(kind: str, name: str, extension: str) -> str:
+    """The refusal of a query for a type or function of a DuckDB extension, on one
+    line. The advice is for a type alone: there is no text in a function's place."""
+    what, instead = (
+        (f"the type {name}", "; keep the value as text")
+        if kind == "Type"
+        else (f"the function {name}()", "")
+    )
+    return (
+        f"{what} belongs to DuckDB's extension '{extension}', and a query can use only"
+        f" what DuckDB has built in{instead}"
+    )
 
 
 def _on_author_line(quoted: "re.Match[str]") -> str:

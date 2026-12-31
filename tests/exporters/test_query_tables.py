@@ -745,6 +745,82 @@ def test_what_the_columns_show_is_refused_before_a_query_runs(
     assert "_forge" not in message
 
 
+_NEEDS_EXTENSION = {
+    "SELECT visit, ('10.0.0.1'::INET)::VARCHAR AS x FROM fact_action": (
+        "the type INET belongs to DuckDB's extension 'inet', and a query can use only"
+        " what DuckDB has built in; keep the value as text"
+    ),
+    "SELECT visit, stem(action, 'english') AS x FROM fact_action": (
+        "the function stem() belongs to DuckDB's extension 'fts', and a query can use"
+        " only what DuckDB has built in"
+    ),
+}
+
+
+@pytest.mark.parametrize("holds", ["nothing", "the extension"])
+@pytest.mark.parametrize("query", _NEEDS_EXTENSION)
+def test_a_query_that_needs_an_extension_is_refused(
+    shop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, query: str, holds: str
+) -> None:
+    """Whatever the home folder holds, and nothing is put there. The extension is a
+    stand-in, a file of that name in the place where DuckDB looks: DuckDB would stumble
+    over it if it tried to load it. Would catch: an export that works on the author's
+    computer and on no other, or one that downloads program code."""
+    home = tmp_path / "home"
+    platform = duckdb.sql("PRAGMA platform").fetchall()[0][0]
+    folder = home / ".duckdb/extensions" / f"v{duckdb.__version__}" / platform
+    folder.mkdir(parents=True)
+    if holds == "the extension":
+        for name in ("inet", "fts"):
+            (folder / f"{name}.duckdb_extension").write_text("a stand-in")
+    before = sorted(home.rglob("*"))
+    monkeypatch.setenv("HOME", str(home))
+
+    config = shop_config([_one("q", "visit", query)])
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    message = _refusal(shop, exports, config, QueryTableRefused)
+    assert message == f"query table 'q': {_NEEDS_EXTENSION[query]}"
+    assert sorted(home.rglob("*")) == before
+
+
+@pytest.mark.parametrize(
+    ("expression", "said"),
+    [
+        (
+            "stemm(action)",
+            "Scalar Function with name stemm does not exist!\nDid you mean",
+        ),
+        ("action::INETT", "Type with name INETT does not exist!"),
+    ],
+)
+def test_a_misspelt_type_or_function_keeps_duckdbs_message(
+    shop: Path, tmp_path: Path, expression: str, said: str
+) -> None:
+    config = shop_config(
+        [_one("q", "visit", f"SELECT visit, {expression} AS x FROM fact_action")]
+    )
+    message = _refusal(shop, tmp_path, config, QueryTableRefused)
+    assert message.startswith(f"query table 'q': Catalog Error: {said}")
+
+
+def test_what_duckdb_has_built_in_goes_on_working(shop: Path, tmp_path: Path) -> None:
+    """JSON, time zones and sorting by a language's rules are extensions by name, and
+    part of DuckDB's Python package."""
+    query = """
+        SELECT customer_id,
+               json_extract_string(to_json({'n': customer_name}), 'n') AS name,
+               TIMESTAMPTZ '2024-01-01 00:00:00+00' AT TIME ZONE 'Asia/Tokyo' AS at,
+               ('{"n": 1}'::JSON ->> 'n')::BIGINT AS n
+        FROM dim_customer ORDER BY customer_name COLLATE de
+    """
+    config = shop_config([_one("q", "customer_id", query)])
+    assert _rows(shop, config, tmp_path, "q") == [
+        (customer, name, datetime(2024, 1, 1, 9), 1)
+        for customer, name in (("c001", "Ann"), ("c002", "Ben"), ("c003", "Cy"))
+    ]
+
+
 _FROM_ROWS: dict[str, tuple[dict[str, Any], str]] = {
     "a value that fails": (
         {"query": "SELECT action_id,\n  CAST(visit AS INTEGER) AS n\nFROM fact_action"},

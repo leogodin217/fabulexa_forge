@@ -95,6 +95,10 @@ _REASONS = {
     "FROM records__patient": "reads 'records__patient'",
     "FROM 'dim_patient.csv'": "reads 'dim_patient.csv'",
     "FROM main.dim_patient": "reads 'main.dim_patient'",
+    "full_name::INET": "the type INET belongs to DuckDB's extension 'inet'",
+    "stem(full_name, 'english')": (
+        "the function stem() belongs to DuckDB's extension 'fts'"
+    ),
     "WITH dim_patient AS (FROM dim_patient WHERE full_name = 'Bob') FROM dim_patient": (
         "WITH dim_patient takes the name of the finished table 'dim_patient'"
     ),

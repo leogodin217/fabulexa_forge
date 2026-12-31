@@ -821,7 +821,11 @@ DuckDB shares one function catalog across every connection to a database.
 The emit's database opens under three connect settings, each read from the environment
 at open and each with a default. They govern where DuckDB works and how much memory it
 may hold, never what a read returns: no result depends on them, and every cursor the
-batched surface opens runs under them.
+batched surface opens runs under them. Two more settings are fixed: DuckDB neither installs nor
+loads an extension by itself (`autoinstall_known_extensions`, `autoload_known_extensions`),
+which it does by default as soon as a statement names something of one. A result would then
+depend on the machine's home folder and its internet connection; as it is, such a statement
+fails. JSON and time zones are built into DuckDB's Python package and work.
 
 | Setting | Environment variable | Default | Refused at open |
 |---|---|---|---|
@@ -842,9 +846,9 @@ a process keeps one setting of each for its life.
 
 **Other databases under the same settings.** `with configured_connection(database) as
 conn:` opens any other DuckDB database for the length of the block — `":memory:"` or a file created or opened read-write — under the
-emit connection's three settings, built by the one settings builder `open_emit` also
+emit connection's settings, built by the one settings builder `open_emit` also
 reads, so every reader-opened connection carries the same thread cap, memory limit and
-spill directory, with the same refusals (`RuntimeEnvironmentError`). Each configured
+spill directory, and no extension, with the same refusals (`RuntimeEnvironmentError`). Each configured
 connection spills into its own `conn-<n>-<random>` subdirectory of the process spill
 directory (`n` a per-process counter, the directory created atomically on open and
 removed, with the connection closed, when the block ends, under a user-set
@@ -941,7 +945,8 @@ the same compiles peaked between 5 % and 65 % higher.
 13. **Resource settings never reach a result.** The thread cap, the memory limit
     and the spill directory change where and how DuckDB works, never what a read
     returns; a query that cannot finish within the limit fails loudly rather than
-    returning less.
+    returning less. Nor does what is installed on the machine: a statement that needs a
+    DuckDB extension fails everywhere.
 14. **Orphan keys are one key per id.** `Sidecar.orphan_keys` maps each
     `(kind, record_id)` to exactly one `OrphanKey`, the union over every
     `forge_corruption` entry; a marker that records one pair with two keys refuses

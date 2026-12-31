@@ -1,6 +1,6 @@
 # Query Tables
 
-**Status:** built; the parts marked *mend* are decided (2026-12-31) and not built yet. Page: "A
+**Status:** built, and mended on 2026-12-31. Page: "A
 warehouse table made by a query over the finished tables" (2026-12-30). What the mend rests on, with
 the evidence: the findings "Query tables evaluated: sound architecture, two hidden dependencies to
 mend before landing" and "Two declared warehouse tables may differ only in upper and lower case".
@@ -110,7 +110,7 @@ by name and nothing of grains, windows or tapes. The dimensional compile learns 
 the whole state at the horizon beside what it delivers. Staging learns that a relation may
 be an author's query, built under a setting of its own. Writers learn nothing of queries.
 
-### What the author's text can reach (*mend*)
+### What the author's text can reach
 
 Forge's reading of the text decides which tables a query may read, and it copies DuckDB's rules
 for what a name means. DuckDB changed those rules in 1.4. So a second barrier stands behind it that
@@ -118,7 +118,7 @@ knows none of them.
 
 - **The search path.** While an author's text is described or run, and only then, the
   connection's search path is `temp`. A bundle's table named in it, plainly or as `main.history`, is then
-  one that does not exist, where today it answers with raw rows. The path is put back however the
+  one that does not exist, where else it would answer with raw rows. The path is put back however the
   statement ends, as the number of threads is, each of the two by itself: an interrupt while one is put
   back must not leave the other.
 - **It belongs to the same mark as the one thread.** Only the answer to an author's query is built on
@@ -128,8 +128,8 @@ knows none of them.
   staging store builds what a relation reads first, each relation by itself, so nothing has to be put
   in order for it. Tried inside forge, playback, portions and a corrupted bundle included.
 - **No extensions.** Forge's connections neither install nor load a DuckDB extension by themselves.
-  Today `'10.0.0.1'::INET` downloads program code into the author's home folder, and the export then
-  depends on the computer. With both settings off a query that needs an extension is refused before
+  By DuckDB's default `'10.0.0.1'::INET` downloads program code into the author's home folder, and
+  the export then depends on the computer. With both settings off a query that needs an extension is refused before
   any query runs, whatever the home folder holds. What DuckDB's Python package has built in (JSON,
   time zones) goes on working.
 
@@ -239,7 +239,7 @@ DuckDB 1.3.2's own list: of the functions marked consistent that take no argumen
 and return a time or a length of time, these three read the clock.
 
 **From the columns, before a query runs:** a column that does not exist (DuckDB's own message,
-with its suggestions); a type or function that lives in a DuckDB extension (*mend*; forge's own
+with its suggestions); a type or function that lives in a DuckDB extension (forge's own
 message, since DuckDB's advises to install it: a query can use only what DuckDB has built in; for a
 type, keep the value as text); a result column without a usable name, held to the rule declared columns
 have; a `key`, `descriptions` or `references` entry naming a column or a target that does not exist.

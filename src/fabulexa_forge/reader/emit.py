@@ -223,6 +223,16 @@ def _duckdb_temp_dir() -> Path:
     return path
 
 
+_NO_EXTENSIONS: Final = {
+    "autoinstall_known_extensions": False,
+    "autoload_known_extensions": False,
+}
+"""DuckDB's own default downloads and loads an extension as soon as a statement names
+something of it: the result would depend on the machine's home folder and its internet
+connection. What DuckDB's Python package has built in (JSON, time zones) is no such
+extension."""
+
+
 @dataclasses.dataclass(frozen=True)
 class _DuckDBSettings:
     """The three resource settings every reader-opened DuckDB connection carries."""
@@ -231,9 +241,11 @@ class _DuckDBSettings:
     memory_limit: str
     temp_directory: Path
 
-    def config(self) -> dict[str, str | int]:
-        """The settings as a `duckdb.connect` config mapping."""
+    def config(self) -> dict[str, str | int | bool]:
+        """The settings as a `duckdb.connect` config mapping, `_NO_EXTENSIONS` with
+        them."""
         return {
+            **_NO_EXTENSIONS,
             "threads": self.threads,
             "temp_directory": str(self.temp_directory),
             "memory_limit": self.memory_limit,
@@ -390,7 +402,8 @@ def _open_duckdb_readonly(run_duckdb_path: Path) -> "_duckdb.DuckDBPyConnection"
     """Open run.duckdb read-only under the emit connection's DuckDB settings.
 
     The connect config carries the capped thread count, the spill directory,
-    and the memory limit (`_duckdb_settings`). The session starts in UTC
+    and the memory limit (`_duckdb_settings`), and lets DuckDB neither install nor
+    load an extension (`_NO_EXTENSIONS`). The session starts in UTC
     (`_INITIAL_ZONE_SQL`).
 
     Args:
@@ -468,7 +481,8 @@ def configured_connection(
     files. On leaving the block the connection is closed and its subdirectory
     removed, so what the process keeps is bounded by the connections open at
     once; one exit hook removes those still open at process exit. No setting
-    changes what a statement returns. The session starts in UTC
+    changes what a statement returns. As on the emit connection, DuckDB neither
+    installs nor loads an extension (`_NO_EXTENSIONS`). The session starts in UTC
     (`_INITIAL_ZONE_SQL`).
 
     A file this process already holds open under DuckDB's defaults is opened
@@ -982,7 +996,8 @@ def open_emit(emit_dir: Path) -> Emit:
     FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT (memory limit) and
     FABULEXA_FORGE_DUCKDB_TEMP_DIR (spill directory). The latter two must
     hold for the life of the process: DuckDB refuses a second connection to
-    one database under a different configuration.
+    one database under a different configuration. Not configurable: DuckDB neither
+    installs nor loads an extension by itself, so a statement that needs one fails.
 
     The session's time zone is UTC until `pin_session_timezone` sets the anchor's,
     so a zone-bearing value reads the same on every machine.

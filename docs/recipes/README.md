@@ -488,6 +488,7 @@ author answers.
 | `SELECT patient_id, (SELECT status FROM fact_status_stay AS stay WHERE stay.patient_id = patient.patient_id) AS status FROM dim_patient AS patient` | the subquery stands for one value and finds several rows. That depends on the data: a query can pass until a second row comes | `SELECT patient_id, status, started_at FROM dim_patient JOIN fact_status_stay USING (patient_id)` |
 | `PIVOT fact_status_stay ON status USING count(*) GROUP BY patient_id` | its columns would depend on the data | `PIVOT fact_status_stay ON status IN ('pending', 'active') USING count(*) GROUP BY patient_id` |
 | `FROM records__patient`, `FROM 'dim_patient.csv'`, `FROM main.dim_patient` | the bundle, a file, a name with a schema: only finished tables, by their plain name | `FROM dim_patient` |
+| `full_name::INET`, `stem(full_name, 'english')` | the type or function is no part of DuckDB itself but of an extension, which DuckDB would download: the query would run on one computer and not on another. JSON and time zones are built in | the value as text: `full_name` |
 | `WITH dim_patient AS (FROM dim_patient WHERE full_name = 'Bob') FROM dim_patient` | the `WITH` takes the name of a table of the export. Versions of DuckDB differ over which of the two is meant, so no `WITH` may, whether or not it reads the table; the name of the query table itself counts too | `WITH bob AS (FROM dim_patient WHERE full_name = 'Bob') FROM bob` |
 
 ### What forge does not refuse
