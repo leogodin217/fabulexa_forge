@@ -481,6 +481,7 @@ the published tables. The message names the table and says why, and no file is w
 | `SELECT patient_id FROM dim_patient LIMIT 1` | takes whichever row comes first; so do `OFFSET` and `DISTINCT ON` | `SELECT patient_id FROM dim_patient ORDER BY patient_id LIMIT 1` |
 | `SELECT status, count(*) FROM fact_status_stay GROUP BY status` | the column has no usable name | `SELECT status, count(*) AS stays FROM fact_status_stay GROUP BY status` |
 | `SELECT * FROM fact_status_stay AS s JOIN dim_patient AS p ON s.patient_id = p.patient_id` | `patient_id` is there twice | `SELECT * FROM fact_status_stay JOIN dim_patient USING (patient_id)` |
+| `SELECT patient_id, (SELECT status FROM fact_status_stay AS stay WHERE stay.patient_id = patient.patient_id) AS status FROM dim_patient AS patient` | the subquery stands for one value and finds several rows. That depends on the data: a query can pass until a second row comes | `SELECT patient_id, status, started_at FROM dim_patient JOIN fact_status_stay USING (patient_id)` |
 | `PIVOT fact_status_stay ON status USING count(*) GROUP BY patient_id` | its columns would depend on the data | `PIVOT fact_status_stay ON status IN ('pending', 'active') USING count(*) GROUP BY patient_id` |
 | `FROM records__patient`, `FROM 'dim_patient.csv'`, `FROM main.dim_patient` | the bundle, a file, a name with a schema: only finished tables, by their plain name | `FROM dim_patient` |
 | `WITH dim_patient AS (FROM dim_patient WHERE full_name = 'Bob') FROM dim_patient` | a `WITH` takes the name of the table it reads, which DuckDB calls a circle | `WITH bob AS (FROM dim_patient WHERE full_name = 'Bob') FROM bob` |
@@ -553,7 +554,13 @@ The query reads the damaged tables, and the damage shows in its result.
   daily portion. An entry of `descriptions` or `references` that names what is gone is dropped,
   with a notice.
 - A misspelt column does the same there, so try a config on the clean bundle first.
-- A value the query cannot take stops the export. `TRY(…)` makes it a missing value instead:
+- A doubled row stops a query with a subquery that must find one row. Write a `JOIN`; DuckDB takes
+  no `TRY` around a subquery.
+- A damaged value in a declared column, such as a date that is none, stops the export with or
+  without query tables, and the message names the declared table. Nothing in a query helps there.
+- A value the query cannot take stops the export. In a sum write `sum(TRY(CAST(code AS BIGINT)))`,
+  for `TRY(sum(CAST(code AS BIGINT)))` fails again. `TRY(…)` directly around the cast makes the
+  value a missing one:
 
 ```sql
 SELECT code, TRY(CAST(code AS BIGINT)) AS number

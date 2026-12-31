@@ -86,6 +86,9 @@ _REASONS = {
     ),
     "SELECT * FROM fact_status_stay AS s JOIN dim_patient AS p"
     " ON s.patient_id = p.patient_id": "two result columns are named 'patient_id'",
+    "SELECT patient_id, (SELECT status FROM fact_status_stay AS stay"
+    " WHERE stay.patient_id = patient.patient_id) AS status"
+    " FROM dim_patient AS patient": "More than one row returned by a subquery",
     "PIVOT fact_status_stay ON status USING count(*) GROUP BY patient_id": (
         "PIVOT does not list its values"
     ),
@@ -441,6 +444,17 @@ def test_try_turns_a_value_that_fails_into_a_missing_one(
     code, printed = _export(recipe_emit_dir, out, _with_query(_TRY, ["code"]))
     assert code == 0, printed
     assert _rows(out, "FROM example") == [("12", 12), ("1x", None)]
+
+    # Inside a sum it helps, and around the sum it does not.
+    inside, around = re.findall(r"`((?:sum\(TRY|TRY\(sum)\([^`]*)`", _PAGE)
+    for number, (value, expected) in enumerate(((inside, 0), (around, 1))):
+        query = (
+            f"SELECT {value} AS total FROM (VALUES ('12'), ('1x')) AS scanned (code)"
+        )
+        there = tmp_path / f"{number}.duckdb"
+        code, printed = _export(recipe_emit_dir, there, _with_query(query, ["total"]))
+        assert code == expected, printed
+    assert _rows(tmp_path / "0.duckdb", "FROM example") == [(12,)]
 
     bare = _TRY.replace("TRY(CAST(code AS BIGINT))", "CAST(code AS BIGINT)")
     code, printed = _export(recipe_emit_dir, out, _with_query(bare, ["code"]))

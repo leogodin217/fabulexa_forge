@@ -76,10 +76,20 @@ _WRITTEN = "the table is written all the same, since the bundle is corrupted"
 """What a notice says becomes of a table whose rows are not what it declares."""
 
 _TRY_HINT = (
-    "\nThis bundle is corrupted: TRY(…) around the part of the query that fails on a"
-    " damaged value makes it a missing one"
+    "\nThis bundle is corrupted: TRY(…) directly around the cast or function that fails"
+    " on a damaged value makes it a missing one, as in sum(TRY(CAST(x AS BIGINT)))"
 )
-"""What a refusal for a value adds on a marked bundle."""
+"""What a refusal for a value adds on a marked bundle. Around the sum it fails again."""
+
+_SEVERAL_ROWS = "More than one row returned by a subquery"
+"""How DuckDB's message begins where a subquery that stands for a value finds several
+rows. DuckDB takes no TRY around a subquery, and the setting that it advises would
+give any of the rows."""
+
+_JOIN_HINT = (
+    "\nRead them with a JOIN instead of the subquery: it takes every row it finds"
+)
+"""What the refusal for such a subquery says in place of DuckDB's advice."""
 
 _QUOTED_LINE_RE = re.compile(r"^LINE (\d+): (.*\n)( *\^)", re.MULTILINE)
 """The line DuckDB quotes at the end of a message, and the mark under it."""
@@ -306,10 +316,19 @@ def compile_query_tables(
     Raises:
         QueryTableRefused: A query fails on a value; or, on an unmarked bundle, a key
             repeats or a link has values without a row.
-        RunDatabaseError: A table of `finished` cannot be built, or DuckDB runs out
-            of memory or disk.
+        RunDatabaseError: A table of `finished` that one of them reads or links to
+            cannot be built, for a damaged date say: that table's failure, by its
+            name, whoever needs it. Or DuckDB runs out of memory or disk.
     """
     register_spec_staging(emit, finished.values())
+    needed = {
+        name
+        for query, spec in plan.tables
+        for name in (*query.text.reads, *(r.table for (r,) in spec.references.values()))
+    }
+    for name, spec in finished.items():
+        if name in needed:
+            _build(emit, spec)
     tables = dict(finished)
     for query, spec in plan.tables:
         tables[spec.table_name] = _made(
@@ -410,13 +429,27 @@ def _empty_relation(columns: "Sequence[tuple[str, str]]") -> str:
     return f"SELECT {nulls} WHERE false"
 
 
+def _build(emit: "Emit", spec: QuerySpec) -> None:
+    """Store a finished table's rows now, before a query or a count of links reads
+    them: what fails here is the table's own, and no query's.
+
+    Raises:
+        RunDatabaseError: The table cannot be built; it names the table.
+    """
+    try:
+        emit.probe(f"SELECT 1 FROM ({spec.sql}) LIMIT 0", ())
+    except RunDatabaseError as exc:
+        raise RunDatabaseError(f"table '{spec.table_name}': {exc}") from exc.__cause__
+
+
 @contextmanager
 def _author_mistakes(
     name: str, link: str | None = None, hint: str = ""
 ) -> "Generator[None, None, None]":
     """Refuse the query table `name` for whatever DuckDB finds wrong in the body,
     which runs nothing but its query, or the count of `link`, over tables that are
-    there already. `hint` ends the refusal of a query.
+    there already (`_build`). `hint` ends the refusal of a query, unless a subquery
+    found several rows, which has its own.
 
     Raises:
         QueryTableRefused: DuckDB refuses the query or fails on a value; its message,
@@ -436,7 +469,10 @@ def _author_mistakes(
         if isinstance(cause, (duckdb.OutOfMemoryException, duckdb.IOException)):
             raise RunDatabaseError(f"query table '{name}': {exc}") from cause
         if link is None:
-            message = _QUOTED_LINE_RE.sub(_on_author_line, str(cause)) + hint
+            message = _QUOTED_LINE_RE.sub(_on_author_line, str(cause))
+            if _SEVERAL_ROWS in message:
+                message, hint = message.partition("\n")[0], _JOIN_HINT
+            message += hint
         else:
             message = f"{link} cannot be compared: {str(cause).partition(chr(10))[0]}"
         raise QueryTableRefused(f"query table '{name}': {message}") from exc

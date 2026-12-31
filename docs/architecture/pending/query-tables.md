@@ -247,7 +247,14 @@ product views where the clean one has 48,689.
   one for an omitted declared table is.
 - **What a row shows is refused**, as on a clean bundle and as a damaged date or decimal
   in a declared column is today. Leaving the table out would leave yesterday's standing in a drip. The message
-  points to `TRY(…)`, which also catches a damaged JSON text; `TRY_CAST` does not (tried).
+  points to `TRY(…)` directly around the cast or function, which also catches a damaged JSON
+  text; `TRY_CAST` does not (tried).
+- **A damaged value in a declared column is that table's failure**, on every bundle. What a query
+  reads or links to is built before any query runs, so the message names the declared table and
+  no query table, and gives no advice on the query. A playback ask that needs such a table, to
+  read or to link to, is refused with it.
+- **A subquery that must find one row and finds a doubled one is refused**, as on a clean bundle.
+  DuckDB takes no `TRY` around a subquery, so the message advises a `JOIN`.
 
 ## What must always hold
 

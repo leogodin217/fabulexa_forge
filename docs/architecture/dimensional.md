@@ -106,7 +106,8 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
   (`plan_query_tables`) every query is checked against empty tables of the columns and types
   that it will read: what the columns show is refused before a table is built. The queries
   run after the range guard, so none is run for an export that is refused anyway.
-  `compile_query_tables` gets each table that a query reads or links to, whole. Each query
+  `compile_query_tables` gets each table that a query reads or links to, whole, and builds
+  them first, so that what fails there is told of the declared table. Each query
   runs once, in order, on one thread, its answer a staged relation, and its key is counted;
   last, the links are. Every refusal is a `QueryTableRefused` that names the table, before
   anything is written. On a marked bundle the plan settles which query tables there are, and

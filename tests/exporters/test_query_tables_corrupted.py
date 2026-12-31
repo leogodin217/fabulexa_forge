@@ -36,6 +36,7 @@ from fabulexa_forge.compare.engine import compare_datasets
 from fabulexa_forge.compare.render import render_comparison_text
 from fabulexa_forge.errors import (
     DateRefOutOfRange,
+    ExportRuntimeError,
     QueryTableRefused,
     ReadmeOverlayUnknownTable,
 )
@@ -52,6 +53,7 @@ from fabulexa_forge.playback.errors import PlaybackError
 from fabulexa_forge.playback.refusal import PlaybackRefused
 from fabulexa_forge.playback.shaped import open_shaped_playback
 from fabulexa_forge.reader.emit import open_emit
+from fabulexa_forge.reader.errors import RunDatabaseError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -421,7 +423,7 @@ def test_without_the_mark_each_is_refused(drifted: Path, tmp_path: Path) -> None
     """The mark alone makes the difference. Would catch: a clean bundle whose
     misspelt query is left out with a line that nobody reads. The declared tables are
     as an author would write them for a bundle without regions."""
-    bundle = unmarked_copy(drifted)
+    bundle = _unmarked(drifted)
     customer, *facts = _declared()
     customer["columns"] = [c for c in customer["columns"] if c["name"] != "region"]
     by_name = {str(query["name"]): query for query in _NEEDY}
@@ -469,8 +471,8 @@ def test_only_a_query_that_is_there_holds_a_table_to_the_calendar(
 # ---------------------------------------------------------------------------
 
 _HINT = (
-    "\nThis bundle is corrupted: TRY(…) around the part of the query that fails on a"
-    " damaged value makes it a missing one"
+    "\nThis bundle is corrupted: TRY(…) directly around the cast or function that fails"
+    " on a damaged value makes it a missing one, as in sum(TRY(CAST(x AS BIGINT)))"
 )
 
 
@@ -515,3 +517,128 @@ def test_a_clean_bundles_refusal_says_nothing_of_try(
     with pytest.raises(QueryTableRefused) as error:
         export_shop(shop, shop_config([query]), tmp_path / "out", "csv")
     assert "TRY(" not in str(error.value)
+
+
+@pytest.mark.parametrize("marked", [True, False])
+def test_a_subquery_over_a_doubled_row_is_told_to_join(
+    shop: Path, dirty: Path, tmp_path: Path, marked: bool
+) -> None:
+    """No value is damaged, and DuckDB takes no TRY around a subquery: with that advice
+    the table would be left out. The JOIN gives the doubled row twice."""
+    one = "SELECT a.visit FROM fact_action a WHERE a.action_id = o.action_id"
+    asked = f"SELECT DISTINCT action_id, ({one}) AS visit FROM fact_action o"
+    config = shop_config([_query("q", "action_id", asked)])
+    assert _full(shop, config, tmp_path / "clean.duckdb")[1] == []
+    bundle = dirty if marked else _unmarked(dirty)
+    with pytest.raises(QueryTableRefused) as error:
+        _full(bundle, config, tmp_path / "out.duckdb")
+    assert str(error.value) == (
+        "query table 'q': Invalid Input Error: More than one row returned by a subquery"
+        " used as an expression - scalar subqueries can only return a single row."
+        "\nRead them with a JOIN instead of the subquery: it takes every row it finds"
+    )
+    joined = (
+        "SELECT o.action_id, a.visit FROM fact_action o"
+        " JOIN (SELECT DISTINCT action_id, visit FROM fact_action) a USING (action_id)"
+    )
+    if marked:
+        _, told = _full(
+            bundle,
+            shop_config([_query("q", "action_id", joined)]),
+            tmp_path / "joined.duckdb",
+        )
+        assert [code for code, _ in told] == [QUERY_TABLE_KEY_DUPLICATE]
+
+
+def _unmarked(bundle: Path) -> Path:
+    """The bundle without its mark, made once."""
+    copy = bundle.with_name(f"{bundle.name}-unmarked")
+    return copy if copy.exists() else unmarked_copy(bundle)
+
+
+# ---------------------------------------------------------------------------
+# A value in a declared column
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("marked", [True, False])
+@pytest.mark.parametrize("use", ["read", "linked"])
+def test_a_damaged_declared_date_is_its_own_tables_failure(
+    shop: Path,
+    tmp_path: Path,
+    use: str,
+    marked: bool,
+) -> None:
+    """One customer's name is no date any more. Would catch: a query table that is
+    blamed for it, advice on a query that is right, and a sound link called broken by an
+    ask that then succeeds."""
+    names = [
+        {
+            "kind": "mutate_cells",
+            "target": {
+                "table": "records__customer",
+                "where": {"record_id": record_id},
+                "columns": ["prop__name"],
+            },
+            "amount": {"count": 1},
+            "mutation": {"kind": "sentinel", "value": value},
+        }
+        for record_id, value in (
+            ("c001", "2001-02-03"),
+            ("c002", "31/31/19"),
+            ("c003", "2001-02-03"),
+        )
+    ]
+    bundle = run_corrupt(shop, names, tmp_path / "bundle", seed=1)
+    if not marked:
+        bundle = unmarked_copy(bundle)
+    customer, *facts = _declared()
+    parsed = {"date_parse": {"from": "prop__name", "format": "%Y-%m-%d"}}
+    customer["columns"].append({"name": "born", "derived": parsed})
+    query = (
+        _query("q", "n", "SELECT count(*) AS n FROM dim_customer")
+        if use == "read"
+        else _query(
+            "q",
+            "customer_id",
+            "SELECT DISTINCT customer_id FROM fact_order",
+            references={"customer_id": "dim_customer.customer_id"},
+        )
+    )
+    tables = {"tables": [customer, *facts]}
+    plain, config = (
+        shop_config(queries, dimensional=tables) for queries in ([], [query])
+    )
+    said = (
+        "Invalid Input Error: date_parse on 'dim_customer.prop__name': value '31/31/19'"
+        " does not match format '%Y-%m-%d'"
+    )
+    (tmp_path / "plain").mkdir()
+    before = set(tmp_path.iterdir())
+    for name in ("out", "out.duckdb"):
+        out = tmp_path / name
+        with pytest.raises(ExportRuntimeError) as without:
+            _full(bundle, plain, tmp_path / "plain" / name)
+        assert str(without.value).endswith(said)
+        for export in (_full, _february):
+            with pytest.raises(RunDatabaseError) as error:
+                export(bundle, config, out)
+            assert str(error.value) == f"table 'dim_customer': query failed: {said}"
+    assert set(tmp_path.iterdir()) == before
+
+    sink = RecordingNoticeSink()
+    with open_emit(bundle) as emit:
+        anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
+        head = open_shaped_playback(emit, config, anchor, sink)
+        # Ben, whose name it is, arrives on day 10.
+        assert [table.name for table in head.state(9 * DAY, ["q"])] == ["q"]
+        for ask in (
+            partial(head.state, TAPE_END, ["q"]),
+            partial(head.window, 0, TAPE_END, ["q"]),
+        ):
+            with pytest.raises(PlaybackRefused) as refused:
+                ask()
+            assert str(refused.value) == f"table 'dim_customer': query failed: {said}"
+        # A table that needs it not is given.
+        assert head.state(TAPE_END, ["fact_order"])[0].table.num_rows == 4
+    assert _told(sink.notices) == []
