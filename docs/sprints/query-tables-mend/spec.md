@@ -12,7 +12,7 @@
 
 | Step | What | Needs | State | Commit |
 |---|---|---|---|---|
-| 1 | Forge opens a bundle with DuckDB 1.3 to 1.5 | – | open | |
+| 1 | Forge opens a bundle with DuckDB 1.3 to 1.5 | – | done | d4f57a5a |
 | 2 | Planning gets columns, and what they are read from is registered | – | open | |
 | 3 | A `WITH` may not take the name of a finished table | – | open | |
 | 4 | An author's query reaches neither the bundle nor an extension | 2, 3 | open | |
