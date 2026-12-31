@@ -15,7 +15,7 @@
 | 1 | Forge opens a bundle with DuckDB 1.3 to 1.5 | – | done | d4f57a5a |
 | 2 | Planning gets columns, and what they are read from is registered | – | done | d60a2755 |
 | 3 | A `WITH` may not take the name of a finished table | – | done | c6c1e17b |
-| 4 | An author's query reaches neither the bundle nor an extension | 2, 3 | open | |
+| 4 | An author's query reaches neither the bundle nor an extension | 2, 3 | done | 82b7edda |
 | 5 | Two names that differ only in case are one name, everywhere | 3; its last commit 4 | open | |
 | 6 | What the review of the whole finds, all in one go | 1–5 | open | |
 
@@ -34,6 +34,8 @@ One line each: what, how it was settled, the stage that found it, the stage that
 7. **In `PIVOT … GROUP BY` no table can stand before a column,** so `fact.current_date` does not help there: the page advises to name the column in a subquery first. `current_catalog` gets through there as well. (Step 3.) Found by the builder and the reviewer; whoever found the gap could have.
 8. **`init --mode source` cannot propose a pair:** the contract allows only lower-case names of types and kinds. The case is struck from step 5. Found while building; planning could have.
 9. **DuckDB folds only the letters A to Z:** `ü` and `Ü` are two tables to it, so forge allows both in a source export. A limit in the texts: they share an index link, and a file where the file system ignores case. (Step 5.) Found by the reviewer; planning could have.
+10. **An interrupt that hits the putting back itself** left the path on `temp`, and every later ask of that emit failed, with an error. Putting back is tried twice, and the path goes back to a fixed value. (Step 4.) Found by the builder and the reviewer; the design named the danger and no answer.
+11. **Two helper connections beside forge's own** could still load an extension: the one that asks how a type is carried, and the one that casts a config's text. They have the settings too. A bundle column of type `INET`, which the contract does not know, is refused in CSV now; before it came out as a broken value. (Step 4.) Found by the reviewer and the builder; the design's reader could have.
 
 ## What a trial of all five showed
 
