@@ -32,6 +32,8 @@ One line each: what, how it was settled, the stage that found it, the stage that
 5. **Two ways to a changing or fixed value get past the text check:** `PIVOT … GROUP BY current_date` reads the clock, and a bare `user`, `current_user`, `session_user` or `current_role` gives the database user's name where the table has no such column. Wording for authors, no refusal (owner); the design names it as a limit (step 3). Found by reviewers in another session; the review of the first build could have.
 6. **`duckdb.type(…)` opens DuckDB's default connection beside forge's,** 31 more threads once per process. `conn.type(…)` does not. (Step 1.) Found while building; the trial could have.
 7. **In `PIVOT … GROUP BY` no table can stand before a column,** so `fact.current_date` does not help there: the page advises to name the column in a subquery first. `current_catalog` gets through there as well. (Step 3.) Found by the builder and the reviewer; whoever found the gap could have.
+8. **`init --mode source` cannot propose a pair:** the contract allows only lower-case names of types and kinds. The case is struck from step 5. Found while building; planning could have.
+9. **DuckDB folds only the letters A to Z:** `ü` and `Ü` are two tables to it, so forge allows both in a source export. A limit in the texts: they share an index link, and a file where the file system ignores case. (Step 5.) Found by the reviewer; planning could have.
 
 ## What a trial of all five showed
 
@@ -173,13 +175,12 @@ Two lines more, and **no check for either** (owner, 31 December: "Maybe wording 
 **Cases**
 - One for each row, refused for both formats with nothing written, and the nearest pair that is allowed. Would catch: a rule in one mode and not in the other.
 - The same name twice, as written, keeps a message that is right for it.
-- `init --mode source` comments out a proposal whose name is taken; it compares by the same helper, so that a proposed config always loads.
 - Every shipped config loads: `docs/examples/`, `examples/recipes/`, the dataset packs. The finding counted 253 files without such a pair; count again.
 - What nothing can reach any more goes: the refusal of an ambiguous name in `read_query` with its tests (`test_a_name_that_several_tables_share_but_for_case_is_refused`, `test_a_query_cannot_choose_between_a_table_and_a_supplement`). In the last commit, after step 4: the case of several alike in `query_tables._found`, and `.lower()` where the reserved names are asked.
 
 **Texts:** the limit on index links in `docs/architecture/companion-artifacts.md` (387) goes; the author page's row `name`; what `dimensional.md`, `source.md`, `base.md` and `supplements.md` say of unique names; a page in `docs/migrations/` for an author whose config is newly refused.
 
-**Moves** nothing. **Files:** `config/models.py`, `exporters/reserved_names.py`, `exporters/base/plan.py`, `exporters/source/plan.py`, `exporters/source/init.py`, `query_text.py`, their tests, the texts above; last `exporters/query_tables.py`.
+**Moves** nothing. **Files:** `config/models.py`, `exporters/reserved_names.py`, `exporters/base/plan.py`, `exporters/source/plan.py`, `query_text.py`, their tests, the texts above; last `exporters/query_tables.py`.
 **Tests (heavy):** `tests/config tests/test_query_text.py tests/exporters tests/recipes tests/datasets tests/test_cli_init.py tests/test_cli_export.py tests/integration`
 
 ## Step 6. What the review of the whole finds
