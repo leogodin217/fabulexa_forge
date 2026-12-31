@@ -300,7 +300,7 @@ def test_compare_stops_at_a_list_and_both_ways_round_it_work(
     """Would catch: a page that warns of what `compare` takes by now, or advice that
     does not get the other tables compared."""
     ((listed,), (as_json,)) = next(row for row in _ALLOWED if "list(" in row[0][0])
-    (others,) = re.findall(r"`(--tables [^`]*)`", _PAGE)
+    (others,) = re.findall(r"`fabulexa-forge (compare <[^`]*)`", _PAGE)
     outs = {}
     for name, example in (("listed", listed), ("as_json", as_json)):
         outs[name] = tmp_path / f"{name}.duckdb"
@@ -308,18 +308,19 @@ def test_compare_stops_at_a_list_and_both_ways_round_it_work(
         code, printed = _export(recipe_emit_dir, outs[name], blocks)
         assert code == 0, printed
 
-    def compared(name: str, *flags: str) -> tuple[int, str]:
+    def compared(name: str, command: str) -> tuple[int, str]:
         capsys.readouterr()
-        code = main(["compare", str(outs[name]), str(outs[name]), *flags])
+        export = {"<expected>": str(outs[name]), "<actual>": str(outs[name])}
+        code = main([export.get(word, word) for word in command.split()])
         printed = capsys.readouterr()
         return code, printed.out + printed.err
 
-    code, said = compared("listed")
+    code, said = compared("listed", "compare <expected> <actual>")
     assert (code, "example.value has unsupported type VARCHAR[]" in said) == (2, True)
     assert "dim_patient" not in said
-    code, said = compared("listed", *others.split())
+    code, said = compared("listed", others)
     assert (code, "dim_patient: equal" in said) == (0, True)
-    code, said = compared("as_json")
+    code, said = compared("as_json", "compare <expected> <actual>")
     assert (code, "example: equal" in said) == (0, True)
 
 
