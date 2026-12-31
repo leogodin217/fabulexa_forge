@@ -26,7 +26,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Literal, NoReturn
 
 from fabulexa_forge._sql import (
-    cast_to_declared_type,
+    empty_relation_sql,
     is_numeric_type,
     quote_identifier,
 )
@@ -417,16 +417,6 @@ def _over(names: "Iterable[str]", relation_of: "Mapping[str, str]") -> str:
     return f"WITH {tables} " if tables else ""
 
 
-def _empty_relation(columns: "Sequence[tuple[str, str]]") -> str:
-    """A SELECT of no rows with these columns."""
-    nulls = ", ".join(
-        f"{cast_to_declared_type('NULL', sql_type, try_cast=False)}"
-        f" AS {quote_identifier(name)}"
-        for name, sql_type in columns
-    )
-    return f"SELECT {nulls} WHERE false"
-
-
 def _build(emit: "Emit", spec: QuerySpec) -> None:
     """Store a finished table's rows now, before a query or a count of links reads
     them: what fails here is the table's own, and no query's.
@@ -504,7 +494,7 @@ def _result_columns(
     for read in query.text.reads:
         if read not in columns:
             _refuse(name, f"it reads '{read}', which this export does not have")
-    empty = {read: _empty_relation(columns[read]) for read in query.text.reads}
+    empty = {read: empty_relation_sql(columns[read]) for read in query.text.reads}
     with _author_mistakes(name):
         found = _described(
             emit,

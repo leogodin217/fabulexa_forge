@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
+from fabulexa_forge._sql import empty_relation_sql
 from fabulexa_forge.config.models import canonical_supplement_type
 from fabulexa_forge.errors import (
     ExportError,
@@ -429,14 +430,10 @@ def _supplement_relation_sql(
 
     Returns:
         The `VALUES`-and-cast `SELECT`, ordered by position (position
-        projected away); for zero rows the typed empty-relation form
-        (`SELECT CAST(NULL AS <type>) AS <col>, … WHERE false`).
+        projected away); for zero rows `empty_relation_sql`.
     """
     if not rows:
-        projections = ", ".join(
-            f'CAST(NULL AS {ctype}) AS "{name}"' for name, ctype in columns
-        )
-        return f"SELECT {projections} WHERE false"
+        return empty_relation_sql(columns)
     raw = _supplement_raw_relation_sql(rows, len(columns))
     projections = ", ".join(
         f'CAST("_c{i}" AS {ctype}) AS "{name}"'
@@ -558,9 +555,8 @@ def compile_supplement_specs(
     Each spec's SQL is the VALUES-and-cast relation over the resolved text
     rows: a leading row-position column, every cell a VARCHAR literal or
     NULL, one CAST per declared column to its canonical type, ordered by
-    position with the position projected away; the typed
-    `SELECT CAST(NULL AS <type>) AS <col>, … WHERE false` form for zero
-    rows. Carries no keys, empty `provenance` / `kind_values`, the author's
+    position with the position projected away; `empty_relation_sql` for
+    zero rows. Carries no keys, empty `provenance` / `kind_values`, the author's
     `descriptions` as `author_descriptions`, the author's `description` as
     `author_table_description`, the `side_table` shape, and a
     `SupplementSource`.

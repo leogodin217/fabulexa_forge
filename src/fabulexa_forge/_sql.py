@@ -288,6 +288,26 @@ def cast_to_declared_type(expr: str, sql_type: str, *, try_cast: bool) -> str:
     return f"{function}({expr} AS {sql_type})"
 
 
+def empty_relation_sql(columns: "Sequence[tuple[str, str]]") -> str:
+    """A SELECT of no rows whose columns have these names and types.
+
+    Args:
+        columns: (name, DuckDB type) pairs, in order.
+
+    Returns:
+        `SELECT CAST(NULL AS <type>) AS "<name>", … WHERE false`.
+
+    Raises:
+        SidecarStructureError: As `cast_to_declared_type`.
+    """
+    nulls = ", ".join(
+        f"{cast_to_declared_type('NULL', sql_type, try_cast=False)}"
+        f" AS {quote_identifier(name)}"
+        for name, sql_type in columns
+    )
+    return f"SELECT {nulls} WHERE false"
+
+
 def render_typed_literal(value: str, sql_type: str) -> str:
     """Render a scalar value as a SQL literal of a declared type.
 
