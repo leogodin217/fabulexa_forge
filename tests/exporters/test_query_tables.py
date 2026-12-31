@@ -347,7 +347,7 @@ def test_one_query_table_alone_is_what_it_is_among_all(shop: Path) -> None:
 def test_an_export_without_query_tables_runs_none_of_this(
     shop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for name in ("_described", "_result_columns", "_made", "_check_links"):
+    for name in ("_described", "_result_columns", "_made", "_check_link"):
         monkeypatch.setattr(query_tables, name, None)
     export_shop(shop, shop_config(), _target(tmp_path, "csv"), "csv")
 
@@ -458,7 +458,16 @@ def test_a_warehouse_table_called_history_hides_nothing(
         before = emit.query("SELECT count(*) FROM history", ())
         queries = query_tables.read_query_tables(config)
         finished = {"history": _finished(emit, "SELECT 'x' AS id")}
-        made = query_tables.compile_query_tables(emit, queries, finished, "create")
+        plan = query_tables.plan_query_tables(
+            emit,
+            queries,
+            {"history": "SELECT 'x' AS id"},
+            "create",
+            discard_notice_sink,
+        )
+        made = query_tables.compile_query_tables(
+            emit, plan, finished, discard_notice_sink
+        )
         assert emit.query(made["seen"].sql, ()) == [("x",)]
         assert emit.query("SELECT count(*) FROM history", ()) == before
     assert _rows(shop, config, tmp_path, "seen") == [("c001",), ("c002",), ("c003",)]

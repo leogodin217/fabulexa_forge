@@ -77,7 +77,8 @@ def export_dimensional(
         The invocation's `ExportReport`: one `TableReport` per declared table
         (but a table a marked bundle omits, `resolve_table`), then `dim_date`
         when `config.date_dimension` is present, then one per supplement and one
-        per query table, each in declaration order (`0` row count for a table
+        per query table (but one a marked bundle leaves out, `plan_query_tables`),
+        each in declaration order (`0` row count for a table
         whose grain resolved to no rows; such a table is still emitted — empty
         typed DuckDB table or header-only CSV — never dropped). Both writers
         obey this rule identically.
@@ -99,7 +100,8 @@ def export_dimensional(
             does not produce.
         DateRefOutOfRange: A `date_ref` value lies outside the declared
             `date_dimension` range.
-        QueryTableRefused: What a query table's columns or rows show.
+        QueryTableRefused: What a query table's columns or rows show; on a marked
+            bundle only a value its query fails on.
         ExportRuntimeError: `out` exists and is not a DuckDB file
             (fmt='duckdb'), a writer fails, or the companion artifacts fail
             to write.

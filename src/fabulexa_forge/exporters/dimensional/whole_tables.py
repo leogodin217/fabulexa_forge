@@ -30,6 +30,9 @@ class WholeTables:
     specs: Filled by the compile, name -> the table whole at the moment: the
         table's spec, its one part a SELECT of every row in the table's order. A
         wanted table that a marked bundle omits has no entry.
+    selects: Filled beside `specs`, name -> the same rows as one SELECT that reads
+        nothing stored here, so that its columns can be described before the table is
+        built.
     """
 
     def __init__(self, names: frozenset[str]) -> None:
@@ -40,6 +43,7 @@ class WholeTables:
         """
         self.names = names
         self.specs: dict[str, QuerySpec] = {}
+        self.selects: dict[str, str] = {}
 
     def store(self, spec: "QuerySpec", horizon: int | None) -> "QuerySpec":
         """Have a wanted table's rows stored, and read from there.
@@ -60,6 +64,9 @@ class WholeTables:
         """
         if spec.table_name not in self.names:
             return spec
+        self.selects[spec.table_name] = " UNION ALL ".join(
+            f"SELECT * FROM ({part})" for part in spec.parts
+        )
         relations = tuple(
             staged_relation(partial(create_temp_table_from, part), horizon, False)
             for part in spec.parts

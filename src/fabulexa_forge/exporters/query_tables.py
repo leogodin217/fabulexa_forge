@@ -5,14 +5,16 @@ can be made; `compile_query_tables` turns them into compiled tables like any oth
 beside the calendar and the supplements. It knows compiled tables by name and
 nothing of grains, windows or tapes: whoever calls it hands it each table a query
 reads or links to, whole at the moment exported. `plan_query_tables` is its first
-half, all that shows without a row: a playback runs it when it is opened.
+half, all that shows without a row: a playback runs it when it is opened, and an
+export before anything is built.
 
 A query sees the finished tables under their published names only while it runs, as
 a `WITH` in front of it, so none of them ever hides a table of the bundle. Its
 answer is a staged relation of that moment, built on one thread, which the checks,
 later queries and the writer read; the query runs once. What the columns show is
-refused before any query runs, what the rows show before anything is written.
-See query-tables.md.
+refused before any query runs, what the rows show before anything is written. On a
+bundle `corrupt` marked most of it is a notice instead (`_noticed`); see
+query-tables.md § On a corrupted bundle.
 """
 
 from __future__ import annotations
@@ -39,6 +41,13 @@ from fabulexa_forge.exporters.reserved_names import (
     is_reserved_column_name,
     is_reserved_table_name,
 )
+from fabulexa_forge.notices import (
+    QUERY_TABLE_ENTRY_DROPPED,
+    QUERY_TABLE_KEY_DUPLICATE,
+    QUERY_TABLE_LEFT_OUT,
+    QUERY_TABLE_LINK_BROKEN,
+    Notice,
+)
 from fabulexa_forge.reader.carriage import survives_arrow
 from fabulexa_forge.reader.errors import RunDatabaseError, SidecarStructureError
 from fabulexa_forge.reader.staging import (
@@ -51,6 +60,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Generator, Iterable, Mapping, Sequence
 
     from fabulexa_forge.config.models import ExportConfig, QueryTableDecl
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.query_text import QueryText
     from fabulexa_forge.reader.emit import Emit
 
@@ -61,6 +71,25 @@ _MOMENT_TYPE_RE = re.compile(r"DATE|TIMESTAMP(_S|_MS|_NS)?")
 """The types that name a day or a time of a day without a zone, as DuckDB reports
 them. A `TIMESTAMP WITH TIME ZONE` equals such a value in one reader's zone and not
 in another's."""
+
+_WRITTEN = "the table is written all the same, since the bundle is corrupted"
+"""What a notice says becomes of a table whose rows are not what it declares."""
+
+_TRY_HINT = (
+    "\nThis bundle is corrupted: TRY(…) directly around the cast or function that fails"
+    " on a damaged value makes it a missing one, as in sum(TRY(CAST(x AS BIGINT)))"
+)
+"""What a refusal for a value adds on a marked bundle. Around the sum it fails again."""
+
+_SEVERAL_ROWS = "More than one row returned by a subquery"
+"""How DuckDB's message begins where a subquery that stands for a value finds several
+rows. DuckDB takes no TRY around a subquery, and the setting that it advises would
+give any of the rows."""
+
+_JOIN_HINT = (
+    "\nRead them with a JOIN instead of the subquery: it takes every row it finds"
+)
+"""What the refusal for such a subquery says in place of DuckDB's advice."""
 
 _QUOTED_LINE_RE = re.compile(r"^LINE (\d+): (.*\n)( *\^)", re.MULTILINE)
 """The line DuckDB quotes at the end of a message, and the mark under it."""
@@ -189,75 +218,129 @@ def read_beside(queries: "Sequence[QueryTable]", table: str) -> dict[str, str]:
     return found
 
 
+@dataclass(frozen=True)
+class QueryPlan:
+    """The query tables an export will have, before a query has run."""
+
+    tables: tuple[tuple[QueryTable, QuerySpec], ...]
+    """Each with its compiled table but for the rows, in the order in which they can
+    be made. On a marked bundle those left out are not here."""
+    columns: "Mapping[str, Sequence[tuple[str, str]]]"
+    """These tables' and every other described one's columns and types, by name."""
+
+    @property
+    def queries(self) -> tuple[QueryTable, ...]:
+        """The query tables alone."""
+        return tuple(query for query, _ in self.tables)
+
+
 def plan_query_tables(
     emit: "Emit",
     queries: "Sequence[QueryTable]",
     selects: "Mapping[str, str]",
     write_mode: Literal["create", "replace"],
-) -> "tuple[list[QuerySpec], dict[str, list[tuple[str, str]]]]":
+    notice_sink: "NoticeSink",
+) -> QueryPlan:
     """Everything about the query tables but their rows: each query is checked by its
     columns alone, over empty tables of the right types. No query runs, and DuckDB
     describes a SELECT without running it.
 
+    On a bundle `corrupt` marked, a query whose columns show a mistake is left out
+    with a notice, and so is every one that reads it; an entry of `descriptions` or
+    `references` that points nowhere is dropped with one. None of it depends on a row,
+    so it is the same at every moment.
+
     Args:
         emit: The open emit whose session describes them.
-        queries: As `compile_query_tables`.
-        selects: Every other table they read or link to, as one SELECT.
-        write_mode: As `compile_query_tables`.
+        queries: The query tables to make, each after those it reads, with every one
+            that another reads or links to.
+        selects: Every other table they read or link to, as one SELECT; without
+            those that a marked bundle omits.
+        write_mode: 'create' for a full export, 'replace' for a windowed one: a row
+            of a query's answer can go, so a day's changes are never enough.
+        notice_sink: Receiver for the notices.
 
     Returns:
-        Each query's compiled table without its parts, `queries`' order; and every
-        table's columns and types, by its name.
+        The plan.
 
     Raises:
-        QueryTableRefused: DuckDB refuses a query, or its columns show a mistake.
+        QueryTableRefused: On an unmarked bundle, DuckDB refuses a query, or its
+            columns show a mistake.
         RunDatabaseError: DuckDB cannot describe a table of `selects`.
     """
     columns = {
         name: _described(emit, f"DESCRIBE {select}") for name, select in selects.items()
     }
+    kept: list[QueryTable] = []
     for query in queries:
-        columns[query.decl.name] = _result_columns(emit, query, columns)
-    return [_documented(query, columns, write_mode) for query in queries], columns
+        with _noticed(
+            emit,
+            notice_sink,
+            QUERY_TABLE_LEFT_OUT,
+            "the table is left out of this corrupted bundle's export",
+        ):
+            columns[query.decl.name] = _result_columns(emit, query, columns)
+            kept.append(query)
+    return QueryPlan(
+        tuple(
+            (query, _documented(emit, query, columns, write_mode, notice_sink))
+            for query in kept
+        ),
+        columns,
+    )
 
 
 def compile_query_tables(
     emit: "Emit",
-    queries: "Sequence[QueryTable]",
+    plan: QueryPlan,
     finished: "Mapping[str, QuerySpec]",
-    write_mode: Literal["create", "replace"],
+    notice_sink: "NoticeSink",
 ) -> dict[str, QuerySpec]:
-    """Make the query tables of one moment.
+    """Make the query tables of one moment: each query runs, in order, and its key is
+    counted; then the links.
 
-    First every query is checked by its columns alone (`plan_query_tables`); then each
-    runs, in order, and its key is counted; then the links.
+    On a bundle `corrupt` marked, a key that repeats and a link that leads nowhere are
+    notices, and the table is written: nothing is reconciled by its key, so it is right
+    all the same. A value that a query cannot take is refused there too; to leave the
+    table out would leave yesterday's standing in a drip.
 
     Args:
         emit: The open emit whose session runs the queries.
-        queries: The query tables to make, each after those it reads, with every one
-            that another reads or links to.
+        plan: The query tables, checked by their columns (`plan_query_tables`).
         finished: Every other table they read or link to, whole at the moment.
-        write_mode: 'create' for a full export, 'replace' for a windowed one: a row
-            of a query's answer can go, so a day's changes are never enough.
+        notice_sink: Receiver for the notices.
 
     Returns:
-        Output name -> compiled table, in `queries`' order.
+        Output name -> compiled table, in the plan's order.
 
     Raises:
-        QueryTableRefused: A query fails, or its columns or rows show a mistake.
-        RunDatabaseError: A table of `finished` cannot be built, or DuckDB runs out
-            of memory or disk.
+        QueryTableRefused: A query fails on a value; or, on an unmarked bundle, a key
+            repeats or a link has values without a row.
+        RunDatabaseError: A table of `finished` that one of them reads or links to
+            cannot be built, for a damaged date say: that table's failure, by its
+            name, whoever needs it. Or DuckDB runs out of memory or disk.
     """
     register_spec_staging(emit, finished.values())
-    selects = {name: spec.sql for name, spec in finished.items()}
-    unmade, columns = plan_query_tables(emit, queries, selects, write_mode)
-
+    needed = {
+        name
+        for query, spec in plan.tables
+        for name in (*query.text.reads, *(r.table for (r,) in spec.references.values()))
+    }
+    for name, spec in finished.items():
+        if name in needed:
+            _build(emit, spec)
     tables = dict(finished)
-    for query, spec in zip(queries, unmade, strict=True):
-        tables[spec.table_name] = _made(emit, query, spec, tables)
-    made = {query.decl.name: tables[query.decl.name] for query in queries}
+    for query, spec in plan.tables:
+        tables[spec.table_name] = _made(
+            emit, query, spec, tables, plan.columns[spec.table_name], notice_sink
+        )
+    made = {spec.table_name: tables[spec.table_name] for _, spec in plan.tables}
     for spec in made.values():
-        _check_links(emit, spec, tables, columns)
+        for column, (reference,) in spec.references.items():
+            with _noticed(emit, notice_sink, QUERY_TABLE_LINK_BROKEN, _WRITTEN):
+                _check_link(
+                    emit, spec, column, reference, tables[reference.table], plan.columns
+                )
     return made
 
 
@@ -268,6 +351,26 @@ def _refuse(name: str, reason: str) -> NoReturn:
         QueryTableRefused: Always.
     """
     raise QueryTableRefused(f"query table '{name}': {reason}")
+
+
+@contextmanager
+def _noticed(
+    emit: "Emit", notice_sink: "NoticeSink", code: str, result: str
+) -> "Generator[None, None, None]":
+    """On a bundle `corrupt` marked, make a refusal of the body one notice, the first
+    line of its message and `result`; the body ends there. On any other bundle the
+    refusal stands.
+
+    Raises:
+        QueryTableRefused: The body's, on an unmarked bundle.
+    """
+    try:
+        yield
+    except QueryTableRefused as refused:
+        if not emit.sidecar.forge_corruption:
+            raise
+        first_line, _, _ = str(refused).partition("\n")
+        notice_sink(Notice(code, f"{first_line.rstrip('.!')}; {result}"))
 
 
 def _found(written: str, names: "Iterable[str]") -> str | None:
@@ -326,13 +429,27 @@ def _empty_relation(columns: "Sequence[tuple[str, str]]") -> str:
     return f"SELECT {nulls} WHERE false"
 
 
+def _build(emit: "Emit", spec: QuerySpec) -> None:
+    """Store a finished table's rows now, before a query or a count of links reads
+    them: what fails here is the table's own, and no query's.
+
+    Raises:
+        RunDatabaseError: The table cannot be built; it names the table.
+    """
+    try:
+        emit.probe(f"SELECT 1 FROM ({spec.sql}) LIMIT 0", ())
+    except RunDatabaseError as exc:
+        raise RunDatabaseError(f"table '{spec.table_name}': {exc}") from exc.__cause__
+
+
 @contextmanager
 def _author_mistakes(
-    name: str, link: str | None = None
+    name: str, link: str | None = None, hint: str = ""
 ) -> "Generator[None, None, None]":
     """Refuse the query table `name` for whatever DuckDB finds wrong in the body,
     which runs nothing but its query, or the count of `link`, over tables that are
-    there already.
+    there already (`_build`). `hint` ends the refusal of a query, unless a subquery
+    found several rows, which has its own.
 
     Raises:
         QueryTableRefused: DuckDB refuses the query or fails on a value; its message,
@@ -353,6 +470,9 @@ def _author_mistakes(
             raise RunDatabaseError(f"query table '{name}': {exc}") from cause
         if link is None:
             message = _QUOTED_LINE_RE.sub(_on_author_line, str(cause))
+            if _SEVERAL_ROWS in message:
+                message, hint = message.partition("\n")[0], _JOIN_HINT
+            message += hint
         else:
             message = f"{link} cannot be compared: {str(cause).partition(chr(10))[0]}"
         raise QueryTableRefused(f"query table '{name}': {message}") from exc
@@ -371,16 +491,21 @@ def _result_columns(
     query: QueryTable,
     columns: "Mapping[str, Sequence[tuple[str, str]]]",
 ) -> list[tuple[str, str]]:
-    """A query's result columns, found without running it.
+    """A query's result columns, found without running it, the key among them.
 
     The query stands in a `UNION ALL` with itself: there its columns keep their
     names, where a subquery would number two of the same name.
 
     Raises:
-        QueryTableRefused: DuckDB refuses the query, or a column's name or type
-            cannot be exported.
+        QueryTableRefused: A marked bundle's export lacks a table the query reads
+            (DuckDB is not asked: it would find a table of the bundle under that
+            name); DuckDB refuses the query; a column's name or type cannot be
+            exported; or `key` names a column that does not exist, or one twice.
     """
     name, select = query.decl.name, query.text.select
+    for read in query.text.reads:
+        if read not in columns:
+            _refuse(name, f"it reads '{read}', which this export does not have")
     empty = {read: _empty_relation(columns[read]) for read in query.text.reads}
     with _author_mistakes(name):
         found = _described(
@@ -417,69 +542,115 @@ def _result_columns(
                 f"result column '{column}' is a {sql_type}, which cannot be exported;"
                 " cast it to another type",
             )
+    named: list[str] = []
+    for column in query.decl.key:
+        named.append(_spelled(query.decl, "key", column, found, named))
     return found
 
 
+def _spelled(
+    decl: "QueryTableDecl",
+    entry: str,
+    written: str,
+    columns: "Sequence[tuple[str, str]]",
+    named: "Collection[str]",
+) -> str:
+    """The result column that a setting names as `written`, as the query spells it.
+
+    Args:
+        decl: The query table's declaration.
+        entry: The setting: `key`, `descriptions` or `references`.
+        written: The name in it.
+        columns: The result's columns and types.
+        named: The columns that `entry` has named so far.
+
+    Raises:
+        QueryTableRefused: The result has no such column, or `entry` named it before.
+    """
+    own = [column for column, _ in columns]
+    column = _found(written, own)
+    if column is None:
+        _refuse(
+            decl.name,
+            f"{entry}: the query's result has no column '{written}'; it has"
+            f" {', '.join(own)}",
+        )
+    if column in named:
+        _refuse(decl.name, f"{entry}: names column '{column}' twice")
+    return column
+
+
 def _documented(
+    emit: "Emit",
     query: QueryTable,
     columns: "Mapping[str, Sequence[tuple[str, str]]]",
     write_mode: Literal["create", "replace"],
+    notice_sink: "NoticeSink",
 ) -> QuerySpec:
     """The compiled table but for its rows: what the author says of its columns, each
-    name spelled as the export spells it.
+    name spelled as the export spells it. An entry that points nowhere is dropped with
+    a notice on a marked bundle.
 
     Raises:
-        QueryTableRefused: `key`, `descriptions` or `references` names a column that
-            does not exist, or one column twice.
+        QueryTableRefused: On an unmarked bundle, `descriptions` or `references` names
+            a column that does not exist, or one column twice.
     """
     decl = query.decl
-    own = [column for column, _ in columns[decl.name]]
-
-    def spelled(entry: str, written: "Iterable[str]") -> dict[str, str]:
-        """Each name `entry` gives a result column -> the column's own."""
-        found: dict[str, str] = {}
-        for name in written:
-            column = _found(name, own)
-            if column is None:
-                _refuse(
-                    decl.name,
-                    f"{entry}: the query's result has no column '{name}'; it has"
-                    f" {', '.join(own)}",
-                )
-            if column in found.values():
-                _refuse(decl.name, f"{entry}: names column '{column}' twice")
-            found[name] = column
-        return found
-
-    spelled("key", decl.key)
-    descriptions = decl.descriptions or {}
-    described = spelled("descriptions", descriptions)
-    linking = spelled("references", query.links)
+    own = columns[decl.name]
+    dropping = partial(
+        _noticed,
+        emit,
+        notice_sink,
+        QUERY_TABLE_ENTRY_DROPPED,
+        "the entry is dropped, since the bundle is corrupted",
+    )
+    descriptions: dict[str, str] = {}
+    for written, text in (decl.descriptions or {}).items():
+        with dropping():
+            column = _spelled(decl, "descriptions", written, own, descriptions)
+            descriptions[column] = text
     references: dict[str, tuple[ColumnReference, ...]] = {}
     for written, (table, target) in query.links.items():
-        there = [column for column, _ in columns[table]]
-        column = _found(target, there)
-        if column is None:
-            _refuse(
-                decl.name,
-                f"references: '{written}' links to '{table}.{target}', and '{table}'"
-                f" has no column '{target}'; it has {', '.join(there)}",
-            )
-        references[linking[written]] = (
-            ColumnReference(table=table, column=column, when=None, partial=False),
-        )
+        with dropping():
+            column = _spelled(decl, "references", written, own, references)
+            references[column] = (_target(decl, written, table, target, columns),)
     return QuerySpec(
         table_name=decl.name,
         parts=(),
         write_mode=write_mode,
         shape=TableShape(form="query_table", start=None, end=None, selected=False),
-        author_descriptions={
-            described[written]: text for written, text in descriptions.items()
-        },
+        author_descriptions=descriptions,
         author_table_description=decl.description,
         references=references,
         query=QuerySource(sql=decl.query, tables=query.text.reads),
     )
+
+
+def _target(
+    decl: "QueryTableDecl",
+    written: str,
+    table: str,
+    target: str,
+    columns: "Mapping[str, Sequence[tuple[str, str]]]",
+) -> ColumnReference:
+    """Where the link of the column `written` leads.
+
+    Raises:
+        QueryTableRefused: The export lacks the table, which only a marked bundle's
+            can, or the table has no such column.
+    """
+    link = f"references: '{written}' links to '{table}.{target}'"
+    if table not in columns:
+        _refuse(decl.name, f"{link}, and this export does not have '{table}'")
+    there = [column for column, _ in columns[table]]
+    column = _found(target, there)
+    if column is None:
+        _refuse(
+            decl.name,
+            f"{link}, and '{table}' has no column '{target}'; it has"
+            f" {', '.join(there)}",
+        )
+    return ColumnReference(table=table, column=column, when=None, partial=False)
 
 
 def _made(
@@ -487,28 +658,37 @@ def _made(
     query: QueryTable,
     unmade: QuerySpec,
     tables: "Mapping[str, QuerySpec]",
+    columns: "Sequence[tuple[str, str]]",
+    notice_sink: "NoticeSink",
 ) -> QuerySpec:
     """Run a query and keep its answer.
 
     The rows stand as the query orders them, or by the key where it ends in no
-    order. The answer belongs to the moment of the tables it reads; over tables that
-    are the same at every moment it does too.
+    order; on a marked bundle, where a key may repeat, then by all other columns. The
+    answer belongs to the moment of the tables it reads; over tables that are the same
+    at every moment it does too.
 
     Args:
         emit: The open emit.
         query: The query table.
         unmade: Its compiled table but for the rows.
         tables: Every table it reads, stored, the query tables before it included.
+        columns: Its result's columns and types.
+        notice_sink: Receiver for the notice of a key that repeats.
 
     Returns:
         `unmade` over the stored answer.
 
     Raises:
-        QueryTableRefused: The query fails on a value, or its key repeats.
+        QueryTableRefused: The query fails on a value, or on an unmarked bundle its
+            key repeats.
     """
     name, text = query.decl.name, query.text
     key = ", ".join(map(quote_identifier, query.decl.key))
+    marked = bool(emit.sidecar.forge_corruption)
     order = "" if text.ordered else f" ORDER BY {key}"
+    if order and marked:
+        order += "".join(f", {quote_identifier(column)}" for column, _ in columns)
     read = tuple(
         dict.fromkeys(relation for n in text.reads for relation in tables[n].staged)
     )
@@ -527,27 +707,30 @@ def _made(
     values = ", ".join(
         f"CAST({quote_identifier(column)} AS VARCHAR)" for column in query.decl.key
     )
-    with _author_mistakes(name):
+    with _author_mistakes(name, hint=_TRY_HINT if marked else ""):
         repeated = emit.probe(
             f"SELECT count(*) OVER (), {values} FROM ({made.sql})"
             f" GROUP BY {key} HAVING count(*) > 1 ORDER BY ALL LIMIT 1",
             (),
         )
-    if repeated:
-        count, *example = repeated[0]
-        shown = ", ".join("NULL" if v is None else repr(v) for v in example)
-        _refuse(
-            name,
-            f"key ({', '.join(query.decl.key)}) does not name one row: {count}"
-            f" value(s) repeat, such as ({shown})",
-        )
+    with _noticed(emit, notice_sink, QUERY_TABLE_KEY_DUPLICATE, _WRITTEN):
+        if repeated:
+            count, *example = repeated[0]
+            shown = ", ".join("NULL" if v is None else repr(v) for v in example)
+            _refuse(
+                name,
+                f"key ({', '.join(query.decl.key)}) does not name one row: {count}"
+                f" value(s) repeat, such as ({shown})",
+            )
     return made
 
 
-def _check_links(
+def _check_link(
     emit: "Emit",
     spec: QuerySpec,
-    tables: "Mapping[str, QuerySpec]",
+    column: str,
+    reference: ColumnReference,
+    target: QuerySpec,
     columns: "Mapping[str, Sequence[tuple[str, str]]]",
 ) -> None:
     """Refuse a link with values that have no row in its target, a missing value
@@ -557,7 +740,9 @@ def _check_links(
     Args:
         emit: The open emit.
         spec: The query table, made.
-        tables: Every table it links to, whole at the moment.
+        column: Its linking column.
+        reference: Where the link leads.
+        target: That table, whole at the moment.
         columns: Every table's columns and types.
 
     Raises:
@@ -565,35 +750,34 @@ def _check_links(
             compared as text names both types. Or DuckDB cannot compare the two
             columns.
     """
-    own_types = dict(columns[spec.table_name])
-    for column, (reference,) in spec.references.items():
-        assert reference.column is not None
-        target = tables[reference.table]
-        register_spec_staging(emit, (spec, target))
-        value, there = quote_identifier(column), quote_identifier(reference.column)
-        target_types = dict(columns[reference.table])
-        types = own_types[column], target_types[reference.column]
-        as_text = links_as_text(*types)
-        if as_text:
-            value, there = f"CAST({value} AS VARCHAR)", f"CAST({there} AS VARCHAR)"
-        link = f"references: '{column}' links to '{reference.table}.{reference.column}'"
-        with _author_mistakes(spec.table_name, f"{link}, but they"):
-            lost = emit.probe(
-                "SELECT count(*) OVER (), CAST(v AS VARCHAR) FROM"
-                f" (SELECT DISTINCT {value} AS v FROM ({spec.sql})) AS own"
-                f" ANTI JOIN (SELECT {there} AS t FROM ({target.sql})) AS target"
-                " ON own.v = target.t WHERE v IS NOT NULL ORDER BY ALL LIMIT 1",
-                (),
-            )
-        if lost:
-            count, example = lost[0]
-            _refuse(
-                spec.table_name,
-                f"{link}, but {count} value(s) have no row there, such as {example!r}"
-                + (
-                    f"; the link leads from {types[0]} to {types[1]}, which are"
-                    f" compared as text: cast '{column}' to {types[1]} in the query"
-                    if as_text
-                    else ""
-                ),
-            )
+    assert reference.column is not None
+    register_spec_staging(emit, (spec, target))
+    value, there = quote_identifier(column), quote_identifier(reference.column)
+    types = (
+        dict(columns[spec.table_name])[column],
+        dict(columns[reference.table])[reference.column],
+    )
+    as_text = links_as_text(*types)
+    if as_text:
+        value, there = f"CAST({value} AS VARCHAR)", f"CAST({there} AS VARCHAR)"
+    link = f"references: '{column}' links to '{reference.table}.{reference.column}'"
+    with _author_mistakes(spec.table_name, f"{link}, but they"):
+        lost = emit.probe(
+            "SELECT count(*) OVER (), CAST(v AS VARCHAR) FROM"
+            f" (SELECT DISTINCT {value} AS v FROM ({spec.sql})) AS own"
+            f" ANTI JOIN (SELECT {there} AS t FROM ({target.sql})) AS target"
+            " ON own.v = target.t WHERE v IS NOT NULL ORDER BY ALL LIMIT 1",
+            (),
+        )
+    if lost:
+        count, example = lost[0]
+        _refuse(
+            spec.table_name,
+            f"{link}, but {count} value(s) have no row there, such as {example!r}"
+            + (
+                f"; the link leads from {types[0]} to {types[1]}, which are"
+                f" compared as text: cast '{column}' to {types[1]} in the query"
+                if as_text
+                else ""
+            ),
+        )

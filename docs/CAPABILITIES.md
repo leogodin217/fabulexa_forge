@@ -764,7 +764,8 @@ Each mode reads the same emit and writes a different target shape.
   refused before anything is written. The table is delivered whole (`snapshot`) in a
   full export, every portion, a range and shaped playback, and the manifest shows its
   query under `tables[].query`. On a corrupted bundle the query reads the damaged
-  tables. How to write one: [`recipes/README.md`](recipes/README.md#query-tables); the
+  tables; a repeated key or a broken link is a notice, and a query table whose columns
+  are gone is left out with one. How to write one: [`recipes/README.md`](recipes/README.md#query-tables); the
   design: [`architecture/pending/query-tables.md`](architecture/pending/query-tables.md).
   *Teaches: the model answer to "build this table yourself", in the language the
   learner uses.*

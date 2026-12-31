@@ -6,8 +6,9 @@ share it.
 is the caller-supplied receiver every policing surface calls synchronously as a
 notice is discovered; `render_notice_stderr` is the CLI's sink. A notice never
 alters the exit code, and notices in general never alter output data or table
-sets — see docs/architecture/notices.md § Semantics. The one exception is
-`column_absent_notice`: on a bundle `corrupt` marked, a column the config names
+sets — see docs/architecture/notices.md § Semantics. The exceptions are
+`QUERY_TABLE_LEFT_OUT`, a query table that a bundle `corrupt` marked cannot give,
+and `column_absent_notice`: on a bundle `corrupt` marked, a column the config names
 but the bundle lacks is reported by it and resolved by the mode (omitted, a
 predicate matching no row, an omitted table), so that notice names a change
 to the output the corruption forced. `BundleTableSites` is that rule at the
@@ -39,6 +40,10 @@ __all__ = [
     "JSON_KEY_UNSEEN",
     "MATCHES_NO_ROW",
     "OMITTED_FROM_OUTPUT",
+    "QUERY_TABLE_ENTRY_DROPPED",
+    "QUERY_TABLE_KEY_DUPLICATE",
+    "QUERY_TABLE_LEFT_OUT",
+    "QUERY_TABLE_LINK_BROKEN",
     "REFERENCE_UNRENDERABLE",
     "STREAM_VALUE_SENT_AS_TEXT",
     "WINDOW_KEY_DUPLICATE",
@@ -76,6 +81,21 @@ length of time is not a whole number of the elected unit."""
 BOOL_TEXT_UNMATCHED: Final = "bool-text-unmatched"
 """The notice code for an output column of a marked bundle rendering NULL where a
 text is neither of the two a `bool_parse` election names."""
+
+QUERY_TABLE_LEFT_OUT: Final = "query-table-left-out"
+"""The notice code for a query table a marked bundle's export does not have: the
+columns its query reads, or a table, are gone or of a type it cannot take."""
+
+QUERY_TABLE_ENTRY_DROPPED: Final = "query-table-entry-dropped"
+"""The notice code for a `descriptions` or `references` entry of a query table that
+names a column or table a marked bundle's export does not have."""
+
+QUERY_TABLE_KEY_DUPLICATE: Final = "query-table-key-duplicate"
+"""The notice code for a query table of a marked bundle whose key repeats."""
+
+QUERY_TABLE_LINK_BROKEN: Final = "query-table-link-broken"
+"""The notice code for a query table of a marked bundle with a link that has values
+without a row in its target, or that DuckDB cannot compare."""
 
 STREAM_VALUE_SENT_AS_TEXT: Final = "stream-value-sent-as-text"
 """The notice code for a stream field some of whose events carry a value as the

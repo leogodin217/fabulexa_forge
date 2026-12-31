@@ -461,8 +461,8 @@ make rows out of their arguments (`range`, `unnest`) work as in DuckDB.
 The table is in the README and the manifest like any other, and the manifest shows the query.
 Every daily portion holds it whole, as the query answers at that moment. A `--from` / `--to`
 range does too: its query reads all rows up to the range's end, not only the period's. If the
-query reads `dim_date` as well, `date_dimension` has to cover the dates of all those rows, or
-the export stops: a join would drop the others without a word.
+query reads `dim_date` as well, `date_dimension` has to cover the date keys (`date_ref` columns)
+of all those rows, or the export stops: a join would drop the others without a word.
 
 ### What is refused, and what to write instead
 
@@ -481,6 +481,7 @@ the published tables. The message names the table and says why, and no file is w
 | `SELECT patient_id FROM dim_patient LIMIT 1` | takes whichever row comes first; so do `OFFSET` and `DISTINCT ON` | `SELECT patient_id FROM dim_patient ORDER BY patient_id LIMIT 1` |
 | `SELECT status, count(*) FROM fact_status_stay GROUP BY status` | the column has no usable name | `SELECT status, count(*) AS stays FROM fact_status_stay GROUP BY status` |
 | `SELECT * FROM fact_status_stay AS s JOIN dim_patient AS p ON s.patient_id = p.patient_id` | `patient_id` is there twice | `SELECT * FROM fact_status_stay JOIN dim_patient USING (patient_id)` |
+| `SELECT patient_id, (SELECT status FROM fact_status_stay AS stay WHERE stay.patient_id = patient.patient_id) AS status FROM dim_patient AS patient` | the subquery stands for one value and finds several rows. That depends on the data: a query can pass until a second row comes | `SELECT patient_id, status, started_at FROM dim_patient JOIN fact_status_stay USING (patient_id)` |
 | `PIVOT fact_status_stay ON status USING count(*) GROUP BY patient_id` | its columns would depend on the data | `PIVOT fact_status_stay ON status IN ('pending', 'active') USING count(*) GROUP BY patient_id` |
 | `FROM records__patient`, `FROM 'dim_patient.csv'`, `FROM main.dim_patient` | the bundle, a file, a name with a schema: only finished tables, by their plain name | `FROM dim_patient` |
 | `WITH dim_patient AS (FROM dim_patient WHERE full_name = 'Bob') FROM dim_patient` | a `WITH` takes the name of the table it reads, which DuckDB calls a circle | `WITH bob AS (FROM dim_patient WHERE full_name = 'Bob') FROM bob` |
@@ -494,6 +495,7 @@ the published tables. The message names the table and says why, and no file is w
 | `avg(date_diff('second', started_at, ended_at) / 3600)` | the hours are `DOUBLE` values, and the last digits of their sum or average can differ when the query is run again | `round(avg(date_diff('second', started_at, ended_at) / 3600), 2)` |
 | `sum(date_diff('second', started_at, ended_at))` | whole numbers add up to a `HUGEINT`, which few tools know and playback hands out as text | `CAST(sum(date_diff('second', started_at, ended_at)) AS BIGINT)` |
 | `count(*) / count(ended_at)` | gives `inf` where nothing has ended | `count(*) / nullif(count(ended_at), 0)` |
+| `SELECT patient_id, started_at, day_name FROM fact_status_stay JOIN dim_date ON date = started_at::DATE` | a stay that began on a day outside `date_dimension` is gone without a word. Forge holds a table's date keys (`date_ref` columns) to the calendar, and this table has none | a calendar that covers all the data, or `SELECT patient_id, started_at, day_name FROM fact_status_stay LEFT JOIN dim_date ON date = started_at::DATE` |
 
 **A sum that counts twice.** Forge checks that the key is unique, not that a sum is right. An
 order joined to its two returns stands there twice, and so does its amount. Sum each table by
@@ -545,10 +547,20 @@ query_tables:
 
 The query reads the damaged tables, and the damage shows in its result.
 
-- A key that repeats or a link that leads nowhere is a notice; the table is written.
+- A key that repeats or a link that leads nowhere is a notice; the table is written. README and
+  manifest say nothing of it.
 - A table or column that the corruption removed, or a type the query cannot take, leaves the
-  query table out, with a notice, and every one that reads it.
-- A value the query cannot take stops the export. `TRY(…)` makes it a missing value instead:
+  query table out, with a notice, and every one that reads it. The same ones are missing in every
+  daily portion. An entry of `descriptions` or `references` that names what is gone is dropped,
+  with a notice.
+- A misspelt column does the same there, so try a config on the clean bundle first.
+- A doubled row stops a query with a subquery that must find one row. Write a `JOIN`; DuckDB takes
+  no `TRY` around a subquery.
+- A damaged value in a declared column, such as a date that is none, stops the export with or
+  without query tables, and the message names the declared table. Nothing in a query helps there.
+- A value the query cannot take stops the export. In a sum write `sum(TRY(CAST(code AS BIGINT)))`,
+  for `TRY(sum(CAST(code AS BIGINT)))` fails again. `TRY(…)` directly around the cast makes the
+  value a missing one:
 
 ```sql
 SELECT code, TRY(CAST(code AS BIGINT)) AS number

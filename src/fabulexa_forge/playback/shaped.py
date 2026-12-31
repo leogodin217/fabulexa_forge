@@ -529,7 +529,8 @@ def open_shaped_playback(
     the anchor, so open still reads no base-table data and no supplement ask ever
     refuses for a reason the compile itself doesn't name. The head keeps both. Last
     come the query tables: DuckDB describes what each reads, and each query over
-    empty tables of those types, and runs none of it.
+    empty tables of those types, and runs none of it. On a marked bundle one whose
+    columns show a mistake is left out of `tables()` with a notice, not refused.
 
     Args:
         emit: An open emit (version-gated by open_emit).
@@ -554,9 +555,9 @@ def open_shaped_playback(
             anchor=None).
         ExportError: The mode's own config validation fails, the
             single-branch guard trips, a supplement's or query table's name
-            collides with a reserved bookkeeping table name, or a query table's
-            columns show a mistake (QueryTableRefused) (all passed through
-            unchanged).
+            collides with a reserved bookkeeping table name, or, on an unmarked
+            bundle, a query table's columns show a mistake (QueryTableRefused)
+            (all passed through unchanged).
         SupplementFileMissing / SupplementFileInvalid /
             SupplementHeaderMismatch: per load_supplements.
         TemporalRenderRequiresAnchor: A supplement TIMESTAMPTZ column with

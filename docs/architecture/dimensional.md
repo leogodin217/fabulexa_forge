@@ -102,13 +102,16 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
 - **Query tables.** An author's `query_tables` come last, in config order
   ([`exporters/query_tables.py`](../../src/fabulexa_forge/exporters/query_tables.py);
   the design is [`pending/query-tables.md`](pending/query-tables.md)). Their names are in
-  the overlay check and the source-is-output gate like all others; their queries run after
-  the range guard, so a query is never run for an export that is refused anyway.
-  `compile_query_tables` gets each table that a query reads or links to, whole, and first
-  checks every query against empty tables of the same columns and types: what the columns
-  show is refused before any query runs. Then each query runs once, in order, on one
-  thread, its answer a staged relation, and its key is counted; last, the links are.
-  Every refusal is a `QueryTableRefused` that names the table, before anything is written.
+  the overlay check and the source-is-output gate like all others. Before these
+  (`plan_query_tables`) every query is checked against empty tables of the columns and types
+  that it will read: what the columns show is refused before a table is built. The queries
+  run after the range guard, so none is run for an export that is refused anyway.
+  `compile_query_tables` gets each table that a query reads or links to, whole, and builds
+  them first, so that what fails there is told of the declared table. Each query
+  runs once, in order, on one thread, its answer a staged relation, and its key is counted;
+  last, the links are. Every refusal is a `QueryTableRefused` that names the table, before
+  anything is written. On a marked bundle the plan settles which query tables there are, and
+  most refusals are notices (§ Over a corrupted bundle).
 - **Whole tables.** The warehouse has what its query tables read or link to compiled
   *whole* (`WholeTables`), as it stands at the moment exported, whether it delivers them
   whole, as a window's changes, or not at all. Such a table's rows are stored once, as
@@ -1500,6 +1503,14 @@ in § Validation Rules (or, for a `where` or `state` key, the reader's error or
 | an `fk` into an omitted table, in any table | the root column's site | `foreign key '<t>.<c>' into omitted table '<target>' is omitted`, so the export holds no dangling reference |
 | a records or membership `source.where` key; a `state` entry, whose column is `prop__state__<L>` | `output table '<t>' (where)` · `(state)` | `the predicate matches no row`: the table is written with zero rows, and every fk into it is `NULL` |
 | an `fk` `where` key | `… column '<c>' (fk where)` | `the predicate matches no row`: the fk is `NULL` |
+
+**Query tables** follow what the bundle lost ([`pending/query-tables.md`](pending/query-tables.md)
+§ On a corrupted bundle), each with a [notice](notices.md) of its own. One that reads an omitted
+table or column, or a type its query cannot take, is left out with every one that reads it; an
+entry of `descriptions` or `references` that names what is gone is dropped; a key that repeats
+and a link without a row are reported, and the table is written. A README note
+(`table: <name>`) for a query table that is left out is refused, as one for an omitted declared
+table is (`ReadmeOverlayUnknownTable`). A value that a query cannot take is refused.
 
 The column is the config's spelling: the `prop__…` name at every site but
 `lookup`, whose column is the clause's bare `property` and whose bundle table is

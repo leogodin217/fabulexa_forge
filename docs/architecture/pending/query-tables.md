@@ -80,7 +80,9 @@ wording, "in every file format of the warehouse export", stands.
 ## How it works
 
 1. **At load** forge parses each query and learns which tables it reads. From that come the
-   order, and every refusal that the text alone can show.
+   order, and every refusal that the text alone can show. What the columns show comes at
+   compile, before anything is built; on a corrupted bundle that settles which query tables
+   there are.
 2. **At compile** the tables that a query reads or links to are built once, as temporary tables on the
    bundle's connection, each as it stands *whole* at the moment exported. What is written of
    such a table, whole or as a day's changes, is taken from the same temporary table.
@@ -229,15 +231,30 @@ product views where the clean one has 48,689.
 
 - A repeated key or a broken link is a notice, not a refusal, as a drip's repeated key is
   today. Nothing is reconciled by key, so the table is still right. A link's entry in the
-  README and manifest does not change: finding the break is the exercise.
+  README and manifest does not change: finding the break is the exercise. A link whose two
+  columns DuckDB cannot compare, since a damaged number is too large for the other's type, is a
+  broken one. Rows that share a key stand by the key and then by all other columns, unless the
+  query ends in an order.
 - **What the columns show leaves the table out, with a notice** that carries DuckDB's message: a
   table or column that the corruption removed, or one it turned into a type the query cannot
   take (`sum` of a text). So does every query that reads it. It depends on no row, so it is the
   same in all portions and in playback's list of tables. A `descriptions` or `references` entry
-  that points nowhere is dropped with a notice, as such entries are today.
+  that points nowhere is dropped with a notice, as such entries are today; a link to a table that
+  the config itself does not have is refused on every bundle, as such a foreign key is. A `key`
+  that names a lost column leaves the table out, as it does a declared one. DuckDB is not asked
+  about a lost table: it would find a table of the bundle under that name (`history`). A query
+  table that is left out holds nothing to the calendar, and a README note for it is refused, as
+  one for an omitted declared table is.
 - **What a row shows is refused**, as on a clean bundle and as a damaged date or decimal
   in a declared column is today. Leaving the table out would leave yesterday's standing in a drip. The message
-  points to `TRY(…)`, which also catches a damaged JSON text; `TRY_CAST` does not (tried).
+  points to `TRY(…)` directly around the cast or function, which also catches a damaged JSON
+  text; `TRY_CAST` does not (tried).
+- **A damaged value in a declared column is that table's failure**, on every bundle. What a query
+  reads or links to is built before any query runs, so the message names the declared table and
+  no query table, and gives no advice on the query. A playback ask that needs such a table, to
+  read or to link to, is refused with it.
+- **A subquery that must find one row and finds a doubled one is refused**, as on a clean bundle.
+  DuckDB takes no `TRY` around a subquery, so the message advises a `JOIN`.
 
 ## What must always hold
 
