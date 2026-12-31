@@ -487,25 +487,22 @@ def test_an_authors_query_has_a_setting_of_its_own(emit: Emit) -> None:
         assert emit.query(reading, ()) != [(0,)]
 
 
-_ENDINGS: dict[str, tuple[str | None, tuple[int, str]]] = {
-    "a value fails": (None, (3, "")),
-    "interrupted between two statements": ("INSERT INTO", (3, "")),
-    "interrupted before the path is set": ("SET search_path = 'temp'", (3, "")),
-    "interrupted while the threads are put back": ("SET threads = '3'", (1, "")),
-    "interrupted while the path is put back": (
-        "SET search_path = ''",
-        (3, "temp.main"),
-    ),
+_ENDINGS = {
+    "a value fails": None,
+    "interrupted between two statements": "INSERT INTO",
+    "interrupted before the path is set": "SET search_path = 'temp'",
+    "interrupted while the threads are put back": "SET threads = '3'",
+    "interrupted while the path is put back": "SET search_path = ''",
 }
 """How a build ends early: the statement that Ctrl-C hits, None for a value that does
-not cast, and the setting afterwards. A put-back that is hit itself is lost, and never
-the other one with it."""
+not cast."""
 
 
 @pytest.mark.parametrize("ending", _ENDINGS)
 def test_an_authors_query_that_ends_early_gives_the_setting_back(ending: str) -> None:
-    """The error comes through, no table is left, and each setting is put back."""
-    hit, setting = _ENDINGS[ending]
+    """The error comes through, no table is left, and both settings are put back. Would
+    catch: an emit that finds no table of the bundle any more after one Ctrl-C."""
+    hit = _ENDINGS[ending]
     arms = ("SELECT 1 AS n", "SELECT CAST('x' AS INTEGER) AS n")
     relation = staged_relation(partial(_arms_into, arms), 10, False, author_query=True)
     store = StagingStore()
@@ -523,9 +520,17 @@ def test_an_authors_query_that_ends_early_gives_the_setting_back(ending: str) ->
             store.reading(building, staged_reference(relation), consumes=True),
         ):
             pytest.fail("the body ran after a build that ended early")
-        assert conn.execute(_SETTING_SQL).fetchall() == [setting]
+        assert conn.execute(_SETTING_SQL).fetchall() == [(3, "")]
         assert store.built == {}
         assert conn.execute(_CATALOG_SQL).fetchall() == []
+
+
+def test_an_authors_query_mends_a_path_that_was_left(emit: Emit) -> None:
+    """Should an interrupt ever leave it, the next one does not keep it for good."""
+    before = emit.query(_SETTING_SQL, ())
+    emit.query("SET search_path = 'temp'", ())
+    emit.probe_author_query("SELECT 1")
+    assert emit.query(_SETTING_SQL, ()) == before
 
 
 _REFUSAL = (

@@ -147,20 +147,29 @@ def _drop(conn: "_duckdb.DuckDBPyConnection", name: str) -> None:
     conn.execute(f"DROP TABLE IF EXISTS temp.{quote_identifier(name)}")
 
 
+_OWN_PATH = ""
+"""DuckDB's own search path, the database that was opened. Forge sets no other, so it is
+not read from the connection: an author's query puts it back even where an interrupt has
+left `temp`."""
+
+
 @contextmanager
 def _set(
-    conn: "_duckdb.DuckDBPyConnection", name: str, value: str
+    conn: "_duckdb.DuckDBPyConnection", name: str, value: object, before: object
 ) -> "Generator[None, None, None]":
-    """Run the body with one setting of the connection changed, then put back what it
-    was, also after a failure or an interrupt. That is read, not `RESET`: DuckDB's own
-    default need not be the reader's."""
-    row = conn.execute(f"SELECT current_setting('{name}')::VARCHAR").fetchone()
-    (before,) = cast(tuple[str], row)
+    """Run the body with one setting of the connection at `value`, then at `before`
+    again, also after a failure or an interrupt. An interrupt may hit the putting back
+    itself, so that is tried twice."""
+    put_back = f"SET {name} = '{before}'"
     try:
         conn.execute(f"SET {name} = '{value}'")
         yield
     finally:
-        conn.execute(f"SET {name} = '{before}'")
+        try:
+            conn.execute(put_back)
+        except BaseException:
+            conn.execute(put_back)
+            raise
 
 
 @contextmanager
@@ -175,11 +184,16 @@ def author_setting(
       as `main.<name>`, does not exist, whatever forge made of the text. A name with
       the database in front, and DuckDB's own lists, are still found.
 
-    Each of the two is put back by itself: an interrupt while one is does not leave the
-    other. What the statement reads has to be there already, since a recipe over the
-    bundle finds nothing in here.
+    Each of the two is put back by itself (`_set`): what goes wrong with one does not
+    leave the other. What the statement reads has to be there already, since a recipe
+    over the bundle finds nothing in here.
     """
-    with _set(conn, "threads", "1"), _set(conn, "search_path", "temp"):
+    row = conn.execute("SELECT current_setting('threads')").fetchone()
+    (threads,) = cast(tuple[int], row)
+    with (
+        _set(conn, "threads", 1, threads),
+        _set(conn, "search_path", "temp", _OWN_PATH),
+    ):
         yield
 
 

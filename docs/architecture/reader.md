@@ -605,7 +605,11 @@ one thread, since its answer may depend on the order of adding, and with `temp` 
 search path, so that a table of the bundle named in it does not exist
 (`staging.author_setting`; a name with the database in front, and DuckDB's own lists, are
 still found). What it reads is built before, under the connection's own setting. Threads
-and path are put back however the build ends, each by itself. `Emit.probe_author_query` is
+and path are put back however the build ends, each by itself, and tried a second time if an
+interrupt hits that very statement. An interrupt can still fall just beside it and leave one
+of them, which is rare: a path that is left makes every read of the bundle fail, and none
+give other rows, until an author's query puts it back or the emit is opened anew.
+`Emit.probe_author_query` is
 `probe` under the same setting, for a DESCRIBE of an author's text. Pinning
 the session zone drops what is built, since a text without an offset may have been
 read in the old zone; the next read builds it again. No staging changes what a

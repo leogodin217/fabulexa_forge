@@ -120,7 +120,7 @@ knows none of them.
   connection's search path is `temp`. A bundle's table named in it, plainly or as `main.history`, is then
   one that does not exist, where else it would answer with raw rows. The path is put back however the
   statement ends, as the number of threads is, each of the two by itself: an interrupt while one is put
-  back must not leave the other.
+  back must not leave the other. One that hits the putting back itself is why that is tried twice.
 - **It belongs to the same mark as the one thread.** Only the answer to an author's query is built on
   one thread, so the staged relation has one mark, `author_query`, and it means both. The reader
   describes an author's text under the same setting (`Emit.probe_author_query`).
