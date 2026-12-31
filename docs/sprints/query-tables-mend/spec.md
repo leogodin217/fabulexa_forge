@@ -14,7 +14,7 @@
 |---|---|---|---|---|
 | 1 | Forge opens a bundle with DuckDB 1.3 to 1.5 | – | done | d4f57a5a |
 | 2 | Planning gets columns, and what they are read from is registered | – | open | |
-| 3 | A `WITH` may not take the name of a finished table | – | open | |
+| 3 | A `WITH` may not take the name of a finished table | – | done | c6c1e17b |
 | 4 | An author's query reaches neither the bundle nor an extension | 2, 3 | open | |
 | 5 | Two names that differ only in case are one name, everywhere | 3; its last commit 4 | open | |
 | 6 | What the review of the whole finds, all in one go | 1–5 | open | |
@@ -30,6 +30,8 @@ One line each: what, how it was settled, the stage that found it, the stage that
 3. **Base tables, base and source columns, and a source table against the event log have the fault of "names" too,** and `_EXPORT_META` gets past the check on reserved names. The finding had not looked. In step 5. Found while planning.
 4. **Three slips in the design's change:** "before anything is built" was untrue of a portion (describing a table builds what it reads), path and threads have to be put back separately, and "keep it as text" does not fit a function. Mended. Found by the reader of the change; planning could have.
 5. **Two ways to a changing or fixed value get past the text check:** `PIVOT … GROUP BY current_date` reads the clock, and a bare `user`, `current_user`, `session_user` or `current_role` gives the database user's name where the table has no such column. Wording for authors, no refusal (owner); the design names it as a limit (step 3). Found by reviewers in another session; the review of the first build could have.
+6. **`duckdb.type(…)` opens DuckDB's default connection beside forge's,** 31 more threads once per process. `conn.type(…)` does not. (Step 1.) Found while building; the trial could have.
+7. **In `PIVOT … GROUP BY` no table can stand before a column,** so `fact.current_date` does not help there: the page advises to name the column in a subquery first. `current_catalog` gets through there as well. (Step 3.) Found by the builder and the reviewer; whoever found the gap could have.
 
 ## What a trial of all five showed
 
