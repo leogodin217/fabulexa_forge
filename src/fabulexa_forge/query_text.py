@@ -124,8 +124,9 @@ def read_query(text: str, finished: Iterable[str]) -> QueryText:
 
     Raises:
         ValueError: The text is not one `SELECT`, reads something else than the
-            finished tables, or would give another answer another time. The message
-            is worded to follow "query table '<name>': ".
+            finished tables, would give another answer another time, or could not be
+            run again on the published tables. The message is
+            worded to follow "query table '<name>': ".
     """
     spellings: dict[str, list[str]] = {}
     for name in finished:
@@ -134,6 +135,7 @@ def read_query(text: str, finished: Iterable[str]) -> QueryText:
     try:
         tree = _syntax_tree(text)
         reading.visit(tree, frozenset())
+        reading.check_with_names()
         ordered = _is_ordered(_without_materialized(tree))
     except RecursionError:
         raise ValueError(_TOO_DEEP) from None
@@ -361,6 +363,25 @@ class _Reading:
     def __init__(self, finished: Mapping[str, list[str]]) -> None:
         self._finished = finished
         self.reads: dict[str, None] = {}
+        self._defining: list[str] = []
+        self._with_reads: set[str] = set()
+        self._circular: dict[str, None] = {}
+
+    def check_with_names(self) -> None:
+        """Refuse a `WITH` that reads the finished table whose name it takes. Forge
+        could run it; on the published tables DuckDB calls it a circle, and nobody
+        could run the query again. One that nothing reads DuckDB leaves alone.
+
+        Raises:
+            ValueError: There is one.
+        """
+        for name in self._circular:
+            if name.lower() in self._with_reads:
+                raise ValueError(
+                    f"WITH {name} reads the finished table '{name}', which DuckDB"
+                    " takes for a circle on the published tables; give the WITH"
+                    " another name"
+                )
 
     def visit(self, part: Any, scope: frozenset[str]) -> None:
         """Walk any part of the tree but a `FROM`.
@@ -429,7 +450,9 @@ class _Reading:
         inner = scope | {entry["key"].lower() for entry in entries}
         for entry in entries:
             hidden = inner - ({entry["key"].lower()} - scope)
+            self._defining.append(entry["key"].lower())
             self.visit(entry["value"]["query"]["node"], hidden)
+            self._defining.pop()
 
         self._check_rows_by_position(node, any_row_will_do)
         done = {"cte_map"}
@@ -528,6 +551,7 @@ class _Reading:
         written = ".".join(part for part in path if part)
         if written == name:
             if name.lower() in scope:
+                self._with_reads.add(name.lower())
                 return
             spellings = self._finished.get(name.lower(), [])
             if len(spellings) > 1:
@@ -538,6 +562,8 @@ class _Reading:
                 )
             if spellings:
                 self.reads[spellings[0]] = None
+                if name.lower() in self._defining:
+                    self._circular[spellings[0]] = None
                 return
         raise ValueError(f"reads '{written}'; {self._may_read()}")
 

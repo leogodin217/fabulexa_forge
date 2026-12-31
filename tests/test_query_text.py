@@ -591,8 +591,6 @@ def test_reads_names_each_finished_table_once_as_the_config_spells_it(
 
 _WITH_QUERIES = [
     # (text, what it gives where `t` and `b` are finished tables)
-    ("WITH t AS (SELECT v || '!' AS v FROM t) SELECT * FROM t", {"finished t!"}),
-    ("WITH T AS (SELECT v || '!' AS v FROM t) SELECT * FROM T", {"finished t!"}),
     ("WITH a AS (FROM b), b AS (SELECT 'own' AS v) FROM a", {"own"}),
     ("WITH b AS (SELECT 'own' AS v), a AS (FROM b) FROM a", {"own"}),
     (
@@ -601,17 +599,19 @@ _WITH_QUERIES = [
         {"outer?"},
     ),
     ("FROM t UNION ALL (WITH t AS (SELECT 'own' AS v) FROM t)", {"finished t", "own"}),
-    ("WITH RECURSIVE t AS (FROM t) FROM t", {"finished t"}),
     (
         "WITH RECURSIVE t AS (SELECT 'r' AS v UNION"
         " SELECT v || 'x' FROM t WHERE length(v) < 3) FROM t",
         {"r", "rx", "rxx"},
     ),
     (
-        "WITH RECURSIVE t AS (FROM t UNION"
-        " SELECT v || 'x' FROM t WHERE length(v) < 11) FROM t",
+        "WITH RECURSIVE a AS (FROM t UNION"
+        " SELECT v || 'x' FROM a WHERE length(v) < 11) FROM a",
         {"finished t", "finished tx"},
     ),
+    ("WITH t AS (FROM t) FROM b", {"finished b"}),
+    ("WITH t AS (FROM b) FROM t", {"finished b"}),
+    ("WITH t AS (WITH t AS (FROM b) FROM t) FROM t", {"finished b"}),
     (
         "WITH a AS MATERIALIZED (FROM t), c AS MATERIALIZED (FROM b)"
         " FROM a UNION FROM c",
@@ -635,7 +635,37 @@ def test_a_with_name_hides_a_finished_table_where_duckdb_says_so(
         front = ", ".join(f"{name} AS (FROM s_{name})" for name in query.reads)
         start = f"WITH {front} " if front else ""
         rows = conn.execute(f"{start}SELECT * FROM (\n{query.select})").fetchall()
+        # And whoever has the published tables can run the text as it stands.
+        for name in ("t", "b"):
+            conn.execute(f"CREATE OR REPLACE TABLE {name} AS FROM s_{name}")
+        by_hand = conn.execute(text).fetchall()
     assert {value for (value,) in rows} == gives
+    assert {value for (value,) in by_hand} == gives
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "WITH t AS (FROM t) FROM t",
+        "WITH T AS (FROM t) FROM T",
+        "WITH t AS MATERIALIZED (FROM t) FROM t",
+        "WITH t AS (SELECT (SELECT max(v) FROM t) AS v) FROM t",
+        "WITH t AS (WITH a AS (FROM t) FROM a) FROM t",
+        "WITH a AS (WITH t AS (FROM t) FROM t) FROM a",
+        "FROM (WITH t AS (FROM t) FROM t)",
+        "WITH RECURSIVE t AS (FROM t) FROM t",
+        "WITH RECURSIVE t AS (FROM t UNION SELECT v || 'x' FROM t WHERE v < 'a') FROM t",
+    ],
+)
+def test_a_with_that_reads_the_table_whose_name_it_takes(text: str) -> None:
+    """DuckDB cannot run it on the published tables, so nobody could run the query of
+    the config again."""
+    with duckdb.connect(":memory:") as conn:
+        conn.execute("CREATE TABLE t AS SELECT 'finished t' AS v")
+        with pytest.raises(duckdb.BinderException, match="Circular|cannot be ref"):
+            conn.execute(text)
+    with pytest.raises(ValueError, match="give the WITH another name"):
+        read_query(text, ["t", "b"])
 
 
 # ---------------------------------------------------------------------------

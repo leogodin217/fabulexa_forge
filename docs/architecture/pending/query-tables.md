@@ -157,6 +157,10 @@ Every refusal names the query table and comes before anything is written.
   finished tables, the query's own `WITH` names, subqueries, joins, `VALUES`, `UNPIVOT`,
   `PIVOT` with its values listed, and functions that make rows from their arguments alone.
 - Queries read each other in a circle; the message names the circle.
+- A `WITH` reads the finished table whose name it takes, the first part of a `WITH
+  RECURSIVE` included. Forge could run it, but on the published tables DuckDB says
+  "circular reference", so nobody could run the query again. A `WITH` that takes such a
+  name without reading the table is allowed.
 - **It would give another answer another time:** a function that DuckDB marks as changing
   (`random()`, `now()`), the clock words (always when bare, since DuckDB reads `current_date` as
   a column if there is one, else as the clock; `table.current_date` is the column), the clock functions that it marks wrongly
@@ -360,7 +364,7 @@ A recipe lands with the feature, and shows that a query table need not be a summ
 
 ## Cases for the build
 
-- A `WITH` name equal to a finished table that it reads: works inside forge, "circular reference" on the published file.
+- A `WITH` name equal to a finished table that it reads: refused from the text, for DuckDB says "circular reference" on the published file.
 - Names in other upper or lower case than the config's.
 - A query that ends in a comment or a semicolon.
 - A column of an input table called `today` or `current_date`.

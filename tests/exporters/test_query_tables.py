@@ -381,33 +381,15 @@ def test_names_are_found_in_any_case_and_told_as_the_export_spells_them(
     assert "- `buyer` (VARCHAR, joins `dim_customer.customer_id`): Who came." in readme
 
 
-def test_a_with_name_may_hide_the_table_it_reads(shop: Path, tmp_path: Path) -> None:
-    """It reads the finished table; a recursive one reads itself in its repeated
-    part."""
-    config = shop_config(
-        [
-            _one(
-                "big_order",
-                "order_id",
-                "WITH fact_order AS (SELECT * FROM fact_order WHERE cents > 900)"
-                " SELECT order_id FROM fact_order",
-            ),
-            _one(
-                "countdown",
-                "cents",
-                "WITH RECURSIVE fact_order AS (SELECT max(cents) AS cents FROM"
-                " fact_order UNION ALL SELECT cents - 500 FROM fact_order"
-                " WHERE cents > 500) SELECT cents FROM fact_order",
-            ),
-        ]
+def test_a_with_name_may_be_a_finished_tables(shop: Path, tmp_path: Path) -> None:
+    """The query then reads its own, here one that repeats itself."""
+    query = (
+        "WITH RECURSIVE fact_order AS (SELECT max(cents) AS cents FROM fact_return"
+        " UNION ALL SELECT cents - 500 FROM fact_order WHERE cents > 0)"
+        " SELECT cents FROM fact_order"
     )
-    out = _target(tmp_path, "duckdb")
-    export_shop(shop, config, out, "duckdb")
-    with _published(out) as conn:
-        assert conn.execute("FROM big_order").fetchall() == [("o001",), ("o003",)]
-        assert conn.execute("FROM countdown").fetchall() == [
-            *((500,), (1000,), (1500,), (2000,)),
-        ]
+    config = shop_config([_one("countdown", "cents", query)])
+    assert _rows(shop, config, tmp_path, "countdown") == [(0,), (500,), (1000,)]
 
 
 def test_a_query_reads_supplements_or_no_table(shop: Path, tmp_path: Path) -> None:
