@@ -26,13 +26,18 @@ from _support.shop_world import DAY, TAPE_END, build_shop_emit, export_shop, sho
 from _support.slice_emit import slice_emit
 from recipes._recipe_fixture import build_recipe_emit
 
+from exporters.dimensional.test_journey_grain import (
+    _config,
+    _journey_table,
+    write_journey_world,
+)
 from exporters.test_query_tables import _ALL, _FROM_COLUMNS, _SESSION
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.loader import load_export_config
-from fabulexa_forge.config.models import ColumnDecl
-from fabulexa_forge.errors import ExportError, QueryTableRefused
-from fabulexa_forge.exporters import query_tables
-from fabulexa_forge.exporters.dimensional import engine
+from fabulexa_forge.config.models import ColumnDecl, ExportConfig
+from fabulexa_forge.errors import DateRefOutOfRange, ExportError, QueryTableRefused
+from fabulexa_forge.exporters import date_dimension, query_tables
+from fabulexa_forge.exporters.dimensional import engine, warehouse
 from fabulexa_forge.notices import COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
 from fabulexa_forge.playback.refusal import PlaybackRefused
 from fabulexa_forge.playback.shaped import open_shaped_playback
@@ -44,7 +49,6 @@ if TYPE_CHECKING:
 
     import pyarrow as pa
 
-    from fabulexa_forge.config.models import ExportConfig
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.playback.shaped import ShapedPlayback, ShapedTable
 
@@ -270,6 +274,71 @@ def test_an_input_that_is_only_read_is_not_held_to_its_delivery(emit: Emit) -> N
     assert session.table.column("visit").to_pylist() == ["s01", "s02"]
 
 
+def test_what_a_query_reads_lies_in_the_calendar(
+    emit: Emit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two orders of January lie before the calendar, and a join to it would leave them
+    out. The ask for the query table alone is refused as the one beside the fact is,
+    in a window that delivers only later orders too. One look at each table."""
+    query = {
+        "name": "j",
+        "key": ["order_id"],
+        "query": "SELECT order_id FROM fact_order JOIN dim_date USING (date_key)",
+    }
+    config = shop_config(
+        [query, _SESSION], date_dimension={"from": "2024-02-01", "to": "2024-12-31"}
+    )
+    head = _head(emit, config)
+    probed: list[str] = []
+    guard_sql = date_dimension._range_guard_sql
+
+    def recording(*args: Any) -> str:
+        probed.append(args[1])
+        return guard_sql(*args)
+
+    monkeypatch.setattr(date_dimension, "_range_guard_sql", recording)
+    for tables in (["fact_order", "j"], ["j"], None):
+        for ask in (
+            lambda tables=tables: head.state(TAPE_END, tables),
+            lambda tables=tables: head.window(31 * DAY, TAPE_END + 1, tables),
+        ):
+            probed.clear()
+            with pytest.raises(PlaybackRefused) as refused:
+                ask()
+            assert isinstance(refused.value.__cause__, DateRefOutOfRange)
+            assert str(refused.value) == (
+                "table 'fact_order' column 'date_key': date key 20240106 lies outside"
+                " date_dimension 2024-02-01..2024-12-31; query table 'j' reads all its"
+                " rows, so the range has to cover them"
+            )
+            assert len(probed) == 1
+    (later,) = head.window(31 * DAY, TAPE_END + 1, ["fact_order"])
+    assert later.table.num_rows == 2
+    assert head.state(TAPE_END, ["fact_session"])[0].table.num_rows == 4
+
+
+def test_two_heads_on_one_emit_share_the_zone_of_the_last(emit: Emit) -> None:
+    """`reader.md`: an open emit has one zone. A day cut from a zoned time follows it."""
+    query = {
+        "name": "days",
+        "key": ["order_id"],
+        "query": "SELECT order_id, (ordered_at AT TIME ZONE 'UTC')::DATE AS day"
+        " FROM fact_order",
+    }
+    config = shop_config([query])
+    first = _head(emit, config)
+    days = [first.state(TAPE_END, ["days"])[0].table.column("day").to_pylist()]
+    west = resolve_effective_anchor(
+        emit.sidecar.runtime(), None, None, "America/New_York"
+    )
+    second = open_shaped_playback(emit, config, west, discard_notice_sink)
+    for head in (first, second):
+        days.append(head.state(TAPE_END, ["days"])[0].table.column("day").to_pylist())
+    assert days[0][0].isoformat() == "2024-01-06"
+    assert days[1][0].isoformat() == "2024-01-05"
+    assert days[1] == days[2]
+
+
 def test_the_notices_of_what_a_query_reads_are_given(tmp_path: Path) -> None:
     """They speak of values in the answer; those of a table nobody asked for do not."""
     bundle = mark_bundle(build_shop_emit(tmp_path / "emit"))
@@ -350,6 +419,54 @@ def test_opening_reads_no_row_and_runs_no_query(
         assert not emit._staging.built
         with pytest.raises(PlaybackRefused, match="Corrupt database file"):
             head.state(TAPE_END, ["fact_action"])
+
+
+@pytest.mark.parametrize("world", ["shop", "recipe", "journey"])
+def test_the_types_found_at_open_are_those_of_every_ask(
+    shop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, world: str
+) -> None:
+    """Else a query could open and then fail on its columns. Open describes each
+    table's compiled query over the bundle, an ask its stored rows of that moment; the
+    journey's table has two parts."""
+    if world == "shop":
+        bundle, config, moments = shop, shop_config(_EVERY), _MOMENTS
+    elif world == "recipe":
+        bundle = tmp_path / "raw"
+        build_recipe_emit(bundle)
+        config = load_export_config(_RECIPE)
+        moments = tuple(day * DAY for day in range(5))
+    else:
+        bundle = tmp_path / "raw"
+        bundle.mkdir()
+        write_journey_world(bundle)
+        run = {
+            "name": "longest",
+            "key": ["lifecycle", "state"],
+            "query": "SELECT lifecycle, state, max(left_sim_time - entered_sim_time) AS stayed"
+            " FROM fact_journey GROUP BY ALL",
+        }
+        config = ExportConfig.model_validate(
+            {**_config(_journey_table()), "query_tables": [run]}
+        )
+        moments = (0, 6, 21, 51, 100)
+    found: list[dict[str, list[tuple[str, str]]]] = []
+    plan = query_tables.plan_query_tables
+
+    def recording(*args: Any) -> Any:
+        unmade, columns = plan(*args)
+        found.append(columns)
+        return unmade, columns
+
+    monkeypatch.setattr(query_tables, "plan_query_tables", recording)
+    monkeypatch.setattr(warehouse, "plan_query_tables", recording)
+    with open_emit(bundle) as opened:
+        head = _head(opened, config)
+        for at in moments:
+            head.state(at)
+            head.window(at // 2, at + 1)
+    assert len(found) == 1 + 2 * len(moments)
+    assert found[0].keys() >= config.query_texts().keys()
+    assert all(columns == found[0] for columns in found)
 
 
 @pytest.mark.parametrize("case", _FROM_COLUMNS)

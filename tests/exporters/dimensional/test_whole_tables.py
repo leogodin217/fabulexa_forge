@@ -10,8 +10,8 @@ Covers, at windows from the empty first one to past the tape's end: a wanted tab
 is the playback's `state` at that moment, rows in order, and what is delivered is
 what is delivered without the ask; each table's own query runs once however many
 read its rows (key count, range guard, delivery, the whole); a table only wanted
-is neither returned nor held to what delivering demands; the stored rows go with
-their moment; a supplement's follow the session's zone; both writers write from
+is not returned and its key may repeat, but its dates lie in the calendar like a
+delivered one's; the stored rows go with their moment; a supplement's follow the session's zone; both writers write from
 stored rows what they write without the ask; on a corrupted bundle a table that
 lost its key is handed out no more than it is delivered, and one whose key repeats
 is whole all the same.
@@ -166,26 +166,28 @@ class _Asked(Warehouse):
 
     def full_with(self, whole: WholeTables | None) -> list[QuerySpec]:
         return self._assemble(
-            partial(self._compile_tape, None), None, "create", None, _asked(whole)
+            partial(self._compile_tape, None), None, "create", None, *_asked(whole)
         )
 
     def window_with(
         self, window: Window, tables: frozenset[str] | None, whole: WholeTables | None
     ) -> list[QuerySpec]:
         return self._assemble(
-            partial(self._compile_tape, window), tables, "replace", None, _asked(whole)
+            partial(self._compile_tape, window), tables, "replace", None, *_asked(whole)
         )
 
     def state_with(
         self, at: int, tables: frozenset[str] | None, whole: WholeTables | None
     ) -> list[QuerySpec]:
         return self._assemble(
-            partial(self._compile_state, at), tables, "create", None, _asked(whole)
+            partial(self._compile_state, at), tables, "create", None, *_asked(whole)
         )
 
 
-def _asked(whole: WholeTables | None) -> WholeTables:
-    return WholeTables(frozenset()) if whole is None else whole
+def _asked(whole: WholeTables | None) -> tuple[WholeTables, dict[str, str]]:
+    """The tables wanted whole, each read by the query table `q`."""
+    asked = WholeTables(frozenset()) if whole is None else whole
+    return asked, dict.fromkeys(asked.names, "q")
 
 
 def _window(start_ns: int, end_ns: int) -> Window:
@@ -377,9 +379,11 @@ def test_each_tables_own_query_runs_once(
 # ---------------------------------------------------------------------------
 
 
-def test_a_table_only_wanted_is_not_held_to_delivery(recipe_dir: Path) -> None:
-    """A repeated key and a date outside the calendar refuse a delivered table,
-    wanted whole or not; the same table only wanted is handed out."""
+def test_a_table_only_wanted_has_its_dates_in_the_calendar(recipe_dir: Path) -> None:
+    """A repeated key and a date outside the calendar refuse a delivered table, wanted
+    whole or not. Of a table only wanted the key may repeat, for that is a rule of
+    delivering by key; its dates may not lie outside, for a query that joins the
+    calendar would lose those rows without a word."""
     config = _recipe_config(
         date_dimension=DateDimensionConfig.model_validate(
             {"from": "1985-01-01", "to": "2024-01-03"}
@@ -401,22 +405,26 @@ def test_a_table_only_wanted_is_not_held_to_delivery(recipe_dir: Path) -> None:
         }
     )
     window = _window(0, 3 * DAY + 1)
+    every_day = _recipe_config().date_dimension
+    repeated = repeated.model_copy(update={"date_dimension": every_day})
     cases: list[tuple[ExportConfig, str, type[ExportError]]] = [
         (repeated, "dim_patient_status", ExportError),
         (config, "fact_status_event", DateRefOutOfRange),
     ]
+    other = frozenset({"region_code"})
     with open_emit(recipe_dir) as emit:
         for case, name, refusal in cases:
             only = frozenset({name})
             for whole in (None, WholeTables(only)):
                 with pytest.raises(refusal):
                     _warehouse(emit, case).window_with(window, only, whole)
-            whole = WholeTables(only)
-            delivered = _warehouse(emit, case).window_with(
-                window, frozenset({"region_code"}), whole
-            )
-            assert [spec.table_name for spec in delivered] == ["region_code"]
-            assert query_spec_arrow(emit, whole.specs[name]).num_rows > 0
+        whole = WholeTables(frozenset({"dim_patient_status"}))
+        delivered = _warehouse(emit, repeated).window_with(window, other, whole)
+        assert [spec.table_name for spec in delivered] == ["region_code"]
+        assert query_spec_arrow(emit, whole.specs["dim_patient_status"]).num_rows > 0
+        whole = WholeTables(frozenset({"fact_status_event"}))
+        with pytest.raises(DateRefOutOfRange, match="'fact_status_event' .* 'q' reads"):
+            _warehouse(emit, config).window_with(window, other, whole)
 
 
 def test_a_name_no_table_has_is_no_entry(recipe_dir: Path) -> None:

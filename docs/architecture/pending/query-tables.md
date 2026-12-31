@@ -84,6 +84,9 @@ wording, "in every file format of the warehouse export", stands.
 2. **At compile** the tables that a query reads or links to are built once, as temporary tables on the
    bundle's connection, each as it stands *whole* at the moment exported. What is written of
    such a table, whole or as a day's changes, is taken from the same temporary table.
+   A table that a query reads is held to the calendar whole, like a delivered one, in every
+   export, portion, range and ask, since a join to `dim_date` would drop a row outside the
+   calendar's range without a word.
 3. **Each query runs once**, in order, on one thread. The published names exist for that query
    alone, as a `WITH` in front of it; on the connection the stored tables keep forge's own
    staged names, so a warehouse table called `history` never hides the bundle's. Its answer is a temporary table too, which later queries and the writer read.

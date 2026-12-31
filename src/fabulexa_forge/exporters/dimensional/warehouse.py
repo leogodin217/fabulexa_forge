@@ -42,10 +42,14 @@ from fabulexa_forge.exporters.query_tables import (
 from fabulexa_forge.exporters.supplements import compile_supplement_specs
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from fabulexa_forge.anchor import EffectiveAnchor
-    from fabulexa_forge.config.models import DimensionalConfig, ExportConfig
+    from fabulexa_forge.config.models import (
+        DateDimensionConfig,
+        DimensionalConfig,
+        ExportConfig,
+    )
     from fabulexa_forge.exporters.election import Election
     from fabulexa_forge.exporters.horizon import WindowDelivery
     from fabulexa_forge.exporters.query_spec import QuerySpec
@@ -322,6 +326,11 @@ class Warehouse:
         ]
         queries = with_needed(self._queries, selected)
         whole = WholeTables(frozenset().union(*(query.needs for query in queries)))
+        read_by = {
+            name: query.decl.name
+            for query in reversed(queries)
+            for name in query.text.reads
+        }
         specs = self._assemble(
             compile_declared,
             tables,
@@ -330,6 +339,7 @@ class Warehouse:
             if check_names is None
             else lambda names: check_names([*names, *selected]),
             whole,
+            read_by,
         )
         made = compile_query_tables(self._emit, queries, whole.specs, static_write_mode)
         return [*specs, *(made[name] for name in selected)]
@@ -343,6 +353,7 @@ class Warehouse:
         static_write_mode: Literal["create", "replace"],
         check_names: "Callable[[Sequence[str]], None] | None",
         whole: WholeTables,
+        read_by: "Mapping[str, str]",
     ) -> "list[QuerySpec]":
         """The selected tables of one moment but for the query tables, in the
         warehouse's order, guarded.
@@ -359,13 +370,15 @@ class Warehouse:
                 tables, or None. Runs before the range guard, so what the names
                 show is refused before a fact is built.
             whole: The tables wanted whole at the moment, selected or not; filled
-                here. What only is wanted whole is neither returned nor guarded.
+                here. What only is wanted whole is not returned.
+            read_by: Each table that a query reads -> such a query table. Its rows
+                have to lie in the calendar, delivered or not.
 
         Returns:
             One QuerySpec per selected table; with a calendar, every table the
-            range guard reads staged (`stage_guarded_specs`), so whoever writes
-            it reads the rows the guard read. A table wanted whole is read from
-            its stored rows.
+            range guard reads staged (`_in_calendar`), so whoever writes it reads
+            the rows the guard read. A table wanted whole is read from its stored
+            rows.
 
         Raises:
             ExportError: A supplement is refused, or DateRefOutOfRange.
@@ -391,6 +404,48 @@ class Warehouse:
         if check_names is not None:
             check_names([spec.table_name for spec in (*declared, *static)])
         if self._config.date_dimension is not None:
-            declared = stage_guarded_specs(declared)
-            check_date_refs_in_range(self._emit, declared, self._config.date_dimension)
+            declared = self._in_calendar(
+                declared, whole, read_by, self._config.date_dimension
+            )
         return [*declared, *static]
+
+    def _in_calendar(
+        self,
+        declared: "list[QuerySpec]",
+        whole: WholeTables,
+        read_by: "Mapping[str, str]",
+        calendar: "DateDimensionConfig",
+    ) -> "list[QuerySpec]":
+        """The range guard over the delivered tables and those a query reads, each
+        once: a join to the calendar would drop a row outside it without a word. A
+        table that a query reads is guarded whole, in its stored rows, of which what
+        is delivered is all or a part; any other as it is delivered.
+
+        Args:
+            declared: The delivered declared tables.
+            whole: The tables stored whole at the moment.
+            read_by: As `_assemble`.
+            calendar: The `date_dimension` block.
+
+        Returns:
+            `declared`, those guarded as delivered staged (`stage_guarded_specs`).
+
+        Raises:
+            DateRefOutOfRange: The first table in the config's order with a date key
+                outside the calendar.
+        """
+        read = {name: s for name, s in whole.specs.items() if name in read_by}
+        delivered = {
+            spec.table_name: spec
+            for spec in stage_guarded_specs(
+                [spec for spec in declared if spec.table_name not in read]
+            )
+        }
+        guarded = read | delivered
+        check_date_refs_in_range(
+            self._emit,
+            [guarded[t.name] for t in self._dimensional.tables if t.name in guarded],
+            calendar,
+            read_by,
+        )
+        return [delivered.get(spec.table_name, spec) for spec in declared]
