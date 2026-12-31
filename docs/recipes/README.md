@@ -579,6 +579,9 @@ FROM (SELECT unnest(tables) AS t FROM read_json('dimensional-manifest.json'))
 WHERE t.name = 'patient_now'
 ```
 
+At DuckDB's prompt end the pasted query with a `;`, which it has not. In Python the box cuts it
+short too: `print(duckdb.sql(q).fetchone()[0])`, with `q` the SQL above, prints it whole.
+
 In a DuckDB export, open the file and run the query. In a CSV export, first give each file its
 table's name:
 
