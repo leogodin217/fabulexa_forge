@@ -16,9 +16,15 @@ from typing import Any
 import duckdb
 import pytest
 import yaml
+from _support.notices import discard_notice_sink
 from _support.spanning import write_spanning
 
+from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.cli import main
+from fabulexa_forge.config.models import ExportConfig
+from fabulexa_forge.errors import ExportError
+from fabulexa_forge.playback.shaped import open_shaped_playback
+from fabulexa_forge.reader.emit import open_emit
 
 _Config = dict[str, Any]
 _CASE = "to DuckDB, upper and lower case are the same"
@@ -82,11 +88,13 @@ def _query(name: str) -> _Config:
     return {"name": name, "key": ["id"], "query": "SELECT 1 AS id"}
 
 
-def _export(bundle: Path, config: _Config, folder: Path, fmt: str) -> tuple[int, Path]:
+def _export(
+    bundle: Path, config: _Config, folder: Path, fmt: str, *flags: str
+) -> tuple[int, Path]:
     path = folder / "config.yaml"
     path.write_text(yaml.safe_dump({"title": "Alike", **config}), encoding="utf-8")
     out = folder / ("out.duckdb" if fmt == "duckdb" else "out")
-    return main(["export", str(bundle), str(path), str(out), "--fmt", fmt]), out
+    return main(["export", str(bundle), str(path), str(out), "--fmt", fmt, *flags]), out
 
 
 _PAIRS: dict[str, tuple[_Config, str, str]] = {
@@ -207,6 +215,97 @@ def test_a_pair_is_refused_for_both_formats(
     assert f"'{second}'" in message
     assert _CASE in message
     assert not out.exists()
+
+
+#: Pairs that load, and that only the plan over the bundle can find.
+_AFTER_LOAD = [
+    "a source table and the event log",
+    "source columns, both renamed",
+    "a renamed base table and a default",
+    "base columns",
+]
+
+
+@pytest.mark.parametrize("case", ["declared tables", *_AFTER_LOAD])
+def test_a_pair_is_refused_in_a_first_portion(
+    bundle: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], case: str
+) -> None:
+    """Would catch a portion that writes, and leaves a target that no later one can
+    go on with."""
+    config, first, second = _PAIRS[case]
+    portions = {**config, "incremental": {"period": "day"}}
+    code, out = _export(bundle, portions, tmp_path, "duckdb", "--next")
+    message = capsys.readouterr().err
+    assert code == 1
+    assert f"'{first}'" in message
+    assert f"'{second}'" in message
+    assert _CASE in message
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("case", [case for case in _AFTER_LOAD if "source" in case])
+def test_a_pair_is_refused_when_a_playback_opens(bundle: Path, case: str) -> None:
+    """Would catch a playback that opens and fails at the first question. A
+    warehouse's pairs do not load, and base has no playback."""
+    config = ExportConfig.model_validate({"title": "Alike", **_PAIRS[case][0]})
+    with open_emit(bundle) as emit:
+        anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
+        with pytest.raises(ExportError, match=_CASE):
+            open_shaped_playback(emit, config, anchor, discard_notice_sink)
+
+
+def test_a_corrupted_column_that_takes_a_default_name_needs_a_rename(
+    bundle: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A drift to `prop__ID` makes the column `ID` beside the table's own `id`. Would
+    catch a refusal that no `rename` can answer."""
+    corrupt = tmp_path / "corrupt.yaml"
+    drift = {
+        "kind": "schema_drift",
+        "name": "to_id",
+        "target": {"table": "records__customer"},
+        "rename_to": {"prop__segment": "prop__ID"},
+    }
+    corrupt.write_text(yaml.safe_dump({"seed": 7, "operations": [drift]}))
+    broken = tmp_path / "broken"
+    assert (
+        main(["corrupt", str(bundle), "--config", str(corrupt), "--out", str(broken)])
+        == 0
+    )
+    capsys.readouterr()
+
+    code, out = _export(broken, _source(_customers("customers")), tmp_path, "duckdb")
+    message = capsys.readouterr().err
+    assert code == 1
+    assert "'id', 'ID'" in message
+    assert "resolve via rename" in message
+    assert not out.exists()
+
+    renamed = _source(_customers("customers", {"prop__ID": "segment"}))
+    code, out = _export(broken, renamed, tmp_path, "duckdb")
+    assert code == 0
+    with duckdb.connect(str(out), read_only=True) as conn:
+        columns = [row[0] for row in conn.execute("DESCRIBE customers").fetchall()]
+    assert "id" in columns
+    assert "segment" in columns
+    assert "ID" not in columns
+
+
+@pytest.mark.parametrize("fmt", ["csv", "duckdb"])
+def test_letters_beyond_a_to_z_keep_their_case(
+    bundle: Path, tmp_path: Path, fmt: str
+) -> None:
+    """`ü` and `Ü` are two tables to DuckDB. Would catch a comparison by Python's lower
+    case, which refuses a source export that works."""
+    config = _source(_customers("ü"), {"name": "Ü", "kind": "order"})
+    code, out = _export(bundle, config, tmp_path, fmt)
+    assert code == 0
+    if fmt == "csv":
+        found = {path.stem for path in out.glob("*.csv")}
+    else:
+        with duckdb.connect(str(out), read_only=True) as conn:
+            found = {name for (name,) in conn.execute("SHOW TABLES").fetchall()}
+    assert found == {"ü", "Ü"}
 
 
 _NEIGHBOURS: dict[str, tuple[_Config, set[str]]] = {

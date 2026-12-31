@@ -27,6 +27,11 @@ same config worked in one format and not in the other:
 The names forge keeps for itself, `_export_meta`, `_export_windows` and the column
 `last_mutation_sim_time`, are refused in any case too, `_EXPORT_META` as well.
 
+Only the letters A to Z count, as in DuckDB: `ü` and `Ü` are two names, and a source export
+with two such tables goes through. No other export can have such table names. Where the file
+system does not tell the two apart, as on Windows and macOS, `ü.csv` and `Ü.csv` are one file
+and a table is lost: give one of them another name there.
+
 Streams are as they were: topics may differ only in case, since Kafka tells them apart, and so
 may the keys inside a stream's or the event log's JSON.
 
