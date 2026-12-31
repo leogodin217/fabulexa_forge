@@ -1,6 +1,6 @@
 # Query Tables
 
-**Status:** design, not built. Page: "A warehouse table made by a query over the finished tables" (2026-12-30).
+**Status:** built. Page: "A warehouse table made by a query over the finished tables" (2026-12-30).
 
 A **query table** is a table of a warehouse export whose rows are the answer to an author's
 SQL query over the finished tables of the same export.

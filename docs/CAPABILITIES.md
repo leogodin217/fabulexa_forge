@@ -754,6 +754,20 @@ Each mode reads the same emit and writes a different target shape.
   See [`architecture/date-dimension.md`](architecture/date-dimension.md).
   *Teaches: the calendar dimension every star schema joins its fact instants
   to for by-month / by-weekday / by-quarter analysis.*
+- ✓ **Query tables** *(dimensional only)* — a `query_tables` block makes warehouse
+  tables by an author's DuckDB `SELECT` over the finished tables of the same export
+  (declared tables, `dim_date`, supplements, other query tables): several tables
+  joined into a wide one, a bridge table, the latest row for each thing, sums and
+  groups. Forge counts the `key`, checks that every value of a declared link has a row
+  in its target, and takes a description for any column. A query that could answer
+  differently another time, or that nobody could run on the published tables, is
+  refused before anything is written. The table is delivered whole (`snapshot`) in a
+  full export, every portion, a range and shaped playback, and the manifest shows its
+  query under `tables[].query`. On a corrupted bundle the query reads the damaged
+  tables. How to write one: [`recipes/README.md`](recipes/README.md#query-tables); the
+  design: [`architecture/pending/query-tables.md`](architecture/pending/query-tables.md).
+  *Teaches: the model answer to "build this table yourself", in the language the
+  learner uses.*
 - ✓ **Notice channel** — deterministic, non-fatal informational records (`Notice`)
   through a required caller-supplied sink, in every mode and every playback head; CLI
   renders one line per notice to stderr, off stdout. A library caller imports
