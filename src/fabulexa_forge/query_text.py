@@ -124,9 +124,9 @@ def read_query(text: str, finished: Iterable[str]) -> QueryText:
 
     Raises:
         ValueError: The text is not one `SELECT`, reads something else than the
-            finished tables, would give another answer another time, or could not be
-            run again on the published tables. The message is
-            worded to follow "query table '<name>': ".
+            finished tables, gives a `WITH` the name of one, or would give another
+            answer another time. The message is worded to follow
+            "query table '<name>': ".
     """
     spellings: dict[str, list[str]] = {}
     for name in finished:
@@ -135,7 +135,6 @@ def read_query(text: str, finished: Iterable[str]) -> QueryText:
     try:
         tree = _syntax_tree(text)
         reading.visit(tree, frozenset())
-        reading.check_with_names()
         ordered = _is_ordered(_without_materialized(tree))
     except RecursionError:
         raise ValueError(_TOO_DEEP) from None
@@ -356,32 +355,13 @@ def _macro_refusal(name: str) -> str | None:
 class _Reading:
     """One walk over a syntax tree: collects what it reads, refuses what it may not.
 
-    `scope` is everywhere the set of `WITH` names, in lower case, that hide a
-    finished table at that place.
+    `scope` is everywhere the set of `WITH` names, in lower case, that can be read at
+    that place. None of them is a finished table's.
     """
 
     def __init__(self, finished: Mapping[str, list[str]]) -> None:
         self._finished = finished
         self.reads: dict[str, None] = {}
-        self._defining: list[str] = []
-        self._with_reads: set[str] = set()
-        self._circular: dict[str, None] = {}
-
-    def check_with_names(self) -> None:
-        """Refuse a `WITH` that reads the finished table whose name it takes. Forge
-        could run it; on the published tables DuckDB calls it a circle, and nobody
-        could run the query again. One that nothing reads DuckDB leaves alone.
-
-        Raises:
-            ValueError: There is one.
-        """
-        for name in self._circular:
-            if name.lower() in self._with_reads:
-                raise ValueError(
-                    f"WITH {name} reads the finished table '{name}', which DuckDB"
-                    " takes for a circle on the published tables; give the WITH"
-                    " another name"
-                )
 
     def visit(self, part: Any, scope: frozenset[str]) -> None:
         """Walk any part of the tree but a `FROM`.
@@ -440,19 +420,22 @@ class _Reading:
     ) -> None:
         """One query: its `WITH` list, its order, its `FROM`, and the rest.
 
-        In a `WITH` list each query sees all the other names, later ones too. Its
-        own name means what it means outside of the list: a finished table, or the
-        name of an outer `WITH`. Only the repeated part of a `WITH RECURSIVE`
-        reads itself; its first part does not.
+        In a `WITH` list each query sees all the other names, later ones too, and
+        its own only where an outer `WITH` has it as well. Only the repeated part of
+        a `WITH RECURSIVE` reads itself; its first part does not.
+
+        Raises:
+            ValueError: A `WITH` takes a finished table's name, or something in the
+                query is refused.
         """
         node = _without_materialized(node)
         entries = node["cte_map"]["map"]
-        inner = scope | {entry["key"].lower() for entry in entries}
+        names = {entry["key"].lower() for entry in entries}
         for entry in entries:
-            hidden = inner - ({entry["key"].lower()} - scope)
-            self._defining.append(entry["key"].lower())
-            self.visit(entry["value"]["query"]["node"], hidden)
-            self._defining.pop()
+            self._check_with_name(entry["key"])
+            others = names - {entry["key"].lower()}
+            self.visit(entry["value"]["query"]["node"], scope | others)
+        inner = scope | names
 
         self._check_rows_by_position(node, any_row_will_do)
         done = {"cte_map"}
@@ -464,6 +447,22 @@ class _Reading:
             self.visit(node["right"], inner | {node["cte_name"].lower()})
             done |= {"left", "right"}
         self._visit_all_but(node, done, inner)
+
+    def _check_with_name(self, name: str) -> None:
+        """Refuse a `WITH` that takes a finished table's name, whether or not anything
+        reads either. DuckDB 1.3 and 1.4 differ over which of the two is meant, so the
+        query could answer otherwise for whoever runs it on the published tables.
+
+        Raises:
+            ValueError: It takes one.
+        """
+        taken = self._finished.get(name.lower())
+        if taken:
+            raise ValueError(
+                f"WITH {name} takes the name of the finished table '{taken[0]}', and"
+                " DuckDB versions differ over which of the two is meant; give the WITH"
+                " another name"
+            )
 
     @staticmethod
     def _check_rows_by_position(node: Mapping[str, Any], any_row_will_do: bool) -> None:
@@ -551,7 +550,6 @@ class _Reading:
         written = ".".join(part for part in path if part)
         if written == name:
             if name.lower() in scope:
-                self._with_reads.add(name.lower())
                 return
             spellings = self._finished.get(name.lower(), [])
             if len(spellings) > 1:
@@ -562,8 +560,6 @@ class _Reading:
                 )
             if spellings:
                 self.reads[spellings[0]] = None
-                if name.lower() in self._defining:
-                    self._circular[spellings[0]] = None
                 return
         raise ValueError(f"reads '{written}'; {self._may_read()}")
 

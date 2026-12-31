@@ -381,12 +381,13 @@ def test_names_are_found_in_any_case_and_told_as_the_export_spells_them(
     assert "- `buyer` (VARCHAR, joins `dim_customer.customer_id`): Who came." in readme
 
 
-def test_a_with_name_may_be_a_finished_tables(shop: Path, tmp_path: Path) -> None:
-    """The query then reads its own, here one that repeats itself."""
+def test_a_with_name_may_be_a_bundles_tables(shop: Path, tmp_path: Path) -> None:
+    """`history` is no table of the export: the query reads its own, here one that
+    repeats itself."""
     query = (
-        "WITH RECURSIVE fact_order AS (SELECT max(cents) AS cents FROM fact_return"
-        " UNION ALL SELECT cents - 500 FROM fact_order WHERE cents > 0)"
-        " SELECT cents FROM fact_order"
+        "WITH RECURSIVE history AS (SELECT max(cents) AS cents FROM fact_return"
+        " UNION ALL SELECT cents - 500 FROM history WHERE cents > 0)"
+        " SELECT cents FROM history"
     )
     config = shop_config([_one("countdown", "cents", query)])
     assert _rows(shop, config, tmp_path, "countdown") == [(0,), (500,), (1000,)]
