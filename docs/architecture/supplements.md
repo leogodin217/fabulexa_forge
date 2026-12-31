@@ -436,4 +436,4 @@ and the validators.
 | [`temporal-elections.md`](temporal-elections.md) | The `TemporalRenderRequiresAnchor` rule `TIMESTAMPTZ` columns share |
 | [`documentation-channel.md`](documentation-channel.md) | The author-description surfaces a supplement's `description` / `descriptions` join |
 | [`compare.md`](compare.md) | The canonical families the type vocabulary is drawn from |
-| [`../../CLAUDE.md`](../../CLAUDE.md) | Principle #3's two admitted sources and Principle #4's no-claim clause |
+| [`../../CLAUDE.md`](../../CLAUDE.md) | Principle #3's named exceptions, a supplement among them, and Principle #4's no-claim clause |

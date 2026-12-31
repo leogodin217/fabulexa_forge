@@ -17,7 +17,7 @@ by key from every table family the mode produces — facts and versioned dims
 alike. The calendar join is the one reference forge can vouch for outright — the key is
 a pure function of the row's own instant and the anchor — and the range guard
 refuses any key outside the declared range before the first write. The generated
-calendar is one of `CLAUDE.md` Principle #3's three named exceptions: its rows
+calendar is one of `CLAUDE.md` Principle #3's four named exceptions: its rows
 trace to the author-declared range alone, and the manifest records that range. A
 `date_ref` value is an ordinary reshape — it traces to the row's own source
 column, exactly as `derived: timestamp` does, or, for the bound shape, to the
@@ -484,4 +484,4 @@ window's write, and before each shaped ask returns.
 | [`references.md`](references.md) | What a reference entry means, a `date_ref`'s included |
 | [`documentation-channel.md`](documentation-channel.md) | The forge-pinned calendar dictionary and the `date_ref` description resolution over `references` + `provenance` / `window_bounds` |
 | [`slice-only.md`](slice-only.md) | The refusal surface the instant and parse shapes join (the bound shape reads no base column) |
-| [`../../CLAUDE.md`](../../CLAUDE.md) | Principle #3's three named exceptions — the generated calendar is the second |
+| [`../../CLAUDE.md`](../../CLAUDE.md) | Principle #3's four named exceptions — the generated calendar is the second |

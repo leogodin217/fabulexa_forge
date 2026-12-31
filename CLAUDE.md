@@ -81,22 +81,22 @@ uv run pytest      # or: make test / make check  — all resolve this repo's .ve
 
 Non-negotiable. Every decision must be checkable against these.
 
-1. **Authors succeed without code.** Export and corrupt targets are described in YAML.
-   The code is domain-agnostic — no `if nhs:` / `if retail:` branches. All
-   domain-specific behavior comes from configuration.
+1. **Everything about a dataset is in its config.** Its tables, names and formats are
+   described there, and most things can be configured. The code knows no dataset: no
+   `if nhs:`, no `if retail:`.
 2. **All output is configurable.** No hardcoded target schemas, table names, or
    domains.
 3. **Faithful reshaping — reshape, never fabricate.** Every exporter output value
    traces to a base-layer value. Exporters may drop, rename, denormalize,
-   aggregate, or reconstruct point-in-time state — never invent. Exactly three
+   aggregate, or reconstruct point-in-time state — never invent. Exactly four
    named exceptions exist, each declared in config and named in a manifest:
    - **Supplements** — author-supplied tables carried verbatim, cast to their
      declared types. Sourced from the author instead of the emit; the manifest
      names which.
    - **The generated calendar** (`date_dimension` → `dim_date`) — a pure function
      of the author-declared range, byte-identical for the same range; the
-     manifest records the range. Its rows are the only exporter values that
-     trace to neither the emit nor an author-supplied cell.
+     manifest records the range. Its rows trace to neither the emit nor an
+     author-supplied cell.
    - **Corrupters** — they intentionally break conformance to inject realistic
      data-quality defects, structural checks included (a `schema_drift` column act
      can break C3 or C12); `defects.json` names every injected defect and every
@@ -104,6 +104,10 @@ Non-negotiable. Every decision must be checkable against these.
      did not declare, as a forge defect. Breaking the data is the corrupter's
      declared purpose; an exporter never does it — it exports a corrupted bundle as
      well as it can, warts and all.
+   - **Tables made by a query** (`query_tables`) — the answer to an author's `SELECT`
+     over the finished tables of the same export. The author answers for what the
+     query says, fixed texts such as "left at checkout" included; the manifest shows
+     the query.
 
    Nothing else may fabricate. A new source of output values is an amendment to
    this list, not a local decision.
@@ -113,7 +117,9 @@ Non-negotiable. Every decision must be checkable against these.
    are the author's data: forge declares no reference for them and makes no integrity
    claim about them, and delivers the supplement whole regardless of which rows it may
    name have been delivered yet — forge's own reshape still introduces no dangling or
-   forward reference on a supplement's account.
+   forward reference on a supplement's account. The links an author declares for a query
+   table are counted before anything is written: a value without a row in its target is
+   refused on a clean bundle and is a notice on a corrupted one.
 5. **Realistic complexity, faithfully.** Exporters may target clean OLAP shapes or
    messy OLTP shapes (change logs, late-arriving data). Fidelity to the source, not
    messiness, is the invariant.
@@ -151,8 +157,8 @@ Non-negotiable. Every decision must be checkable against these.
 | Invariant | Meaning |
 |---|---|
 | Deterministic | Same emit + same export/corrupt config + same code version → identical output. |
-| Faithful reshaping | Every exporter output value traces to a base-layer value, or to one of Principle #3's three named exceptions (a supplement's author data, the generated calendar's declared range, a corrupter's declared defect) — each named in a manifest; no other fabrication. |
-| Integrity preserved | Exporters emit no dangling/forward references; monotonic time survives the reshape. A supplement's values carry no forge integrity claim — they are the author's data, delivered whole. |
+| Faithful reshaping | Every exporter output value traces to a base-layer value, or to one of Principle #3's four named exceptions (a supplement's author data, the generated calendar's declared range, a corrupter's declared defect, an author's query) — each named in a manifest; no other fabrication. |
+| Integrity preserved | Exporters emit no dangling/forward references; monotonic time survives the reshape. A supplement's values carry no forge integrity claim — they are the author's data, delivered whole. A query table's key and declared links are counted; whether its sums are right is the author's to answer. |
 | Version-gated input | Unknown `base_format_version` → refuse to interpret. |
 | Single coupling | The bundle + vendored `contract/` is the only interface; no dependency on the bundle's producer. |
 
@@ -232,7 +238,9 @@ base), **export config**, **target shape**, **fidelity**, **reader**, **recipe**
 (minimal single-feature export config, test-guarded — the primary author-facing doc),
 **supplement** (an author-supplied table declared in the export config and carried
 verbatim into the export — the manually-entered-warehouse-data case; never emit
-data, never a kind).
+data, never a kind), **query table** (a warehouse table whose rows are the answer to an
+author's SQL query over the finished tables of the same export; summing is one use of
+it, not the feature).
 
 ## Audience
 
@@ -249,10 +257,12 @@ mode, adjust YAML, and run the CLI. They do not write Python.
 - Invent target grain, keys, or schema the author must specify (Principle #7).
 - Write code for features that don't exist yet (Principle #8).
 - Look anywhere but the vendored `contract/` for the input spec — it lives only there.
-- Fabricate data in an exporter (Principle #3). Supplements and the generated
-  calendar are its named exceptions — a supplement's cells are never interpreted,
-  filled, or derived from; the calendar derives from nothing but its declared
-  range. Only corrupters break conformance, and only as declared in `defects.json`.
+- Fabricate data in an exporter (Principle #3). Supplements, the generated calendar
+  and query tables are its named exceptions — a supplement's cells are never
+  interpreted, filled, or derived from, except by an author's query; the calendar
+  derives from nothing but its declared range; a query table holds its query's answer
+  and nothing else. Only corrupters break conformance, and only as declared in
+  `defects.json`.
 
 ---
 
