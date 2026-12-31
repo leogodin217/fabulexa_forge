@@ -1869,10 +1869,11 @@ def test_registration_imports_no_module_that_newer_versions_lack(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The functions register and answer where `duckdb.functional` and
-    `duckdb.typing` cannot be imported. DuckDB 1.5 has neither: an import that
-    comes back would keep every bundle from opening there."""
-    for module in ("duckdb.functional", "duckdb.typing"):
-        monkeypatch.setitem(sys.modules, module, None)
+    `duckdb.typing` can neither be imported nor read off `duckdb`. DuckDB 1.5 has
+    neither: a use that comes back would keep every bundle from opening there."""
+    for name in ("functional", "typing"):
+        monkeypatch.setitem(sys.modules, f"duckdb.{name}", None)
+        monkeypatch.delattr(duckdb, name, raising=False)
 
     with duckdb.connect(":memory:") as conn:
         register_render_functions(conn)
