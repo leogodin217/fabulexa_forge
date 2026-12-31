@@ -246,11 +246,11 @@ notice or documented as a limitation.
 
 `dim_date` is one more `QuerySpec` to every consumer, occupying the slot
 supplements occupy; plan iteration order is declared tables, then `dim_date`,
-then supplements. Each consumer's own doc carries its side of the contract.
+then supplements, then query tables. Each consumer's own doc carries its side of the contract.
 
 | Consumer | Contract |
 |---|---|
-| Dimensional full export | `dim_date` compiled after the plan, before any write; appended after the declared tables and before the supplement specs; the overlay's `table:` slots and the source-is-output gate both read the union of plan, `dim_date`, and supplement names; `dim_date.csv` under `fmt: csv`, a table in the `.duckdb` file otherwise — [`dimensional.md`](dimensional.md) § Boundary |
+| Dimensional full export | `dim_date` compiled after the plan, before any write; appended after the declared tables and before the supplement specs; the overlay's `table:` slots and the source-is-output gate both read the union of plan, `dim_date`, supplement and query table names; `dim_date.csv` under `fmt: csv`, a table in the `.duckdb` file otherwise — [`dimensional.md`](dimensional.md) § Boundary |
 | Incremental driver | Delivery class `snapshot` in every emitting window (`write_mode='replace'`), delivered whole on an empty window and on an explicit range like any snapshot table; the fingerprint carries `date_dimension` through the config dump (a changed range mid-drip is a mismatch, as any data-affecting config change is) — [`incremental.md`](incremental.md) § Horizon windowing |
 | Shaped playback | `tables()` lists `dim_date` after the declared tables and before the supplements, `window_delivery='snapshot'`; it joins the `tables` selection domain; a selection naming no declared table materializes the calendar without opening a horizon or a truncated tape; identical at every `T` and every window — [`playback.md`](playback.md) § Shaped window |
 | Companion artifacts | `tables[].calendar` is `{"from": "<ISO date>", "to": "<ISO date>"}` for `dim_date` and `null` for every other table; a `date_ref` column's `columns[].references` entry names `dim_date.date_key`; the README lists `dim_date` as a "Calendar", with its range; the embedded config carries `date_dimension` as declared — [`companion-artifacts.md`](companion-artifacts.md) § The manifest |
@@ -345,8 +345,8 @@ anchor resolves — or, when one does, pass every plan-time rule and fail only a
 compile, where the records-grain column builder asserts that a `date_ref` it is
 handed has a source column. Its position relative to the table-level type-2
 rules is immaterial: on a type-2 table the rule is a no-op. The overlay's
-`table:` slots validate against the union of plan, `dim_date`, and supplement
-names (`ReadmeOverlayUnknownTable`). The one data guard is `DateRefOutOfRange`
+`table:` slots validate against the union of plan, `dim_date`, supplement and query
+table names (`ReadmeOverlayUnknownTable`). The one data guard is `DateRefOutOfRange`
 (§ The range guard), run before the first write of an invocation, before each
 window's write, and before each shaped ask returns.
 

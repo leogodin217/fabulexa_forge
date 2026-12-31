@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import contextlib
 import io
-import json
 import re
 from pathlib import Path
 from typing import Any
@@ -42,10 +41,11 @@ def _block(language: str, holding: str) -> str:
 
 
 _FOUR = _block("yaml", "bridge_patient_status")
-_SHARE = _block("sql", "discharged_share")
+_SHARE = _block("yaml", "discharged_share")
 _DIET = _block("yaml", "patient_diet")
 _TRY = _block("sql", "TRY(")
 _VIEWS = _block("sql", "CREATE VIEW")
+_PASTE = _block("sql", "read_json")
 
 
 def _advice(header: str) -> list[tuple[list[str], list[str]]]:
@@ -64,6 +64,39 @@ def _advice(header: str) -> list[tuple[list[str], list[str]]]:
 
 _REFUSED = _advice("Refused")
 _ALLOWED = _advice("Allowed")
+
+_REASONS = {
+    "any_value(status)": "any_value() without an ORDER BY inside",
+    "string_agg(status, ', ')": "string_agg() without an ORDER BY inside",
+    "json_group_array(status)": "json_group_array() stands for a longer expression",
+    "json_group_array(status ORDER BY started_at)": (
+        "json_group_array() stands for a longer expression"
+    ),
+    "row_number() OVER ()": "row_number() OVER a window without ORDER BY",
+    "now()": "now() gives another answer another time",
+    "current_date": "current_date answers from the clock",
+    "age(birth_date)": "age(x) counts from today",
+    "sum(ended_at - started_at)": "'sum(INTERVAL)'",
+    "SELECT patient_id FROM dim_patient LIMIT 1": "LIMIT or OFFSET takes whichever",
+    "SELECT status, count(*) FROM fact_status_stay GROUP BY status": (
+        "'count_star()' has no usable name"
+    ),
+    "SELECT * FROM fact_status_stay AS s JOIN dim_patient AS p"
+    " ON s.patient_id = p.patient_id": "two result columns are named 'patient_id'",
+    "PIVOT fact_status_stay ON status USING count(*) GROUP BY patient_id": (
+        "PIVOT does not list its values"
+    ),
+    "FROM records__patient": "reads 'records__patient'",
+    "FROM 'dim_patient.csv'": "reads 'dim_patient.csv'",
+    "FROM main.dim_patient": "reads 'main.dim_patient'",
+    "WITH dim_patient AS (FROM dim_patient WHERE full_name = 'Bob') FROM dim_patient": (
+        "WITH dim_patient reads the finished table 'dim_patient'"
+    ),
+    "WITH raw AS (FROM dim_patient), dim_patient AS (FROM raw) FROM dim_patient": (
+        'Circular reference to CTE "dim_patient"'
+    ),
+}
+"""What forge says of each example the page calls refused."""
 
 
 def _query(example: str) -> str:
@@ -121,9 +154,10 @@ def published(
 def test_every_block_of_the_section_is_run_here() -> None:
     """A block added to the page has to be added to a test."""
     assert sorted(body for _, body in _BLOCKS) == sorted(
-        [_FOUR, _SHARE, _DIET, _TRY, _VIEWS]
+        [_FOUR, _SHARE, _DIET, _TRY, _VIEWS, _PASTE]
     )
     assert all(first and last for first, last in _REFUSED + _ALLOWED)
+    assert sorted(_REASONS) == sorted(code for cells, _ in _REFUSED for code in cells)
 
 
 def test_the_four_opening_tables_hold_what_their_comments_say(
@@ -161,20 +195,21 @@ def test_the_manifests_query_run_again_gives_the_published_table(
     the file or on views over the CSV files. Would catch: advice that does not lead
     to the published table."""
     out = published[fmt]
+    paste = _PASTE
     if fmt == "csv":
         monkeypatch.chdir(out)
-        manifest = out / "dimensional-manifest.json"
         conn = duckdb.connect()
         conn.execute(_VIEWS)
     else:
-        manifest = out.parent / "out-dimensional-manifest.json"
+        monkeypatch.chdir(out.parent)
+        paste = paste.replace("'dimensional-", "'out-dimensional-")
         conn = duckdb.connect(str(out), read_only=True)
     queries = {
-        table["name"]: table["query"]["sql"]
-        for table in json.loads(manifest.read_text(encoding="utf-8"))["tables"]
-        if "query" in table
+        table["name"]: conn.execute(
+            paste.replace("'patient_now'", f"'{table['name']}'")
+        ).fetchall()[0][0]
+        for table in yaml.safe_load(_FOUR)["query_tables"]
     }
-    assert len(queries) == 4
     with conn:
         if fmt == "csv":
             for name in queries:
@@ -186,20 +221,20 @@ def test_the_manifests_query_run_again_gives_the_published_table(
             )
 
 
-@pytest.mark.parametrize("example", [code for cells, _ in _REFUSED for code in cells])
+@pytest.mark.parametrize(("example", "reason"), _REASONS.items())
 def test_what_the_page_calls_refused_is_refused(
-    recipe_emit_dir: Path, tmp_path: Path, example: str
+    recipe_emit_dir: Path, tmp_path: Path, example: str, reason: str
 ) -> None:
-    """Would catch: a page that warns of what forge takes. The key is no part of the
-    reason."""
+    """Would catch: a page that warns of what forge takes, or an example that is
+    refused for something else than the page says."""
     out = tmp_path / "out.duckdb"
     code, printed = _export(
         recipe_emit_dir, out, _with_query(_query(example), ["patient_id"])
     )
 
     assert code == 1
-    assert "query table 'example': " in printed
-    assert "'example': key" not in printed
+    _, _, said = printed.partition("query table 'example': ")
+    assert reason in said
     assert {path.name for path in tmp_path.iterdir()} == {"config.yaml"}
 
 
@@ -249,17 +284,20 @@ def _one_day_examples() -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
     assert bare_share != _SHARE
     assert bare_diet != _DIET
     return {
-        "nullif": (
-            _with_query(_SHARE, ["admitted"]),
-            _with_query(bare_share, ["admitted"]),
-        ),
+        "nullif": (yaml.safe_load(_SHARE), yaml.safe_load(bare_share)),
         "join": (yaml.safe_load(_DIET), yaml.safe_load(bare_diet)),
     }
 
 
-@pytest.mark.parametrize("example", ["nullif", "join"])
+@pytest.mark.parametrize(
+    ("example", "reason"),
+    [
+        ("nullif", "query table 'discharges': Conversion Error"),
+        ("join", "but 2 value(s) have no row there"),
+    ],
+)
 def test_what_passes_whole_and_fails_on_one_day(
-    recipe_emit_dir: Path, tmp_path: Path, example: str
+    recipe_emit_dir: Path, tmp_path: Path, example: str, reason: str
 ) -> None:
     """Would catch: a page that promises a refusal that does not come, or a remedy
     that does not help."""
@@ -274,8 +312,67 @@ def test_what_passes_whole_and_fails_on_one_day(
     assert "drained" in printed
     assert written == 4
     written, printed = _portions(recipe_emit_dir, tmp_path / "b.duckdb", bare)
-    assert "query table '" in printed
+    assert reason in printed
     assert written == 0
+
+
+def _hours_as_written() -> dict[str, str]:
+    """Each query of hours that an author may copy, over `stay`: the page's advice
+    for a sum, its opening example, and the recipe."""
+    (advised,) = next(
+        last for first, last in _REFUSED if first == ["sum(ended_at - started_at)"]
+    )
+    return {"advice": f"SELECT {advised} AS hours FROM fact_status_stay"} | {
+        place: next(
+            table["query"]
+            for table in yaml.safe_load(text)["query_tables"]
+            if table["name"] == "status_summary"
+        )
+        for place, text in (("page", _FOUR), ("recipe", _RECIPE.read_text("utf-8")))
+    }
+
+
+@pytest.mark.parametrize("place", ["advice", "page", "recipe"])
+def test_hours_are_the_time_that_passed_not_the_hour_marks(place: str) -> None:
+    """Six stays of ten minutes, each across an hour mark, are one hour, and one of 58
+    minutes within an hour none yet. Would catch: `date_diff('hour', ...)`, which
+    says six and nothing."""
+    query = _hours_as_written()[place]
+    with duckdb.connect() as conn:
+        conn.execute(
+            "CREATE TABLE fact_status_stay AS"
+            " SELECT 'active' AS status, TIMESTAMP '2024-01-02 00:55' + to_hours(n)"
+            " AS started_at, started_at + INTERVAL 10 MINUTE AS ended_at"
+            " FROM range(6) AS r (n)"
+        )
+        assert conn.sql(query).project("hours").fetchall() == [(1,)]
+        conn.execute(
+            "CREATE OR REPLACE TABLE fact_status_stay AS SELECT 'active' AS status,"
+            " TIMESTAMP '2024-01-02 10:01' AS started_at,"
+            " TIMESTAMP '2024-01-02 10:59' AS ended_at"
+        )
+        ((hours,),) = conn.sql(query).project("hours").fetchall()
+    assert hours == (pytest.approx(58 / 60) if place == "advice" else 0)
+
+
+def test_a_yes_or_no_text_in_a_csv_needs_its_type_named(
+    recipe_emit_dir: Path, tmp_path: Path
+) -> None:
+    """The page's `types = {…}`: without it the text comes back as true and false."""
+    (types,) = re.findall(r"`(types = \{'has_sso_addon'[^`]*)`", _PAGE)
+    query = (
+        "SELECT patient_id, CASE full_name WHEN 'Bob' THEN 'yes' ELSE 'no' END"
+        " AS has_sso_addon FROM dim_patient"
+    )
+    out = tmp_path / "out"
+    code, printed = _export(recipe_emit_dir, out, _with_query(query, ["patient_id"]))
+    assert code == 0, printed
+    with duckdb.connect() as conn:
+        read = f"SELECT has_sso_addon FROM read_csv('{out}/example.csv'"
+        guessed = conn.execute(f"{read})").fetchall()
+        named = conn.execute(f"{read}, {types})").fetchall()
+    assert guessed == [(False,), (True,)]
+    assert named == [("no",), ("yes",)]
 
 
 def test_a_length_of_time_in_a_csv_casts_back(

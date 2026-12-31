@@ -31,8 +31,10 @@ SELECT * FROM read_csv('diagnostic_tests.csv', allow_quoted_nulls = false);
   `csv.DictReader` skips it, and so does any reader that drops blank lines.
 - Cast a length with `CAST(x AS INTERVAL)`: DuckDB reads both forms.
 - A length whose time part, what stands beside its days and months, is more than 2,562,047
-  hours (292 years) is a wrong number, in a DuckDB export too, as it was before. The sum of many lengths can reach that: publish it
-  as a number of hours or seconds.
+  hours (292 years) is a wrong number, in a DuckDB export too, as it was before. A length made
+  from a number, such as `to_hours(3000000)`, can reach that: publish the number. DuckDB has no
+  sum of lengths; add up seconds, and divide for hours:
+  `sum(date_diff('second', started_at, ended_at)) / 3600`.
 
 ## What moved
 

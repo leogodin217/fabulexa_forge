@@ -240,7 +240,7 @@ carries its side of the contract.
 
 | Consumer | Contract |
 |---|---|
-| Dimensional full export | Supplement specs are appended after the declared tables in declaration order; the overlay's `table:` slots validate against the union of plan and supplement names — [`dimensional.md`](dimensional.md) § Boundary |
+| Dimensional full export | Supplement specs are appended after the declared tables in declaration order; the overlay's `table:` slots validate against every table's name, supplements included — [`dimensional.md`](dimensional.md) § Boundary |
 | Incremental driver | Delivery class `snapshot` in every emitting window, horizon-invariant by construction; the fingerprint carries each supplement's ordered column list and SHA-256 and excludes its presentation fields and `file` string — [`incremental.md`](incremental.md) § Horizon windowing, § Drained detection and the cursor |
 | Shaped playback | Supplement tables join a dimensional shape's table set and its `tables` selection domain, identical at every `T`; the files are read and every gate runs at open, which still reads no emit data — [`playback.md`](playback.md) § Shaped window |
 | Companion artifacts | `tables[].supplement` records the declared file string and SHA-256 (`null` fields for inline); the README lists it as a "Side table" and gives its columns no "joins" mark — [`companion-artifacts.md`](companion-artifacts.md) § The manifest |

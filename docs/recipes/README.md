@@ -434,7 +434,7 @@ query_tables:
     query: |
       SELECT status,
              count(*) AS stays,
-             CAST(sum(date_diff('hour', started_at, ended_at)) AS BIGINT) AS hours
+             CAST(sum(date_diff('second', started_at, ended_at)) // 3600 AS BIGINT) AS hours
       FROM fact_status_stay
       GROUP BY status
       ORDER BY stays DESC, status
@@ -448,8 +448,8 @@ example of this section, the refused ones too.
 | Setting | What it says |
 |---|---|
 | `name` | The table's name. No other table of the export may have it |
-| `key` | The columns that together name one row. A key that repeats stops the export |
-| `query` | One `SELECT`. The rows keep its last `ORDER BY`; without one they are sorted by the key |
+| `key` | The columns that together name one row. A key that repeats stops the export. It may not be empty: for a total of one row name any of its columns |
+| `query` | One `SELECT`. The rows stand as the `ORDER BY` at its end puts them; without one they are sorted by the key |
 | `description` | Optional. What one row is |
 | `descriptions` | Optional. Text for any column of the result, a copied one too. A column has no other: nothing is taken over from the table it came from. Always describe a time given as a whole number (`epoch_ms(…)`) and say what it counts: beside other whole-number times, the README tells its reader to count nanoseconds |
 | `references` | Optional. Links, `column: table.column`. A value without a row there stops the export; a missing value is no link. The other column need not be unique: a join then finds several rows. Give both the same type |
@@ -475,7 +475,7 @@ the published tables. The message names the table and says why, and no file is w
 | `row_number() OVER ()` | numbers rows in no fixed order; so do `lag` and `lead` | `row_number() OVER (ORDER BY patient_id)` |
 | `now()`, `current_date` | read the clock. For a column of that name, put its table in front: `table.current_date` | `max(started_at)` |
 | `age(birth_date)` | counts from today | `age(DATE '2024-01-04', birth_date)` |
-| `sum(ended_at - started_at)` | DuckDB has no sum of lengths of time. Publish the number: a length made from it that is over 2,562,047 hours (292 years) comes out wrong | `CAST(sum(date_diff('hour', started_at, ended_at)) AS BIGINT)` |
+| `sum(ended_at - started_at)` | DuckDB has no sum of lengths of time. Add up seconds, then divide: `date_diff('hour', …)` counts the hour marks passed, so 10:59 to 11:01 is an hour and 10:01 to 10:59 none. Publish the number: a length made from it that is over 2,562,047 hours (292 years) comes out wrong | `sum(date_diff('second', started_at, ended_at)) / 3600` |
 | `SELECT patient_id FROM dim_patient LIMIT 1` | takes whichever row comes first; so do `OFFSET` and `DISTINCT ON` | `SELECT patient_id FROM dim_patient ORDER BY patient_id LIMIT 1` |
 | `SELECT status, count(*) FROM fact_status_stay GROUP BY status` | the column has no usable name | `SELECT status, count(*) AS stays FROM fact_status_stay GROUP BY status` |
 | `SELECT * FROM fact_status_stay AS s JOIN dim_patient AS p ON s.patient_id = p.patient_id` | `patient_id` is there twice | `SELECT * FROM fact_status_stay JOIN dim_patient USING (patient_id)` |
@@ -489,8 +489,8 @@ the published tables. The message names the table and says why, and no file is w
 | Allowed | But | Better |
 |---|---|---|
 | `SELECT status, count(*) AS stays FROM fact_status_stay GROUP BY status ORDER BY stays DESC LIMIT 2` | two statuses tie for second place. Forge does not look for ties; somebody who runs the query may get the other one | `SELECT status, count(*) AS stays FROM fact_status_stay GROUP BY status ORDER BY stays DESC, status LIMIT 2` |
-| `avg(date_diff('minute', started_at, ended_at))` | the last digits of a `DOUBLE` can differ when the query is run again | `round(avg(date_diff('minute', started_at, ended_at)), 2)` |
-| `sum(date_diff('hour', started_at, ended_at))` | whole numbers add up to a `HUGEINT`, which few tools know and playback hands out as text | `CAST(sum(date_diff('hour', started_at, ended_at)) AS BIGINT)` |
+| `avg(date_diff('second', started_at, ended_at) / 3600)` | the hours are `DOUBLE` values, and the last digits of their sum or average can differ when the query is run again | `round(avg(date_diff('second', started_at, ended_at) / 3600), 2)` |
+| `sum(date_diff('second', started_at, ended_at))` | whole numbers add up to a `HUGEINT`, which few tools know and playback hands out as text | `CAST(sum(date_diff('second', started_at, ended_at)) AS BIGINT)` |
 | `count(*) / count(ended_at)` | gives `inf` where nothing has ended | `count(*) / nullif(count(ended_at), 0)` |
 
 **A sum that counts twice.** Forge checks that the key is unique, not that a sum is right. An
@@ -505,11 +505,16 @@ portion is not written and the earlier ones stand. A changed query needs a new d
 **Dividing by zero.** On the first day nobody has been admitted yet. Without the `nullif` this
 query passes the full export and stops the first daily portion:
 
-```sql
-SELECT count(*) FILTER (WHERE status = 'active') AS admitted,
-       CAST(count(*) FILTER (WHERE status = 'discharged')
-            / nullif(count(*) FILTER (WHERE status = 'active'), 0) AS DECIMAL(5, 2)) AS discharged_share
-FROM fact_status_stay
+```yaml
+query_tables:
+  - name: discharges
+    key: [admitted]
+    query: |
+      SELECT count(*) FILTER (WHERE status = 'active') AS admitted,
+             CAST(count(*) FILTER (WHERE status = 'discharged')
+                  / nullif(count(*) FILTER (WHERE status = 'active'), 0)
+                  AS DECIMAL(5, 2)) AS discharged_share
+      FROM fact_status_stay
 ```
 
 **A link out of a supplement.** A supplement is there whole from the first day, but the patients
@@ -564,21 +569,31 @@ For a long daily drip pick DuckDB, or a smaller summary.
 
 ### Running the query again
 
-For whoever has the published tables. The query is in the manifest, under `tables[].query.sql`,
-and the README says which tables it reads. In a DuckDB export, open the file and run it. In a CSV
-export, first give each file its table's name:
+For whoever has the published tables. The README says which tables a query reads and names the
+manifest that holds it. There its line ends are written as `\n`; DuckDB gives it back ready to
+paste (in the command line, type `.mode list` first, or the box cuts it short):
+
+```sql
+SELECT t.query.sql
+FROM (SELECT unnest(tables) AS t FROM read_json('dimensional-manifest.json'))
+WHERE t.name = 'patient_now'
+```
+
+In a DuckDB export, open the file and run the query. In a CSV export, first give each file its
+table's name:
 
 ```sql
 CREATE VIEW dim_patient AS
   FROM read_csv('dim_patient.csv', allow_quoted_nulls = false);
 CREATE VIEW fact_status_stay AS
-  FROM read_csv('fact_status_stay.csv', allow_quoted_nulls = false,
-                types = {'patient_id': 'VARCHAR'});
+  FROM read_csv('fact_status_stay.csv', allow_quoted_nulls = false);
 ```
 
 - `allow_quoted_nulls = false` keeps an empty text (`""`) apart from a missing value.
-- `read_csv` guesses each column's type. Name the type of a text column that looks like numbers,
-  as a postcode does.
+- `read_csv` guesses each column's type, and a text can look like something else: a column of
+  `yes` and `no` becomes a BOOLEAN, an account number a number. Compare `DESCRIBE dim_patient` with
+  the types in the README and name those that differ, as saas-billing needs it:
+  `types = {'has_sso_addon': 'VARCHAR'}`.
 - It reads a length of time as text: `CAST(x AS INTERVAL)`.
 
 You get the published rows, in any order where the query names none. Three limits:
