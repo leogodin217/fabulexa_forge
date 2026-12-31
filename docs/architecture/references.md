@@ -1,8 +1,9 @@
 # Where References Point
 
 Every file-writing export states, for each of its columns whose value names a row of
-another table, where that value points: the output table, the column it equals, the rows
-the statement speaks of, and whether a value may have no row there. Each mode's plan
+another table, or that a query table's author links to another table's column, where that
+value points: the output table, the column it equals, the rows the statement speaks of,
+and whether a value may have no row there. Each mode's plan
 knows its own edges, so the plan is what states them: a resolver per mode reads the
 finished plan, the engine stamps the answer on every compiled table, and the README
 ("joins"), the manifest (`columns[].references`) and the calendar's range guard read that
@@ -176,8 +177,10 @@ on a corrupted bundle's export without counting it
   those: the change log, every any-kind column and every kind split over two tables would
   read as "nothing known". One edge list at the manifest's top level would separate an edge
   from its column.
-- **`partial` is stated because a loader acts on it.** It decides whether a foreign-key
-  constraint may be declared. A range export's keys into a dimension with history name
+- **`partial` is stated because a loader acts on it.** Where it is `true`, a foreign-key
+  constraint would fail. Where it is `false`, one may be declared, but for a query
+  table's link: that may lead to a column that is not unique, and a database takes no
+  constraint onto one. A range export's keys into a dimension with history name
   versions that are not in the file, so a loader that declared the constraint would fail. A
   general note that a range is incomplete would leave the consumer to work out which tables
   it means, and leaving the entry out would hide a join that works once the range is loaded
@@ -214,6 +217,11 @@ on a corrupted bundle's export without counting it
   DuckDB `FOREIGN KEY` is written.
 - **Supplements state none.** Their columns are the author's data
   ([`supplements.md`](supplements.md)).
+- **A query table's entries are its author's.** They are the `references` of its config
+  entry, not a resolver's answer, and the export checks them on the rows: on a clean
+  bundle a value without a row in the target is refused. The target may be any column; where
+  several rows hold the value, a join finds them all
+  ([`pending/query-tables.md`](pending/query-tables.md)).
 - **Streams and playback state none.** A shaped playback compile carries the entries on its
   specs, and playback delivers no manifest.
 - **Unresolvable values are another surface.** A value whose row a corruption removed is

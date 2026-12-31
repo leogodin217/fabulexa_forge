@@ -76,6 +76,7 @@ and overlay, never in the generated output.
   ordinary `TableReport` whose `query` field holds a `QuerySource`
   ([`exporters/query_tables.py`](../../src/fabulexa_forge/exporters/query_tables.py)): the
   query as written, and the tables of the export it reads. Every other table's is `None`.
+  An overlay slot may name one.
 - **One way from plan to report.** `build_table_report`
   ([`exporters/query_spec.py`](../../src/fabulexa_forge/exporters/query_spec.py)) makes
   every `TableReport` from the compiled table and what was written of it, for a full export

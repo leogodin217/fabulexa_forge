@@ -393,6 +393,219 @@ a check, no operation whose defect the reader's skip-guards silently swallow).
 
 ---
 
+## Query tables
+
+A **query table** is a table of a warehouse export whose rows are the answer to a query
+over the finished tables of the same export. You write one DuckDB `SELECT`. Whoever has
+the export can run it again and gets your table. Four things it is good for:
+
+```yaml
+query_tables:
+  # Several tables joined into one wide one
+  - name: status_stay_wide
+    description: "One row per stretch of time a patient spent in one status, with who they are."
+    key: [patient_id, started_at]
+    references:
+      patient_id: dim_patient.patient_id
+    descriptions:
+      started_at: "When the stretch began."
+      full_name: "The patient's name."
+    query: |
+      SELECT stay.*, patient.* EXCLUDE (patient_id)
+      FROM fact_status_stay AS stay
+      JOIN dim_patient AS patient USING (patient_id)
+
+  # A bridge table: which patient has ever had which status
+  - name: bridge_patient_status
+    key: [patient_id, status]
+    query: SELECT DISTINCT patient_id, status FROM fact_status_stay
+
+  # The latest row for each thing, read from the wide table above
+  - name: patient_now
+    key: [patient_id]
+    query: |
+      SELECT patient_id, full_name, status, started_at AS since
+      FROM status_stay_wide
+      QUALIFY row_number() OVER (PARTITION BY patient_id ORDER BY started_at DESC) = 1
+
+  # Counts and sums
+  - name: status_summary
+    key: [status]
+    query: |
+      SELECT status,
+             count(*) AS stays,
+             CAST(sum(date_diff('second', started_at, ended_at)) // 3600 AS BIGINT) AS hours
+      FROM fact_status_stay
+      GROUP BY status
+      ORDER BY stays DESC, status
+```
+
+The block stands at the top level of a `mode: dimensional` config, beside `supplements`. The
+recipe [`query-tables`](../../examples/recipes/query-tables/config.yaml) is a whole config with
+the two tables these queries read; the examples below use the same ones. A test runs every
+example of this section, the refused ones too.
+
+| Setting | What it says |
+|---|---|
+| `name` | The table's name. No other table of the export may have it |
+| `key` | The columns that together name one row. A key that repeats stops the export. It may not be empty: for a total of one row name any of its columns |
+| `query` | One `SELECT`. The rows stand as the `ORDER BY` at its end puts them; without one they are sorted by the key |
+| `description` | Optional. What one row is |
+| `descriptions` | Optional. Text for any column of the result, a copied one too. A column has no other: nothing is taken over from the table it came from. Always describe a time given as a whole number (`epoch_ms(…)`) and say what it counts: beside other whole-number times, the README tells its reader to count nanoseconds |
+| `references` | Optional. Links, `column: table.column`. A value without a row there stops the export; a missing value is no link. The other column need not be unique: a join then finds several rows. Give both the same type |
+
+A query reads tables by name: your declared tables, `dim_date`, supplements and other query
+tables, in any order in the file. `WITH`, subqueries, `VALUES`, `UNPIVOT` and functions that
+make rows out of their arguments (`range`, `unnest`) work as in DuckDB.
+
+The table is in the README and the manifest like any other, and the manifest shows the query.
+Every daily portion holds it whole, as the query answers at that moment. A `--from` / `--to`
+range does too: its query reads all rows up to the range's end, not only the period's.
+
+### What is refused, and what to write instead
+
+Forge refuses a query that could answer differently another time, or that nobody could run on
+the published tables. The message names the table and says why, and no file is written.
+
+| Refused | Because | Write instead |
+|---|---|---|
+| `any_value(status)` | takes whichever row comes first; so do `first` and `last` | `min(status)`, `first(status ORDER BY started_at)` |
+| `string_agg(status, ', ')` | joins in no fixed order; so does `list` | `string_agg(status, ', ' ORDER BY started_at)` |
+| `json_group_array(status)`, `json_group_array(status ORDER BY started_at)` | the same, and DuckDB takes no order inside it | `to_json(list(status ORDER BY started_at))` |
+| `row_number() OVER ()` | numbers rows in no fixed order; so do `lag` and `lead` | `row_number() OVER (ORDER BY patient_id)` |
+| `now()`, `current_date` | read the clock. For a column of that name, put its table in front: `table.current_date` | `max(started_at)` |
+| `age(birth_date)` | counts from today | `age(DATE '2024-01-04', birth_date)` |
+| `sum(ended_at - started_at)` | DuckDB has no sum of lengths of time. Add up seconds, then divide: `date_diff('hour', …)` counts the hour marks passed, so 10:59 to 11:01 is an hour and 10:01 to 10:59 none. Publish the number: a length made from it that is over 2,562,047 hours (292 years) comes out wrong | `sum(date_diff('second', started_at, ended_at)) / 3600` |
+| `SELECT patient_id FROM dim_patient LIMIT 1` | takes whichever row comes first; so do `OFFSET` and `DISTINCT ON` | `SELECT patient_id FROM dim_patient ORDER BY patient_id LIMIT 1` |
+| `SELECT status, count(*) FROM fact_status_stay GROUP BY status` | the column has no usable name | `SELECT status, count(*) AS stays FROM fact_status_stay GROUP BY status` |
+| `SELECT * FROM fact_status_stay AS s JOIN dim_patient AS p ON s.patient_id = p.patient_id` | `patient_id` is there twice | `SELECT * FROM fact_status_stay JOIN dim_patient USING (patient_id)` |
+| `PIVOT fact_status_stay ON status USING count(*) GROUP BY patient_id` | its columns would depend on the data | `PIVOT fact_status_stay ON status IN ('pending', 'active') USING count(*) GROUP BY patient_id` |
+| `FROM records__patient`, `FROM 'dim_patient.csv'`, `FROM main.dim_patient` | the bundle, a file, a name with a schema: only finished tables, by their plain name | `FROM dim_patient` |
+| `WITH dim_patient AS (FROM dim_patient WHERE full_name = 'Bob') FROM dim_patient` | a `WITH` takes the name of the table it reads, which DuckDB calls a circle | `WITH bob AS (FROM dim_patient WHERE full_name = 'Bob') FROM bob` |
+| `WITH raw AS (FROM dim_patient), dim_patient AS (FROM raw) FROM dim_patient` | the same by way of another `WITH`. DuckDB's message advises `main.dim_patient`; rename the `WITH` instead | `WITH raw AS (FROM dim_patient), patient AS (FROM raw) FROM patient` |
+
+### What forge does not refuse
+
+| Allowed | But | Better |
+|---|---|---|
+| `SELECT status, count(*) AS stays FROM fact_status_stay GROUP BY status ORDER BY stays DESC LIMIT 2` | two statuses tie for second place. Forge does not look for ties; somebody who runs the query may get the other one | `SELECT status, count(*) AS stays FROM fact_status_stay GROUP BY status ORDER BY stays DESC, status LIMIT 2` |
+| `avg(date_diff('second', started_at, ended_at) / 3600)` | the hours are `DOUBLE` values, and the last digits of their sum or average can differ when the query is run again | `round(avg(date_diff('second', started_at, ended_at) / 3600), 2)` |
+| `sum(date_diff('second', started_at, ended_at))` | whole numbers add up to a `HUGEINT`, which few tools know and playback hands out as text | `CAST(sum(date_diff('second', started_at, ended_at)) AS BIGINT)` |
+| `count(*) / count(ended_at)` | gives `inf` where nothing has ended | `count(*) / nullif(count(ended_at), 0)` |
+
+**A sum that counts twice.** Forge checks that the key is unique, not that a sum is right. An
+order joined to its two returns stands there twice, and so does its amount. Sum each table by
+itself first, then join the sums.
+
+### Right at the end, refused on one day
+
+A query can pass the full export and fail in a daily portion, when less has happened. That
+portion is not written and the earlier ones stand. A changed query needs a new drip, from the first day.
+
+**Dividing by zero.** On the first day nobody has been admitted yet. Without the `nullif` this
+query passes the full export and stops the first daily portion:
+
+```yaml
+query_tables:
+  - name: discharges
+    key: [admitted]
+    query: |
+      SELECT count(*) FILTER (WHERE status = 'active') AS admitted,
+             CAST(count(*) FILTER (WHERE status = 'discharged')
+                  / nullif(count(*) FILTER (WHERE status = 'active'), 0)
+                  AS DECIMAL(5, 2)) AS discharged_share
+      FROM fact_status_stay
+```
+
+**A link out of a supplement.** A supplement is there whole from the first day, but the patients
+it names arrive later. Without the `JOIN` the link has no row to lead to on the first day. Join
+the table, or leave the link out:
+
+```yaml
+supplements:
+  - name: patient_diet
+    columns: {patient_id: VARCHAR, diet: VARCHAR}
+    rows:
+      - {patient_id: p001, diet: vegetarian}
+      - {patient_id: p002, diet: low salt}
+
+query_tables:
+  - name: diet_of_patient
+    key: [patient_id]
+    references:
+      patient_id: dim_patient.patient_id
+    query: |
+      SELECT patient_id, diet FROM patient_diet
+      JOIN dim_patient USING (patient_id)
+```
+
+### On a corrupted bundle
+
+The query reads the damaged tables, and the damage shows in its result.
+
+- A key that repeats or a link that leads nowhere is a notice; the table is written.
+- A table or column that the corruption removed, or a type the query cannot take, leaves the
+  query table out, with a notice, and every one that reads it.
+- A value the query cannot take stops the export. `TRY(…)` makes it a missing value instead:
+
+```sql
+SELECT code, TRY(CAST(code AS BIGINT)) AS number
+FROM (VALUES ('12'), ('1x')) AS scanned (code)
+```
+
+### What it costs
+
+Every portion writes the table again, whole. For a small summary that is next to nothing. A wide
+table as long as a fact is dear, above all as CSV, where each folder repeats it. Retail with one
+wide table of 128,865 rows:
+
+| | With it | Without |
+|---|---|---|
+| 35 monthly portions, DuckDB | 34 MB | 18 MB |
+| 35 monthly portions, CSV | 883 MB | 60 MB |
+| Full export, CSV | 4.3 s | 2.0 s |
+
+For a long daily drip pick DuckDB, or a smaller summary.
+
+### Running the query again
+
+For whoever has the published tables. The README says which tables a query reads and names the
+manifest that holds it. There its line ends are written as `\n`; DuckDB gives it back ready to
+paste (in the command line, type `.mode list` first, or the box cuts it short):
+
+```sql
+SELECT t.query.sql
+FROM (SELECT unnest(tables) AS t FROM read_json('dimensional-manifest.json'))
+WHERE t.name = 'patient_now'
+```
+
+In a DuckDB export, open the file and run the query. In a CSV export, first give each file its
+table's name:
+
+```sql
+CREATE VIEW dim_patient AS
+  FROM read_csv('dim_patient.csv', allow_quoted_nulls = false);
+CREATE VIEW fact_status_stay AS
+  FROM read_csv('fact_status_stay.csv', allow_quoted_nulls = false);
+```
+
+- `allow_quoted_nulls = false` keeps an empty text (`""`) apart from a missing value.
+- `read_csv` guesses each column's type, and a text can look like something else: a column of
+  `yes` and `no` becomes a BOOLEAN, an account number a number. Compare `DESCRIBE dim_patient` with
+  the types in the README and name those that differ, as saas-billing needs it:
+  `types = {'has_sso_addon': 'VARCHAR'}`.
+- It reads a length of time as text: `CAST(x AS INTERVAL)`.
+
+You get the published rows, in any order where the query names none. Three limits:
+
+- The last digits of a sum or average of `DOUBLE` values can differ, unless the query rounds.
+- A range, or one folder of a CSV drip, holds only the period's rows of some tables, and the query
+  over those gives less. A drip's README says how to put its folders together.
+- The days and months of a `TIMESTAMPTZ` follow your own time zone. Set the one that the README
+  names: `SET TimeZone = 'UTC'`.
+
+---
+
 ## Recipe index
 
 ### Dimensional
@@ -467,7 +680,7 @@ a check, no operation whose defect the reader's skip-guards silently swallow).
 
 | Recipe | What it teaches |
 |---|---|
-| [`query-tables`](../../examples/recipes/query-tables/config.yaml) | `query_tables` block: tables made by a DuckDB `SELECT` over the finished tables of the same export. A fact joined with its dimension into one wide table, the latest row for each patient (read from the wide table, though it is declared first), and counts and sums per status; each with a `key` that forge counts, links it checks (`references`), and `descriptions` for any column of the result, copied ones included |
+| [`query-tables`](../../examples/recipes/query-tables/config.yaml) | `query_tables` block: tables made by a DuckDB `SELECT` over the finished tables of the same export. A fact joined with its dimension into one wide table, the latest row for each patient (read from the wide table, though it is declared first), and counts and sums per status; each with a `key` that forge counts, links it checks (`references`), and `descriptions` for any column of the result, copied ones included. How to write one: § Query tables above |
 
 
 ### Source

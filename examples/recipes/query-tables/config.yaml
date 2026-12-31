@@ -116,14 +116,16 @@ query_tables:
     descriptions:
       status: "The status."
       stays: "How many stretches of time a patient spent in it."
-      hours: "Whole hours of the stretches that ended. NULL if none has."
+      hours: "Whole hours of the stretches that ended, added up. NULL if none has."
+    # - The seconds: date_diff('hour', ...) counts the hour marks passed, so 10:59 to
+    #   11:01 would be an hour. // divides and drops the rest.
     # - The cast: DuckDB sums whole numbers to a HUGEINT, which few tools know.
     # - The ORDER BY ends in a unique column. Two statuses held equally often would
     #   stand in either order without it.
     query: |
       SELECT status,
              count(*) AS stays,
-             CAST(sum(date_diff('hour', started_at, ended_at)) AS BIGINT) AS hours
+             CAST(sum(date_diff('second', started_at, ended_at)) // 3600 AS BIGINT) AS hours
       FROM fact_status_stay
       GROUP BY status
       ORDER BY stays DESC, status
