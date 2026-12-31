@@ -32,6 +32,7 @@ from fabulexa_forge.errors import DateRefOutOfRange, QueryTableRefused
 from fabulexa_forge.exporters.supplements import load_supplements
 from fabulexa_forge.incremental.driver import export_incremental_next, export_window
 from fabulexa_forge.incremental.windows import parse_range
+from fabulexa_forge.reader import staging
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
@@ -221,6 +222,24 @@ def test_each_portion_holds_the_query_over_the_whole_tables(
     export_shop(shop, config, full, "duckdb")
     result = compare_datasets(full, out if fmt == "duckdb" else where, tables=_names())
     assert result.equal, render_comparison_text(result)
+
+
+def test_a_portion_and_a_range_need_no_second_moment_held(
+    shop: Path,
+    by_hand: dict[int, dict[str, Rows]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both read the tape at their end and at their start. Would catch: a query table
+    that is checked over tables of the moment which was let go last."""
+    monkeypatch.setattr(staging, "_HELD_HORIZONS", 1)
+    config, out = shop_config(_QUERIES), _out(tmp_path, "duckdb")
+    for end in _MONTH_ENDS:
+        assert _next(shop, config, out, "duckdb") is not None
+        assert _tables(out, _names()) == by_hand[end]
+    february = _out(tmp_path, "duckdb", "february")
+    _range(shop, config, february, "duckdb", "2024-02-01", "2024-03-01")
+    assert _tables(february, _names()) == by_hand[60 * DAY]
 
 
 def test_the_shops_queries_lose_rows_on_the_way(

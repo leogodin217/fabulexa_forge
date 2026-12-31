@@ -41,6 +41,7 @@ from fabulexa_forge.exporters.dimensional import engine, warehouse
 from fabulexa_forge.notices import COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
 from fabulexa_forge.playback.refusal import PlaybackRefused
 from fabulexa_forge.playback.shaped import open_shaped_playback
+from fabulexa_forge.reader import staging
 from fabulexa_forge.reader.carriage import carry_query
 from fabulexa_forge.reader.emit import Emit, open_emit
 
@@ -51,6 +52,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.playback.shaped import ShapedPlayback, ShapedTable
+    from fabulexa_forge.reader.staging import StagedRelation
 
 _RECIPE = Path(__file__).parents[2] / "examples/recipes/query-tables/config.yaml"
 
@@ -108,6 +110,22 @@ def _by_hand(answer: dict[str, pa.Table], config: ExportConfig) -> dict[str, pa.
             conn.execute(f'CREATE TABLE "{name}" AS FROM (\n{text.select}){order}')
             made[name] = carry_query(conn, f'FROM "{name}"', ()).data
     return made
+
+
+def _journey(bundle: Path) -> ExportConfig:
+    """Write the journey world into `bundle`; its warehouse is one table of two parts,
+    and a query table over it."""
+    bundle.mkdir()
+    write_journey_world(bundle)
+    run = {
+        "name": "longest",
+        "key": ["lifecycle", "state"],
+        "query": "SELECT lifecycle, state, max(left_sim_time - entered_sim_time) AS stayed"
+        " FROM fact_journey GROUP BY ALL",
+    }
+    return ExportConfig.model_validate(
+        {**_config(_journey_table()), "query_tables": [run]}
+    )
 
 
 def _exported(path: Path, names: Sequence[str]) -> dict[str, pa.Table]:
@@ -254,6 +272,69 @@ def test_an_answer_does_not_depend_on_the_other_asks(shop: Path, emit: Emit) -> 
                     assert table.table.equals(expected[key][table.name]), (key, ask)
         held.append((len(emit._staging.registered), len(emit._staging.recency)))
     assert max(held[5:]) <= max(held[:5])
+
+
+@pytest.mark.parametrize("world", ["shop", "journey"])
+def test_an_answer_does_not_depend_on_how_many_moments_are_held(
+    shop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, world: str
+) -> None:
+    """A window reads two moments, its end and its start. Holding one of them, an ask
+    builds more and says the same. Would catch: SQL that is run or described on the
+    luck that what it reads is still there.
+
+    In the shop `dim_customer` is only linked to, and the calendar and a supplement
+    are read, which are the same at every moment; the journey's table has two parts."""
+    if world == "shop":
+        noted = {
+            "name": "noted",
+            "key": ["id", "month"],
+            "query": "SELECT id, month, count(*) AS days FROM note, dim_date GROUP BY ALL",
+        }
+        note = {"name": "note", "columns": {"id": "BIGINT"}, "rows": [{"id": 1}]}
+        bundle, config = shop, shop_config([_SESSION, noted], supplements=[note])
+        windows = [(0, 31 * DAY), (31 * DAY, 45 * DAY), (20 * DAY, 40 * DAY)]
+    else:
+        bundle = tmp_path / "raw"
+        config = _journey(bundle)
+        windows = [(0, 6), (6, 21), (21, 51)]
+    queries = list(config.query_texts())
+    answers = []
+    for held in (2, 1):
+        monkeypatch.setattr(staging, "_HELD_HORIZONS", held)
+        with open_emit(bundle) as opened:
+            head = _head(opened, config)
+            answers.append(
+                [
+                    _tables(answer)
+                    for start, end in windows
+                    for tables in (None, queries)
+                    for answer in (head.window(start, end, tables), head.state(end))
+                ]
+            )
+    assert answers[0] == answers[1]
+    assert all(answer[name].num_rows for answer in answers[1] for name in queries)
+
+
+def test_a_window_builds_no_table_twice(
+    emit: Emit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Neither the tape at its two ends nor what is stored whole. Would catch: a
+    description that lets go of a moment the window still needs."""
+    built: list[str] = []
+    build = staging._build
+
+    def recording(conn: duckdb.DuckDBPyConnection, relation: StagedRelation) -> None:
+        built.append(relation.name)
+        build(conn, relation)
+
+    monkeypatch.setattr(staging, "_build", recording)
+    head = _head(emit, shop_config(_EVERY))
+    head.state(10 * DAY)
+    for window in ((20 * DAY, 40 * DAY), (40 * DAY, 63 * DAY)):
+        built.clear()
+        head.window(*window)
+        assert built
+        assert len(set(built)) == len(built)
 
 
 def test_an_input_that_is_only_read_is_not_held_to_its_delivery(emit: Emit) -> None:
@@ -488,17 +569,7 @@ def test_the_types_found_at_open_are_those_of_every_ask(
         moments = tuple(day * DAY for day in range(5))
     else:
         bundle = tmp_path / "raw"
-        bundle.mkdir()
-        write_journey_world(bundle)
-        run = {
-            "name": "longest",
-            "key": ["lifecycle", "state"],
-            "query": "SELECT lifecycle, state, max(left_sim_time - entered_sim_time) AS stayed"
-            " FROM fact_journey GROUP BY ALL",
-        }
-        config = ExportConfig.model_validate(
-            {**_config(_journey_table()), "query_tables": [run]}
-        )
+        config = _journey(bundle)
         moments = (0, 6, 21, 51, 100)
     found: list[dict[str, list[tuple[str, str]]]] = []
     plan = query_tables.plan_query_tables

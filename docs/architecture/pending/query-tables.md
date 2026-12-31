@@ -137,16 +137,15 @@ The text check stays: it gives the good messages, the order of the queries, and 
 and chance. It alone keeps out a name with the database in front (`run.main.history`) and
 DuckDB's own lists (`duckdb_tables()`), which the path does not reach (tried).
 
-### What planning reads (*mend*)
+### What planning reads
 
-Planning describes each table that a query reads or links to, before that table is stored. In a
-portion or an ask such a table's SQL reads temporary tables of the moment. Planning gets that SQL as
-bare text today and works only because the moment happens to be among the two that staging still
-holds. From now on it gets **each table's columns**, not its SQL. Whoever has the compiled table
-describes it, and registers what the table reads (`QuerySpec.staged`) immediately before, as every
-other place that runs a compiled table's SQL does. `WholeTables` therefore keeps the compiled table as it
-was before it was stored, in place of its text. When a playback is opened, the tables' SQL reads the
-bundle itself and there is nothing to register.
+Planning gets **each table's columns**, not its SQL. Each table that a query reads or links to is
+described before it is stored, and in a portion or an ask its SQL reads temporary tables of the
+moment. So whoever has the compiled table describes it, and registers what the table reads
+(`QuerySpec.staged`) immediately before, as every other place that runs a compiled table's SQL does:
+the check depends on no number of moments that staging still holds. `WholeTables` keeps the
+compiled table as it was before it was stored for this. When a playback is opened, the tables' SQL
+reads the bundle itself and there is nothing to register.
 
 `WholeTables` stays an object that the compile fills on the way; that is a finding of its own, for
 the next feature on this path.
