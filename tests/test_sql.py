@@ -1852,7 +1852,7 @@ def test_registered_functions_carry_no_annotations() -> None:
     """DuckDB reads no annotation off a registered function. It evaluates each
     one it finds and tries it as a type name, about 17 ms apiece at every open,
     or a NameError for a name imported for type checking only."""
-    conn = Mock(spec=["create_function"])
+    conn = Mock(spec=["create_function", "type"])
 
     register_render_functions(conn)
 
@@ -1863,6 +1863,22 @@ def test_registered_functions_carry_no_annotations() -> None:
         assert signature.return_annotation is inspect.Signature.empty
         for parameter in signature.parameters.values():
             assert parameter.annotation is inspect.Parameter.empty
+
+
+def test_registration_imports_no_module_that_newer_versions_lack(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The functions register and answer where `duckdb.functional` and
+    `duckdb.typing` cannot be imported. DuckDB 1.5 has neither: an import that
+    comes back would keep every bundle from opening there."""
+    for module in ("duckdb.functional", "duckdb.typing"):
+        monkeypatch.setitem(sys.modules, module, None)
+
+    with duckdb.connect(":memory:") as conn:
+        register_render_functions(conn)
+        rows = conn.execute(f"SELECT {_expressions(_ONE_CELL)}").fetchall()
+
+    assert rows == [('{"a":1}', '{"a":1}')]
 
 
 def test_register_render_functions_twice_on_one_connection() -> None:
@@ -1957,7 +1973,7 @@ def test_registration_raises_a_catalog_error_of_another_kind(
 def test_registration_raises_any_other_refusal(refusal: duckdb.Error) -> None:
     """Only the two refusals of the very function being registered are taken as
     "held already"; the same class or the same text alone is not enough."""
-    conn = Mock(spec=["create_function"])
+    conn = Mock(spec=["create_function", "type"])
     conn.create_function.side_effect = refusal
 
     with pytest.raises(type(refusal)) as raised:
