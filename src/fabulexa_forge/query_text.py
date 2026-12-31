@@ -44,7 +44,9 @@ _UNMARKED_CHANGING = frozenset(
     {"current_localtime", "current_localtimestamp", "current_setting"}
 )
 #: Aggregates whose answer is decided by which row comes first, unless they are
-#: told an order.
+#: told an order. `arg_max`, `max_by`, `mode` and their like are not among them: row
+#: order decides there only in a tie, which the text does not show, and most queries
+#: have none. The author page warns of it, as of a tie under `ORDER BY … LIMIT`.
 _POSITIONAL_AGGREGATES = frozenset(
     {
         "first",

@@ -218,7 +218,12 @@ def test_dim_date_is_free_without_the_calendar() -> None:
     [
         ({"name": "fact session"}, "must be a valid SQL identifier"),
         ({"key": []}, "'key' must not be empty"),
-        ({"key": ["id", "ID"]}, "'key' entries must be distinct"),
+        (
+            {"key": ["Id", "day", "iD"]},
+            "'key' contains duplicate column names: 'Id', 'iD'; to DuckDB, upper and"
+            " lower case are the same [",
+        ),
+        ({"key": ["id", "id"]}, "'key' contains duplicate column names: 'id', 'id' ["),
         ({"description": " "}, "'description' must be non-empty"),
         ({"descriptions": {"id": " "}}, "'descriptions' values must be non-empty"),
         ({"references": {}}, "'references' must be non-empty"),

@@ -735,6 +735,8 @@ def _made(
             create_temp_table_from,
             f"{prefix}SELECT * FROM (\n{text.select}){order}",
         ),
+        # There is one horizon at most: all it reads was stored at one moment
+        # (`WholeTables`), or is the same at every moment and has none.
         next((r.horizon for r in read if r.horizon is not None), None),
         single_read=False,
         author_query=True,

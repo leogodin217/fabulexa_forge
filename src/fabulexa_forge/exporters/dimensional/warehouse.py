@@ -183,6 +183,9 @@ class Warehouse:
             classes[spec.table_name] = "snapshot"
             if spec.table_name in needed:
                 selects[spec.table_name] = spec.sql
+        # These have to be the columns that `_answer` finds from an ask's compiled
+        # tables, or a head opens and its asks fail; held by
+        # `test_the_types_found_at_open_are_those_of_every_ask`.
         columns = {
             name: table_columns(self._emit, select, ())
             for name, select in selects.items()
@@ -340,6 +343,9 @@ class Warehouse:
         declared, static = self._compiled(
             compile_declared, tables, static_write_mode, whole
         )
+        # These have to be the columns that `delivery_classes` finds from each table's
+        # SELECT over the bundle, or a head opens and its asks fail; held by
+        # `test_the_types_found_at_open_are_those_of_every_ask`.
         columns = {
             name: table_columns(self._emit, one_select(spec.parts), spec.staged)
             for name, spec in whole.compiled.items()

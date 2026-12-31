@@ -127,7 +127,11 @@ knows none of them.
 - **What a query reads is built before the path is set.** Those tables come from the bundle. The
   staging store builds what a relation reads first, each relation by itself, so nothing has to be put
   in order for it. Tried inside forge, playback, portions and a corrupted bundle included.
-- **No extensions.** Forge's connections neither install nor load a DuckDB extension by themselves.
+- **No extensions.** The connections that read the bundle, run an author's query or cast to a type
+  that a config or a sidecar names neither install nor load a DuckDB extension by themselves. `compare`
+  and a few helpers keep DuckDB's defaults, since none of them runs an author's query: those that parse
+  a query's text, list DuckDB's functions, write cells as text, try the memory limit, or look into an
+  output file.
   By DuckDB's default `'10.0.0.1'::INET` downloads program code into the author's home folder, and
   the export then depends on the computer. With both settings off a query that needs an extension is refused before
   any query runs, whatever the home folder holds. What DuckDB's Python package has built in (JSON,
