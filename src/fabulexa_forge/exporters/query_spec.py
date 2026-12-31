@@ -410,6 +410,12 @@ class QuerySpec:
         return self.parts[0]
 
 
+def one_select(parts: "Iterable[str]") -> str:
+    """A table's ordered parts (`QuerySpec.parts`) one after the other in a single
+    SELECT, each in brackets for its own ORDER BY."""
+    return " UNION ALL ".join(f"SELECT * FROM ({part})" for part in parts)
+
+
 def with_staged_reads(
     spec: QuerySpec, relations: "tuple[StagedRelation, ...]"
 ) -> QuerySpec:

@@ -130,6 +130,7 @@ from fabulexa_forge.exporters.partial_elections import (
 )
 from fabulexa_forge.exporters.query_spec import (
     QuerySpec,
+    one_select,
     with_staged_reads,
 )
 from fabulexa_forge.exporters.selection_spine import matching_no_row_sql
@@ -1188,7 +1189,7 @@ def table_select(
         election,
         branch_slice_at(sidecar, fork_path),
     )
-    return " UNION ALL ".join(f"SELECT * FROM ({part})" for part in parts)
+    return one_select(parts)
 
 
 def _with_references(
