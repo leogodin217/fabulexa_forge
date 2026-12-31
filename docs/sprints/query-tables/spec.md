@@ -14,9 +14,9 @@
 | 5 | README and manifest can describe a query table | 1 | done | b155c9e0 |
 | 6 | The compile hands out whole tables beside what it delivers | 2 | done | d28c89b1 |
 | 7 | Query tables in an export: whole, in portions, as a range | 3, 4, 5, 6, 12 | done | 210bbbcb |
-| 8 | Query tables in playback | 7 | open | |
+| 8 | Query tables in playback | 7 | building | |
 | 9 | Query tables on a corrupted bundle | 8 | open | |
-| 10 | `CLAUDE.md`, the author documentation, the lists of features | 7, 11 | open | |
+| 10 | `CLAUDE.md`, the author documentation, the lists of features | 7, 11 | building | |
 | 11 | A supplement's CSV file is read by the same rule | 3 | done | 882aefe8 |
 | 12 | The README says of a link only what is true of every link | 5 | done | 6ef812e2 |
 
@@ -51,7 +51,7 @@ Found while building and reviewing.
 15. **A table in several parts is stored part by part**, and the whole reads them in order: its changes are ordered within each part. (Step 6)
 16. **A supplement's `TIMESTAMPTZ` without an offset depends on the session's zone**, so pinning a zone drops what is built. (Step 6)
 17. **A subquery silently renames a repeated result column** (`a`, `a_1`). Refused, as a column that is there twice. (Step 7)
-18. **A link between a date and a date with a time, or between two kinds of number, was compared as text** and refused though it holds. Compared as DuckDB's `=` does; other differing types as text, and the README says which. (Step 7)
+18. **A link between a date and a date with a time, or between two kinds of number, was compared as text** and refused though it holds. Compared as DuckDB's `=` does; other differing types as text, and the README says which. (Step 7) A time with a zone against a date or a time without one stays text: whether that link holds depends on the reader's zone. (Step 8, first)
 
 ## For every step
 
@@ -270,6 +270,8 @@ These hold today; look for the test of each and add the one that is missing.
 
 **New:** nothing with a name of its own.
 
+**First, a commit of its own:** a link between `TIMESTAMPTZ` and `DATE` or `TIMESTAMP` is compared as text again (`links_as_text` in `exporters/query_tables.py`), so it is refused and the author casts. Retail: `date::TIMESTAMP AT TIME ZONE 'UTC'` linked to `dim_date.date` passes today, and a reader's join finds 31 of 31 in UTC and none in New York.
+
 **From the steps before**
 - Playback asked for every table returns query tables already, but `tables()` does not list them. Step 7 checks a query's columns over empty typed tables, which is what opening a playback needs.
 - An ask for a fact alone with its dimension wanted whole gives the delivered spec a reference to that dimension (`_with_references`). Playback hands out no references and must not begin to read them.
@@ -323,7 +325,7 @@ These hold today; look for the test of each and add the one that is missing.
 - **Lists that would leave it out:** `docs/CAPABILITIES.md`, `docs/architecture/README.md` (status, `ExportConfig`), `docs/architecture/date-dimension.md` (20 and 485: "three named exceptions"), `docs/architecture/references.md` (216).
 - The design's own status line: built. Moving it into the permanent documents is not part of this.
 
-- **More for the author, from the steps before:** a sum of lengths of time over 2,562,047 hours comes out wrong, give it as a number of hours; `json_group_array` takes no `ORDER BY`, write `to_json(list(x ORDER BY y))`; a whole-number time needs a description, or the README reads it as nanoseconds; a `WITH` may not take the name of the finished table that it reads; what a wide table costs (retail, 128,865 rows, 35 monthly portions: DuckDB 34 MB for 18, CSV 883 MB for 60; a full CSV export 4.3 s for 2.0 s).
+- **More for the author, from the steps before:** a sum of lengths of time over 2,562,047 hours comes out wrong, give it as a number of hours; `json_group_array` takes no `ORDER BY`, write `to_json(list(x ORDER BY y))`; a whole-number time needs a description, or the README reads it as nanoseconds; a `WITH` may not take the name of the finished table that it reads, neither directly nor by way of another `WITH` (`WITH raw AS (FROM dim_customer), dim_customer AS (… FROM raw)`; DuckDB then advises `main.dim_customer`, which forge refuses: rename the `WITH`); what a wide table costs (retail, 128,865 rows, 35 monthly portions: DuckDB 34 MB for 18, CSV 883 MB for 60; a full CSV export 4.3 s for 2.0 s).
 - **More for who runs the query again:** `read_csv` returns a length as text, `CAST(x AS INTERVAL)`; it guesses types, so a text column that looks like numbers needs its type named.
 - **`docs/architecture/references.md`** as well: 3-4 (a reference's "value names a row of another table") and 179 (`partial` "decides whether a foreign-key constraint may be declared") are untrue of a query table's link to a column that is not unique.
 
