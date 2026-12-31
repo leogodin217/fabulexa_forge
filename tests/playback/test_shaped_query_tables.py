@@ -570,8 +570,8 @@ def test_the_types_found_at_open_are_those_of_every_ask(
     shop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, world: str
 ) -> None:
     """Else a query could open and then fail on its columns. Open describes each
-    table's compiled query over the bundle, an ask its stored rows of that moment; the
-    journey's table has two parts."""
+    table's compiled query over the bundle, an ask its compiled query over that
+    moment's tables; the journey's table has two parts."""
     if world == "shop":
         bundle, config, moments = shop, shop_config(_EVERY), _MOMENTS
     elif world == "recipe":
