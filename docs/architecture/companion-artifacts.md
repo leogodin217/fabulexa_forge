@@ -350,7 +350,7 @@ description and unit, and its listed values.
 | Points at a table that delivers no matching column | ``points at `dim_x` ``; beside targets that do, the joins come first |
 | A target with history | adds that it holds one row per version |
 | A `partial` target | adds that not every value has a row there. Several targets of one condition that are **all** partial carry no mark: a kind split over tables is expected to have each value in one of them. One partial target beside a complete one is marked, since an unmarked "or" would send the reader to a table that drops rows |
-| A target column of another type | adds "compare as text" |
+| A target column of another type | adds "compare as text"; for a query table's link, not between two numbers or two of a day and an instant, which DuckDB's `=` compares (`links_as_text`, the rule by which forge counts the link) |
 | Targets under one condition | the condition is on the line: "when `patient_kind` is `patient`" |
 | Targets under several conditions | one sub-bullet per condition |
 | Listed values, none explained | on the line |

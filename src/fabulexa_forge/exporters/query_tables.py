@@ -22,7 +22,11 @@ from dataclasses import dataclass, replace
 from functools import partial
 from typing import TYPE_CHECKING, Literal, NoReturn
 
-from fabulexa_forge._sql import cast_to_declared_type, quote_identifier
+from fabulexa_forge._sql import (
+    cast_to_declared_type,
+    is_numeric_type,
+    quote_identifier,
+)
 from fabulexa_forge.errors import ExportError, QueryTableRefused
 from fabulexa_forge.exporters.query_spec import (
     ColumnReference,
@@ -51,6 +55,9 @@ if TYPE_CHECKING:
 
 _COLUMN_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 """The rule a declared column's name is held to."""
+
+_MOMENT_TYPE_RE = re.compile(r"DATE|TIMESTAMP(_S|_MS|_NS| WITH TIME ZONE)?")
+"""The types that name a day or an instant, as DuckDB reports them."""
 
 _QUOTED_LINE_RE = re.compile(r"^LINE (\d+): (.*\n)( *\^)", re.MULTILINE)
 """The line DuckDB quotes at the end of a message, and the mark under it."""
@@ -106,6 +113,28 @@ def read_query_tables(config: "ExportConfig") -> tuple[QueryTable, ...]:
     return tuple(
         QueryTable(declarations[name], text, _links(declarations[name], finished))
         for name, text in config.query_texts().items()
+    )
+
+
+def links_as_text(sql_type: str, target_type: str) -> bool:
+    """Whether a query table's link between columns of these types is compared as
+    text, by forge when it counts and by the README's reader when they join.
+
+    Two numbers, or two of a day and an instant, are compared as DuckDB's own `=`
+    does; between other types it can fail on a value.
+
+    Args:
+        sql_type: The linking column's DuckDB type.
+        target_type: The target column's.
+
+    Returns:
+        True if both sides have to be cast to text first.
+    """
+    both = (sql_type, target_type)
+    return not (
+        sql_type == target_type
+        or all(map(is_numeric_type, both))
+        or all(map(_MOMENT_TYPE_RE.fullmatch, both))
     )
 
 
@@ -243,14 +272,19 @@ def _empty_relation(columns: "Sequence[tuple[str, str]]") -> str:
 
 
 @contextmanager
-def _author_mistakes(name: str) -> "Generator[None, None, None]":
+def _author_mistakes(
+    name: str, link: str | None = None
+) -> "Generator[None, None, None]":
     """Refuse the query table `name` for whatever DuckDB finds wrong in the body,
-    which runs nothing but its query over tables that are there already.
+    which runs nothing but its query, or the count of `link`, over tables that are
+    there already.
 
     Raises:
         QueryTableRefused: DuckDB refuses the query or fails on a value; its message,
-            on the lines of the author's text.
-        RunDatabaseError: Memory or disk ran out, which is not the query's mistake.
+            on the lines of the author's text, or for a link without the line, which
+            is forge's.
+        RunDatabaseError: Memory or disk ran out, which may not be the query's
+            mistake; it names the table all the same.
     """
     import duckdb
 
@@ -258,11 +292,14 @@ def _author_mistakes(name: str) -> "Generator[None, None, None]":
         yield
     except RunDatabaseError as exc:
         cause = exc.__cause__
-        if not isinstance(cause, duckdb.Error) or isinstance(
-            cause, (duckdb.OutOfMemoryException, duckdb.IOException)
-        ):
+        if not isinstance(cause, duckdb.Error):
             raise
-        message = _QUOTED_LINE_RE.sub(_on_author_line, str(cause))
+        if isinstance(cause, (duckdb.OutOfMemoryException, duckdb.IOException)):
+            raise RunDatabaseError(f"query table '{name}': {exc}") from cause
+        if link is None:
+            message = _QUOTED_LINE_RE.sub(_on_author_line, str(cause))
+        else:
+            message = f"{link} cannot be compared: {str(cause).partition(chr(10))[0]}"
         raise QueryTableRefused(f"query table '{name}': {message}") from exc
 
 
@@ -459,8 +496,8 @@ def _check_links(
     columns: "Mapping[str, Sequence[tuple[str, str]]]",
 ) -> None:
     """Refuse a link with values that have no row in its target, a missing value
-    aside. Columns of different types are compared as text, as the README tells its
-    reader to. How many rows a value finds is not looked at.
+    aside. Whether they are compared as text is `links_as_text`'s to say, as it is in
+    the README. How many rows a value finds is not looked at.
 
     Args:
         emit: The open emit.
@@ -469,7 +506,8 @@ def _check_links(
         columns: Every table's columns and types.
 
     Raises:
-        QueryTableRefused: Such a value; the message counts them.
+        QueryTableRefused: Such a value; the message counts them. Or DuckDB cannot
+            compare the two columns.
     """
     own_types = dict(columns[spec.table_name])
     for column, (reference,) in spec.references.items():
@@ -477,20 +515,21 @@ def _check_links(
         target = tables[reference.table]
         register_spec_staging(emit, (spec, target))
         value, there = quote_identifier(column), quote_identifier(reference.column)
-        if own_types[column] != dict(columns[reference.table])[reference.column]:
+        target_types = dict(columns[reference.table])
+        if links_as_text(own_types[column], target_types[reference.column]):
             value, there = f"CAST({value} AS VARCHAR)", f"CAST({there} AS VARCHAR)"
-        lost = emit.probe(
-            "SELECT count(*) OVER (), CAST(v AS VARCHAR) FROM"
-            f" (SELECT DISTINCT {value} AS v FROM ({spec.sql})) AS own"
-            f" ANTI JOIN (SELECT {there} AS t FROM ({target.sql})) AS target"
-            " ON own.v = target.t WHERE v IS NOT NULL ORDER BY ALL LIMIT 1",
-            (),
-        )
+        link = f"references: '{column}' links to '{reference.table}.{reference.column}'"
+        with _author_mistakes(spec.table_name, f"{link}, but they"):
+            lost = emit.probe(
+                "SELECT count(*) OVER (), CAST(v AS VARCHAR) FROM"
+                f" (SELECT DISTINCT {value} AS v FROM ({spec.sql})) AS own"
+                f" ANTI JOIN (SELECT {there} AS t FROM ({target.sql})) AS target"
+                " ON own.v = target.t WHERE v IS NOT NULL ORDER BY ALL LIMIT 1",
+                (),
+            )
         if lost:
             count, example = lost[0]
             _refuse(
                 spec.table_name,
-                f"references: '{column}' links to"
-                f" '{reference.table}.{reference.column}', but {count} value(s) have no"
-                f" row there, such as {example!r}",
+                f"{link}, but {count} value(s) have no row there, such as {example!r}",
             )

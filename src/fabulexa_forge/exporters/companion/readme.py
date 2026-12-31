@@ -12,6 +12,7 @@ open: then it is a block quote, which keeps the fence in its own section.
 from __future__ import annotations
 
 import io
+import operator
 import re
 from typing import TYPE_CHECKING
 
@@ -51,9 +52,10 @@ from fabulexa_forge.exporters.companion.reading_guide import (
     shape_lines,
     word_list,
 )
+from fabulexa_forge.exporters.query_tables import links_as_text
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from typing import Literal
 
     from fabulexa_forge.anchor import EffectiveAnchor
@@ -81,6 +83,7 @@ def _target_text(
     type_text: str,
     target: TableReport,
     marks_partial: bool,
+    as_text: Callable[[str, str], bool],
 ) -> str:
     """One place a column's value may point, and what to know before joining.
 
@@ -91,6 +94,7 @@ def _target_text(
         marks_partial: A `partial` place says so. Off when every one of
             several is partial: each is expected to hold only some of the
             values.
+        as_text: Whether two types have to be compared as text (`_reference_texts`).
 
     Returns:
         The target's name as a code span, then the remarks that apply.
@@ -103,9 +107,8 @@ def _target_text(
         parts.append(ONE_ROW_PER_VERSION)
     if reference.partial and marks_partial:
         parts.append(NOT_EVERY_VALUE)
-    if (
-        reference.column is not None
-        and dict(target.columns)[reference.column] != type_text
+    if reference.column is not None and as_text(
+        type_text, dict(target.columns)[reference.column]
     ):
         parts.append(COMPARE_AS_TEXT)
     return " ".join(parts)
@@ -115,6 +118,7 @@ def _joins_text(
     references: Sequence[ColumnReference],
     type_text: str,
     tables: Mapping[str, TableReport],
+    as_text: Callable[[str, str], bool],
 ) -> str:
     """The places of one condition: "joins …" for those that deliver the
     matching column, "points at …" for those that do not, joined by "or"."""
@@ -125,7 +129,7 @@ def _joins_text(
     pointed: list[str] = []
     for reference in references:
         text = _target_text(
-            reference, type_text, tables[reference.table], marks_partial
+            reference, type_text, tables[reference.table], marks_partial, as_text
         )
         (pointed if reference.column is None else joined).append(text)
     phrases = [
@@ -156,11 +160,13 @@ def _reference_texts(
 
     One condition, or none, goes on the line; several go under it, one each.
     """
+    # A query table's link follows the rule by which forge counted it.
+    as_text = operator.ne if table.query is None else links_as_text
     grouped = _by_condition(table.references.get(name, ()))
     several = len(grouped) > 1
     texts: list[str] = []
     for when, references in grouped.items():
-        text = _joins_text(references, type_text, tables)
+        text = _joins_text(references, type_text, tables, as_text)
         if when is not None:
             template = WHEN_JOINS if several else JOINS_WHEN
             text = template.format(

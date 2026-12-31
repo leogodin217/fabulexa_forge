@@ -671,11 +671,18 @@ def test_an_overlay_slot_is_filled_or_refused(shop: Path, tmp_path: Path) -> Non
         export_shop(shop, shop_config([_REVENUE]), tmp_path / "other", "csv", slot)
 
 
+@pytest.mark.parametrize("link", [None, "references: a link"])
 @pytest.mark.parametrize(
     "error", [duckdb.OutOfMemoryException("x"), duckdb.IOException("x")]
 )
-def test_a_full_machine_is_not_the_authors_mistake(error: duckdb.Error) -> None:
-    with pytest.raises(RunDatabaseError), query_tables._author_mistakes("q"):
+def test_a_full_machine_is_no_refusal_but_names_the_table(
+    error: duckdb.Error, link: str | None
+) -> None:
+    """A join without its condition fills any machine: the author has to know where."""
+    with (
+        pytest.raises(RunDatabaseError, match="^query table 'q': query failed: x$"),
+        query_tables._author_mistakes("q", link),
+    ):
         raise RunDatabaseError("query failed: x") from error
 
 
@@ -714,9 +721,25 @@ _HELD_LINKS: dict[str, tuple[str, dict[str, str]]] = {
         "SELECT 'c001' AS id",
         {"id": "dim_customer.customer_id"},
     ),
-    "to a column of another type": (
+    "a text to a number": (
         "SELECT code AS id FROM code WHERE code <> '1'",
         {"id": "dim_date.date_key"},
+    ),
+    "an instant to a day": (
+        "SELECT date + INTERVAL 1 DAY AS id FROM dim_date WHERE month < 3",
+        {"id": "dim_date.date"},
+    ),
+    "a day to an instant": (
+        "SELECT ordered_at::DATE AS id FROM fact_order",
+        {"id": "fact_order.ordered_at"},
+    ),
+    "a decimal to a whole number": (
+        "SELECT cents * 1.0 AS id FROM fact_order",
+        {"id": "fact_order.cents"},
+    ),
+    "a whole number to a double": (
+        "SELECT cents AS id FROM fact_order",
+        {"id": "halves.twice"},
     ),
 }
 
@@ -724,14 +747,26 @@ _HELD_LINKS: dict[str, tuple[str, dict[str, str]]] = {
 @pytest.mark.parametrize("case", _HELD_LINKS)
 def test_a_link_that_holds(shop: Path, tmp_path: Path, case: str) -> None:
     query, links = _HELD_LINKS[case]
-    config = shop_config(
-        [_one("q", "id", query, references=links), _SESSION], supplements=[_CODE]
+    halves = _one(
+        "halves", "twice", "SELECT DISTINCT cents / 2 * 2 AS twice FROM fact_order"
     )
-    report = export_shop(shop, config, _target(tmp_path, "csv"), "csv")
+    config = shop_config(
+        [_one("q", "id", query, references=links), _SESSION, halves],
+        supplements=[_CODE],
+    )
+    out = _target(tmp_path, "csv")
+    report = export_shop(shop, config, out, "csv")
     (table,) = [t for t in report.tables if t.name == "q"]
     ((column, (reference,)),) = table.references.items()
     assert {column: f"{reference.table}.{reference.column}"} == links
     assert not reference.partial
+    # Only a text and a number need the reader's cast; the README says it by the rule
+    # by which forge counted.
+    (target,) = links.values()
+    readme = (out / "dimensional-readme.md").read_text(encoding="utf-8")
+    line = readme.partition("\n### q\n")[2].partition("\n###")[0]
+    assert f"joins `{target}`" in line
+    assert ("(compare as text)" in line) == (case == "a text to a number")
 
 
 def test_a_link_between_types_is_counted_as_text(shop: Path, tmp_path: Path) -> None:
@@ -749,3 +784,22 @@ def test_a_link_between_types_is_counted_as_text(shop: Path, tmp_path: Path) -> 
         "query table 'q': references: 'id' links to 'dim_date.date_key', but 2 value(s)"
         " have no row there, such as '1'"
     )
+
+
+def test_a_link_that_duckdb_cannot_compare_is_refused(
+    shop: Path, tmp_path: Path
+) -> None:
+    """A join by hand would fail on the same value; no line of forge's is quoted."""
+    query = _one(
+        "q",
+        "id",
+        "SELECT 100000000000000000000000000000000000000::HUGEINT AS id",
+        references={"id": "tenth.t"},
+    )
+    tenth = _one("tenth", "t", "SELECT 0.1 AS t")
+    message = _refusal(shop, tmp_path, shop_config([query, tenth]), QueryTableRefused)
+    assert message.startswith(
+        "query table 'q': references: 'id' links to 'tenth.t', but they cannot be"
+        " compared: Conversion Error: Could not cast value"
+    )
+    assert "LINE" not in message

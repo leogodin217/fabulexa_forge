@@ -195,6 +195,10 @@ have; a `key`, `descriptions` or `references` entry naming a column or a target 
   target is: a link that holds only for some values is not declared. In a range a link is marked
   `partial` as every reference is today.
 
+Two numbers, or a day and an instant, are compared as DuckDB's `=` does; columns of other
+types that differ, as text. The README's "compare as text" follows the same rule
+(`links_as_text`).
+
 A link may lead to a column that is not unique (owner): a join may well be meant to find several
 rows. Forge neither refuses nor counts it, and README and manifest say nothing that would be
 untrue of such a target: they do not call it a key. A link into a table with history is marked
