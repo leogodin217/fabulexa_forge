@@ -113,8 +113,8 @@ def _by_hand(answer: dict[str, pa.Table], config: ExportConfig) -> dict[str, pa.
 
 
 def _journey(bundle: Path) -> ExportConfig:
-    """Write the journey world into `bundle`; its warehouse is one table of two parts,
-    and a query table over it."""
+    """Write the journey world into `bundle`; its warehouse is a fact of two parts, a
+    query table over it, and a fact that no query reads."""
     bundle.mkdir()
     write_journey_world(bundle)
     run = {
@@ -123,8 +123,15 @@ def _journey(bundle: Path) -> ExportConfig:
         "query": "SELECT lifecycle, state, max(left_sim_time - entered_sim_time) AS stayed"
         " FROM fact_journey GROUP BY ALL",
     }
+    decision = {
+        "name": "fact_decision",
+        "role": "fact",
+        "source": {"grain": "records", "kind": "engine__decision"},
+        "key": ["decision_id"],
+        "columns": [{"name": "decision_id", "from": "record_id"}],
+    }
     return ExportConfig.model_validate(
-        {**_config(_journey_table()), "query_tables": [run]}
+        {**_config(_journey_table(), decision), "query_tables": [run]}
     )
 
 
@@ -283,7 +290,10 @@ def test_an_answer_does_not_depend_on_how_many_moments_are_held(
     luck that what it reads is still there.
 
     In the shop `dim_customer` is only linked to, and the calendar and a supplement
-    are read, which are the same at every moment; the journey's table has two parts."""
+    are read, which are the same at every moment; the journey's table has two parts.
+    Asked for beside a fact that no query reads, the journey is described when the
+    window's start is the moment held; delivered itself, counting its key brings the
+    end back first."""
     if world == "shop":
         noted = {
             "name": "noted",
@@ -292,10 +302,12 @@ def test_an_answer_does_not_depend_on_how_many_moments_are_held(
         }
         note = {"name": "note", "columns": {"id": "BIGINT"}, "rows": [{"id": 1}]}
         bundle, config = shop, shop_config([_SESSION, noted], supplements=[note])
+        unread = "fact_order"
         windows = [(0, 31 * DAY), (31 * DAY, 45 * DAY), (20 * DAY, 40 * DAY)]
     else:
         bundle = tmp_path / "raw"
         config = _journey(bundle)
+        unread = "fact_decision"
         windows = [(0, 6), (6, 21), (21, 51)]
     queries = list(config.query_texts())
     answers = []
@@ -307,7 +319,7 @@ def test_an_answer_does_not_depend_on_how_many_moments_are_held(
                 [
                     _tables(answer)
                     for start, end in windows
-                    for tables in (None, queries)
+                    for tables in (None, queries, [*queries, unread])
                     for answer in (head.window(start, end, tables), head.state(end))
                 ]
             )
