@@ -782,16 +782,6 @@ def test_a_name_that_is_no_table_is_answered_with_those_that_are() -> None:
     )
 
 
-@pytest.mark.parametrize("read", ["fact", "Fact", "FACT"])
-def test_a_name_that_several_tables_share_but_for_case_is_refused(read: str) -> None:
-    """Would catch a query that silently reads the later of two tables. A query
-    that names neither is not concerned."""
-    finished = ["fact", "Fact", "dim"]
-    with pytest.raises(ValueError, match="could be any of 'fact', 'Fact'"):
-        read_query(f"SELECT * FROM {read}", finished)
-    assert read_query("SELECT * FROM Dim", finished).reads == ("dim",)
-
-
 @pytest.mark.parametrize("times", [450, 1_500])
 @pytest.mark.parametrize(
     ("piece", "between"), [("SELECT 1 AS a", " UNION ALL "), ("'a'", " || ")]

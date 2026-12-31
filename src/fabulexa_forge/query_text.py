@@ -117,7 +117,7 @@ def read_query(text: str, finished: Iterable[str]) -> QueryText:
     Args:
         text: The query as the author wrote it.
         finished: The names of the tables it may read. As in DuckDB, upper and
-            lower case are the same.
+            lower case are the same, so no two of them differ in that alone.
 
     Returns:
         What the text says.
@@ -128,10 +128,7 @@ def read_query(text: str, finished: Iterable[str]) -> QueryText:
             answer another time. The message is worded to follow
             "query table '<name>': ".
     """
-    spellings: dict[str, list[str]] = {}
-    for name in finished:
-        spellings.setdefault(name.lower(), []).append(name)
-    reading = _Reading(spellings)
+    reading = _Reading({name.lower(): name for name in finished})
     try:
         tree = _syntax_tree(text)
         reading.visit(tree, frozenset())
@@ -359,7 +356,7 @@ class _Reading:
     that place. None of them is a finished table's.
     """
 
-    def __init__(self, finished: Mapping[str, list[str]]) -> None:
+    def __init__(self, finished: Mapping[str, str]) -> None:
         self._finished = finished
         self.reads: dict[str, None] = {}
 
@@ -459,7 +456,7 @@ class _Reading:
         taken = self._finished.get(name.lower())
         if taken:
             raise ValueError(
-                f"WITH {name} takes the name of the finished table '{taken[0]}', and"
+                f"WITH {name} takes the name of the finished table '{taken}', and"
                 " DuckDB versions differ over which of the two is meant; give the WITH"
                 " another name"
             )
@@ -542,8 +539,7 @@ class _Reading:
         """A name in `FROM`: a `WITH` name in scope, or a finished table.
 
         Raises:
-            ValueError: It is neither, or has a schema in front, or is the name of
-                several finished tables that differ in case.
+            ValueError: It is neither, or has a schema in front.
         """
         name = source["table_name"]
         path = [source.get("catalog_name"), source.get("schema_name"), name]
@@ -551,21 +547,15 @@ class _Reading:
         if written == name:
             if name.lower() in scope:
                 return
-            spellings = self._finished.get(name.lower(), [])
-            if len(spellings) > 1:
-                raise ValueError(
-                    f"reads '{name}', which could be any of"
-                    f" {', '.join(map(repr, spellings))}: to DuckDB, upper and lower"
-                    " case are the same; give the tables different names"
-                )
-            if spellings:
-                self.reads[spellings[0]] = None
+            table = self._finished.get(name.lower())
+            if table is not None:
+                self.reads[table] = None
                 return
         raise ValueError(f"reads '{written}'; {self._may_read()}")
 
     def _may_read(self) -> str:
         """What a query may read, for the end of a refusal."""
-        names = ", ".join(name for same in self._finished.values() for name in same)
+        names = ", ".join(self._finished.values())
         return f"a query reads the finished tables of this export by name: {names}"
 
 
