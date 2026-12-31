@@ -1204,6 +1204,14 @@ against the five structural record columns (`fork_path`, `record_id`, `active`,
 `deactivated_at`, `last_mutation_sim_time`) before suggesting a stripped name; the
 author edits freely thereafter.
 
+**Upper and lower case are the same.** No two tables of an export, and no two columns
+of a table, may have names that differ only in case: `table_names_unique` and
+`column_names_unique` refuse them at load, for both formats alike. DuckDB holds one
+table of such a pair and renames the second column (`valid_to` beside `VALID_TO_1`),
+while the CSV writer would give both. Every check of output names, in all three modes,
+compares by `first_alike` in [`_sql.py`](../../src/fabulexa_forge/_sql.py), which folds
+names as DuckDB's catalog does; so do the names that forge keeps for itself.
+
 **`last_mutation_sim_time` is a reserved output name** — the presentation-name
 posture. The column is a sim-internal bookkeeping high-water mark; its value is
 freely projectable (it is the default records-grain `timestamp.source` and any
@@ -1215,7 +1223,7 @@ the playback seam presents the column as the recorded trail under `state`
 ([`playback.md`](playback.md) § The recorded trail).
 
 A supplement's `name` shares the output-table namespace: it is a SQL identifier,
-may not equal another supplement's or a declared table's `name` (parse-time,
+may not equal another supplement's or a declared table's `name`, case aside (parse-time,
 `supplements_names_unique` — both lists are on the config, so the collision is
 decidable before any emit opens), and may not be a bookkeeping name
 (`is_reserved_table_name`, applied to the supplement set at plan compile with
@@ -1224,7 +1232,7 @@ its own message). Its CSV file is `<name>.csv` like any table's
 gate).
 
 `dim_date` is the generated calendar's published name. With `date_dimension`
-declared, no declared table and no supplement may carry it (parse-time,
+declared, no declared table and no supplement may carry it, in any case (parse-time,
 `dim_date_name_reserved`); without the block the name is the author's to use.
 It joins the output-name list every caller hands the source-is-output gate, so
 a supplement sourced from a `dim_date.csv` the invocation would write is refused

@@ -198,7 +198,7 @@ declared table's own rows are. What the author typed is what the warehouse holds
 | Condition | Result |
 |---|---|
 | `name` | A SQL identifier (`supplement_name_is_sql_identifier`), the same rule as a declared table |
-| Two supplements share a name, or a supplement's name equals a declared dimensional table's `name` | Refused at parse (`supplements_names_unique`, naming both). A dimensional output table's name is its author-declared `name`, so both lists are on the config and the collision is decidable before any emit opens |
+| Two supplements share a name, or a supplement's name equals a declared dimensional table's `name`, upper and lower case being the same ([`dimensional.md`](dimensional.md) § Output naming) | Refused at parse (`supplements_names_unique`, naming both). A dimensional output table's name is its author-declared `name`, so both lists are on the config and the collision is decidable before any emit opens |
 | `name` is a bookkeeping name (`_export_meta`, `_export_windows`) | Refused at plan compile (gate 1 above) |
 | CSV filename under `fmt: csv` | `<name>.csv` in the output directory (or the window drop), like any table; SQL-identifier names cannot collide with the companion artifact filenames |
 | The resolved source file is a path the invocation writes, or lies under a directory it removes | `SupplementSourceIsOutput` before any write, naming the supplement and the path; on a full export the target rule refuses some of these first, naming the path (below) |
@@ -283,9 +283,9 @@ Parse-time rules are validators on `SupplementDecl` / `ExportConfig`
 | Validator | Refuses |
 |---|---|
 | `supplements_require_dimensional` | A present `supplements` list under any mode but `dimensional` |
-| `supplements_names_unique` | An empty `supplements` list; two supplements sharing a `name`; a supplement `name` equal to a declared dimensional table's `name` |
+| `supplements_names_unique` | An empty `supplements` list; two supplements sharing a `name`; a supplement `name` equal to a declared dimensional table's `name`; upper and lower case are the same |
 | `supplement_name_is_sql_identifier` | A `name` not matching `^[A-Za-z_][A-Za-z0-9_]*$` |
-| `supplement_columns_well_formed` | An empty `columns` map; a column name that is not a SQL identifier; a blank type text |
+| `supplement_columns_well_formed` | An empty `columns` map; a column name that is not a SQL identifier; two column names that differ only in upper and lower case; a blank type text |
 | `supplement_types_known` | A type text outside the supplement type vocabulary; a `DECIMAL(p, s)` outside the bounds |
 | `supplement_source_exactly_one` | Both or neither of `file` / `rows`; a blank `file` |
 | `supplement_rows_shape` | An inline row whose key set differs from `columns`' |

@@ -21,6 +21,7 @@ resolved output name. `declare_keys` resolves each
 Layer-direction invariant: imports the reader, the mode-neutral `election`
 module (`rendered_reference_type`, the shared rendered-type
 rule; `Election` TYPE_CHECKING only), `fabulexa_forge.errors`,
+`_sql` (`first_alike`, `case_note`),
 the mode-neutral `reserved_names` / `slice_only` / `query_spec`
 (`TableKeys`, `KindValueEntry`, `build_carried_provenance`; `ColumnProvenance`
 TYPE_CHECKING only) / `populations` (`check_kind_declared`) /
@@ -68,6 +69,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
+from fabulexa_forge._sql import case_note, first_alike
 from fabulexa_forge.config.models import (
     DateParseElection,
     DecimalElection,
@@ -123,7 +125,6 @@ from fabulexa_forge.exporters.query_spec import (
     build_carried_provenance,
 )
 from fabulexa_forge.exporters.reserved_names import (
-    RESERVED_PRESENTATION_COLUMN_NAME,
     is_reserved_column_name,
     is_reserved_table_name,
 )
@@ -3882,7 +3883,8 @@ def _check_output_collisions(
     tables: "tuple[SourceStateTablePlan | SourceJunctionTablePlan, ...]",
     events: "SourceEventLogPlan | None",
 ) -> None:
-    """Enforce SourceNameCollision: unique table names, unique columns per table.
+    """Enforce SourceNameCollision: unique table names, unique columns per table,
+    upper and lower case being the same.
 
     Args:
         tables: The resolved `tables[]` units.
@@ -3893,24 +3895,21 @@ def _check_output_collisions(
             columns share an output name.
     """
     units = _output_units(tables, events)
-    name_counts: dict[str, int] = {}
-    for name, _ in units:
-        name_counts[name] = name_counts.get(name, 0) + 1
-    duplicate_names = sorted(n for n, count in name_counts.items() if count > 1)
-    if duplicate_names:
+    alike = first_alike(name for name, _ in units)
+    if alike is not None:
+        first, second = alike
         raise SourceNameCollision(
-            f"output name collision: {duplicate_names}; resolve via rename"
+            f"output name collision: '{first}', '{second}'{case_note(first, second)};"
+            " give one of them another name"
         )
 
     for name, columns in units:
-        col_counts: dict[str, int] = {}
-        for out in columns:
-            col_counts[out] = col_counts.get(out, 0) + 1
-        duplicate_cols = sorted(n for n, count in col_counts.items() if count > 1)
-        if duplicate_cols:
+        alike = first_alike(columns)
+        if alike is not None:
+            first, second = alike
             raise SourceNameCollision(
-                f"output name collision in table '{name}': {duplicate_cols};"
-                " resolve via rename"
+                f"output name collision in table '{name}': '{first}',"
+                f" '{second}'{case_note(first, second)}; resolve via rename"
             )
 
 
@@ -3934,17 +3933,12 @@ def _check_output_reserved_names(
                 f"table '{name}': name is reserved under incremental export"
             )
         for out in columns:
-            if out == RESERVED_PRESENTATION_COLUMN_NAME:
+            if is_reserved_column_name(out):
                 raise ExportError(
                     f"table '{name}': column '{out}' names the reserved"
                     " last_mutation_sim_time column — it is sim-internal"
                     " bookkeeping; deliver its value via the updated_at"
                     " presentation default or a different rename target"
-                )
-            if is_reserved_column_name(out):
-                raise ExportError(
-                    f"table '{name}': column '{out}' is reserved under"
-                    " incremental export"
                 )
 
 

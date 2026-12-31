@@ -317,7 +317,7 @@ Parse-time rules are validators on `DateDimensionConfig` / `DateRefSpec` /
 | `ColumnDecl.exactly_one_column_mode` | `date_ref` together with any other column mode, or no mode at all |
 | `ExportConfig.date_dimension_requires_dimensional` | `date_dimension` under `mode: source` / `base` |
 | `ExportConfig.date_refs_require_date_dimension` | A `date_ref` column anywhere in `dimensional.tables` with no `date_dimension` block; names the table and column |
-| `ExportConfig.dim_date_name_reserved` | With `date_dimension` present, a declared table or a supplement named `dim_date`. Without the block the name is the author's to use |
+| `ExportConfig.dim_date_name_reserved` | With `date_dimension` present, a declared table or a supplement named `dim_date`, in any upper or lower case. Without the block the name is the author's to use |
 
 Plan-time, the `date_ref` mode joins the dimensional mode's business rules under
 their existing identities and messages ([`dimensional.md`](dimensional.md)

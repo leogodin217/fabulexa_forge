@@ -1021,7 +1021,10 @@ operations in one config. See [`architecture/corrupters.md`](architecture/corrup
   refuses to write over an existing file or table; `--next` / `--from` / `--to` drive
   incremental window-at-a-time export. A CSV shows an empty text as `""` and a
   missing value as nothing; how to read that:
-  [`migrations/csv-empty-texts-and-lengths.md`](migrations/csv-empty-texts-and-lengths.md).
+  [`migrations/csv-empty-texts-and-lengths.md`](migrations/csv-empty-texts-and-lengths.md). Two tables, or
+  two columns of a table, whose names differ only in upper and lower case are refused in
+  every mode and both formats:
+  [`migrations/names-that-differ-only-in-case.md`](migrations/names-that-differ-only-in-case.md).
 - ✓ `fabulexa-forge stream` *(Stage 3)* — replay the base layer as a CDC event stream;
   `--fmt jsonl|debezium`, `--sink stdout|file|kafka` (output directory for `file`,
   created when missing, refused when it holds one of the topic files; per-topic counts

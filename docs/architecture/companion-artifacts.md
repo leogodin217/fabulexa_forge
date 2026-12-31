@@ -378,14 +378,10 @@ explanation cannot break the list it sits in.
 
 Prose that is not forge's own is carried as written, engine words included: a description
 that comes with the data may speak of how the data was made. The place to change it is where
-it was written, or a `description` override in the config. Two limits follow from carrying
-text and names as they are:
-
-- A table's description, the overlay's prose and the emit's narrative are raw markdown, and
-  only their code fences are contained (§ The README). An unclosed HTML comment hides what
-  follows it.
-- An index entry links to `#` and the table's name in lower case, so two tables whose names
-  differ only in case share one link, and the second row opens the first table.
+it was written, or a `description` override in the config. One limit follows from carrying
+text as it is: a table's description, the overlay's prose and the emit's narrative are raw
+markdown, and only their code fences are contained (§ The README). An unclosed HTML comment
+hides what follows it.
 
 ### The manifest
 
