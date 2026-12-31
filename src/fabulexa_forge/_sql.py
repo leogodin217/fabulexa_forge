@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
     import duckdb
     import pyarrow as pa
+    from duckdb.functional import PythonUDFType
 
     from fabulexa_forge.config.models import BoolTexts, PredicateValue
 
@@ -1918,13 +1919,16 @@ def register_render_functions(conn: "duckdb.DuckDBPyConnection") -> None:
             held already.
     """
     import duckdb
-    from duckdb.functional import PythonUDFType
-    from duckdb.typing import VARCHAR
 
+    # The type is asked of the connection and the kind given as text: the modules
+    # that name them, `duckdb.typing` and `duckdb.functional`, are gone in DuckDB
+    # 1.5. `duckdb.type` would open DuckDB's default connection beside this one.
+    varchar = conn.type("VARCHAR")
+    whole_columns = cast("PythonUDFType", "arrow")
     for name, function, arity in _RENDER_FUNCTIONS:
         try:
             conn.create_function(
-                name, function, [VARCHAR] * arity, VARCHAR, type=PythonUDFType.ARROW
+                name, function, [varchar] * arity, varchar, type=whole_columns
             )
         except duckdb.NotImplementedException as refusal:
             # What a connection says of a function it registered itself.
