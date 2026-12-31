@@ -1,7 +1,7 @@
 """Emit I/O layer for fabulexa_forge.reader.
 
 Provides open_emit (file-location, JSON-parse, Sidecar.from_raw delegation,
-read-only DuckDB open), the Emit handle (query, query_typed,
+read-only DuckDB open), the Emit handle (query, probe, probe_author_query, query_typed,
 query_typed_batches, query_batches, register_staged, close, context manager),
 and configured_connection (any other DuckDB database under the emit connection's
 resource settings).
@@ -18,7 +18,7 @@ import os
 import re
 import shutil
 import tempfile
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
@@ -54,7 +54,11 @@ from fabulexa_forge.reader.errors import (
     SidecarParseError,
 )
 from fabulexa_forge.reader.sidecar import Sidecar
-from fabulexa_forge.reader.staging import STAGED_SCHEMA_PREFIX, StagingStore
+from fabulexa_forge.reader.staging import (
+    STAGED_SCHEMA_PREFIX,
+    StagingStore,
+    author_setting,
+)
 
 _BASE_JSON = "base.json"
 _RUN_DUCKDB = "run.duckdb"
@@ -673,13 +677,40 @@ class Emit:
         """
         return self._rows(sql, parameters, consumes=False)
 
+    def probe_author_query(self, sql: str) -> list[tuple[object, ...]]:
+        """Execute a statement that holds an author's query, as `probe` does, on one
+        thread and with the bundle's tables out of its reach (`author_setting`).
+
+        For what is asked of the query beside its answer, such as a DESCRIBE; the
+        answer itself is a staged relation (`StagedRelation.author_query`).
+
+        Args:
+            sql: A read-only SQL statement.
+
+        Returns:
+            All result rows as tuples, in the statement's result order.
+
+        Raises:
+            RunDatabaseError: As `query`; also when `sql` names a table of the bundle.
+        """
+        return self._rows(sql, (), consumes=False, author_query=True)
+
     def _rows(
-        self, sql: str, parameters: tuple[object, ...], consumes: bool
+        self,
+        sql: str,
+        parameters: tuple[object, ...],
+        consumes: bool,
+        author_query: bool = False,
     ) -> list[tuple[object, ...]]:
-        """`query` and `probe`'s one body: run `sql` under the staging store's
-        read (`StagingStore.reading`, `consumes` as given), fetch every row."""
+        """The one body of `query`, `probe` and `probe_author_query`: run `sql` under
+        the staging store's read (`StagingStore.reading`, `consumes` as given), fetch
+        every row. `author_setting` holds for `sql` alone, not for what it reads, which
+        is built before."""
         try:
-            with self._staging.reading(self._conn, sql, consumes):
+            with (
+                self._staging.reading(self._conn, sql, consumes),
+                author_setting(self._conn) if author_query else nullcontext(),
+            ):
                 rows = self._conn.execute(sql, list(parameters)).fetchall()
         except Exception as exc:
             raise run_database_error("query failed", exc) from exc

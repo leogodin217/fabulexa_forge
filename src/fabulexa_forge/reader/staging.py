@@ -5,7 +5,7 @@ recipe the first time a statement reads it, so every later statement reads the t
 instead of re-deriving the recipe inline. `StagedRelation` names one; `StagingStore`
 is the per-connection lifecycle `Emit` runs every `query` and `query_typed`
 statement under (`Emit.register_staged`): build on first read (a relation's own
-staged reads first; on one thread when the relation says so), the two most recently
+staged reads first; an author's query under `author_setting`), the two most recently
 used horizons held (registering or reading a horizon's relations uses it; a
 registration evicts beyond them), a horizon's registrations forgotten with its
 tables when it is evicted, a single-read relation dropped and forgotten once the
@@ -68,23 +68,23 @@ class StagedRelation:
         it completes (the event log: read once, then its memory returned); False
         for a relation kept until its horizon is evicted or, without one, until the
         connection closes.
-    one_thread: True when its statements run on one thread, whatever the
-        connection's thread count: a sum of floating-point values depends on the
-        order of adding, which several threads leave open.
+    author_query: True when its statements hold an author's query: they run under
+        `author_setting`, on one thread and with the bundle's tables out of reach.
+        What they read is built before, under the connection's own setting.
     """
 
     name: str
     statements: tuple[str, ...]
     horizon: int | None
     single_read: bool
-    one_thread: bool
+    author_query: bool
 
 
 def staged_relation(
     statements_of: "Callable[[str], tuple[str, ...]]",
     horizon: int | None,
     single_read: bool,
-    one_thread: bool = False,
+    author_query: bool = False,
 ) -> StagedRelation:
     """Build a StagedRelation whose statements name it.
 
@@ -93,7 +93,7 @@ def staged_relation(
             statements.
         horizon: As StagedRelation.horizon.
         single_read: As StagedRelation.single_read.
-        one_thread: As StagedRelation.one_thread.
+        author_query: As StagedRelation.author_query.
 
     Returns:
         The relation, its name derived from the statements built for a placeholder name
@@ -107,7 +107,7 @@ def staged_relation(
         statements=statements_of(quote_identifier(name)),
         horizon=horizon,
         single_read=single_read,
-        one_thread=one_thread,
+        author_query=author_query,
     )
 
 
@@ -148,25 +148,47 @@ def _drop(conn: "_duckdb.DuckDBPyConnection", name: str) -> None:
 
 
 @contextmanager
-def _one_thread(conn: "_duckdb.DuckDBPyConnection") -> "Generator[None, None, None]":
-    """Run the body with the connection on one thread, then give it back the count
-    it had, also after a failure or an interrupt. The count is read, not `RESET`:
-    DuckDB's own default is the machine's, not the reader's."""
-    row = conn.execute("SELECT current_setting('threads')").fetchone()
-    (threads,) = cast(tuple[int], row)
+def _set(
+    conn: "_duckdb.DuckDBPyConnection", name: str, value: str
+) -> "Generator[None, None, None]":
+    """Run the body with one setting of the connection changed, then put back what it
+    was, also after a failure or an interrupt. That is read, not `RESET`: DuckDB's own
+    default need not be the reader's."""
+    row = conn.execute(f"SELECT current_setting('{name}')::VARCHAR").fetchone()
+    (before,) = cast(tuple[str], row)
     try:
-        conn.execute("SET threads = 1")
+        conn.execute(f"SET {name} = '{value}'")
         yield
     finally:
-        conn.execute(f"SET threads = {threads}")
+        conn.execute(f"SET {name} = '{before}'")
+
+
+@contextmanager
+def author_setting(
+    conn: "_duckdb.DuckDBPyConnection",
+) -> "Generator[None, None, None]":
+    """Run the body, a statement that holds an author's query, as every such one runs:
+
+    - on one thread, since a sum of floating-point values depends on the order of
+      adding, which several threads leave open;
+    - with `temp` as the search path, so that a bundle's table named in it, plainly or
+      as `main.<name>`, does not exist, whatever forge made of the text. A name with
+      the database in front, and DuckDB's own lists, are still found.
+
+    Each of the two is put back by itself: an interrupt while one is does not leave the
+    other. What the statement reads has to be there already, since a recipe over the
+    bundle finds nothing in here.
+    """
+    with _set(conn, "threads", "1"), _set(conn, "search_path", "temp"):
+        yield
 
 
 def _build(conn: "_duckdb.DuckDBPyConnection", relation: StagedRelation) -> None:
-    """Run a relation's build statements in order (on one thread when it says so,
-    `_one_thread`); on failure or interrupt (KeyboardInterrupt included) leave no
+    """Run a relation's build statements in order (an author's query under
+    `author_setting`); on failure or interrupt (KeyboardInterrupt included) leave no
     table, so the next read rebuilds it."""
     try:
-        with _one_thread(conn) if relation.one_thread else nullcontext():
+        with author_setting(conn) if relation.author_query else nullcontext():
             for statement in relation.statements:
                 conn.execute(statement)
     except BaseException:

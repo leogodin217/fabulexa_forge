@@ -32,7 +32,7 @@ open_emit(emit_dir)
 
 | Module | Owns |
 |---|---|
-| [`emit.py`](../../src/fabulexa_forge/reader/emit.py) | `open_emit`, the `Emit` handle (`query` row-tuples and `probe`, its non-consuming form; `query_batches` batched on a per-answer cursor; `query_typed` columnar and `query_typed_batches`, its batched form on the emit's connection; `register_staged`; `close`, context manager), the read-only DuckDB open under the thread cap, memory limit and spill directory; `configured_connection`, any other DuckDB database opened under the same three settings; `run_database_error`, the one translation of a DuckDB failure (§ DuckDB resources) |
+| [`emit.py`](../../src/fabulexa_forge/reader/emit.py) | `open_emit`, the `Emit` handle (`query` row-tuples and `probe`, its non-consuming form, and `probe_author_query`, that for an author's text; `query_batches` batched on a per-answer cursor; `query_typed` columnar and `query_typed_batches`, its batched form on the emit's connection; `register_staged`; `close`, context manager), the read-only DuckDB open under the thread cap, memory limit and spill directory; `configured_connection`, any other DuckDB database opened under the same three settings; `run_database_error`, the one translation of a DuckDB failure (§ DuckDB resources) |
 | [`sidecar.py`](../../src/fabulexa_forge/reader/sidecar.py) | `Sidecar` and its frozen descriptors `ColumnSpec` / `TableSpec` / `BranchEntry` / `RuntimeAnchor`; the three registry views — `Sidecar.types()` (`TypeEntry` / `OriginEntry` / `CapacitySpec` / `QueueSpec`), `Sidecar.lifecycles()` (`LifecycleEntry` / `StateEntry`), `Sidecar.engine_kinds()` (`EngineKindEntry`) — and `Sidecar.role_of()`, the one narrowing point for a kind's `Role`; the typed `PresentationKeys` view (`KeyClaim` / `KeySpace`) + `Sidecar.presentation_keys()`; the advisory row census (`BranchCensus` / `SeriesCensus`); the corruption marks (`CorruptionMark`, `Sidecar.forge_corruption`) and the orphan keys they record (`OrphanKey`, `Sidecar.orphan_keys`); the per-column temporal pair — the `history_tracked` flag + `history_tracked_available()`, the `TemporalClass` literal, and the `Sidecar.temporal_class()` accessor (the single narrowing point); the version gate + structural floor (`Sidecar.from_raw`), registries included |
 | [`records_columns.py`](../../src/fabulexa_forge/reader/records_columns.py) | The records-column taxonomy — `records_column_role`, `ref_index_sibling`, `REF_INDEX_PREFIX`, `REF_KIND_PREFIX`: the one classifier every records-column consumer reads through (§ The records-column taxonomy); the one presentation-type lookup, `presentation_id_type` (§ The records-column taxonomy). The structural-temporal surface — `StructuralInstant`, `structural_instant_columns`, `records_structural_column_is_mutable`: the one answer to which structural columns carry a sim-time instant and which may change after creation (§ The structural-temporal surface) |
 | [`slice_only.py`](../../src/fabulexa_forge/reader/slice_only.py) | `is_slice_only` — the declared-class predicate every mode's `slice_only` policy reads ([`slice-only.md`](slice-only.md)) |
@@ -599,9 +599,14 @@ statement that consumes it completes — on `query_typed_batches`, when the bloc
 it for the statement that reads it. A relation with neither a horizon nor a single
 read is the same at every moment (a calendar or a supplement asked for whole): it is
 built once and kept until the emit closes. So what the store holds is bounded by the
-held horizons, never by the number of asks or windows. A relation may ask to be built
-on **one thread** (`one_thread`), for a statement whose answer depends on the order of
-adding; the connection gets its own thread count back however the build ends. Pinning
+held horizons, never by the number of asks or windows. A relation may be **an author's
+query** (`author_query`: a query table, [`dimensional.md`](dimensional.md)). It is built on
+one thread, since its answer may depend on the order of adding, and with `temp` as the
+search path, so that a table of the bundle named in it does not exist
+(`staging.author_setting`; a name with the database in front, and DuckDB's own lists, are
+still found). What it reads is built before, under the connection's own setting. Threads
+and path are put back however the build ends, each by itself. `Emit.probe_author_query` is
+`probe` under the same setting, for a DESCRIBE of an author's text. Pinning
 the session zone drops what is built, since a text without an offset may have been
 read in the old zone; the next read builds it again. No staging changes what a
 statement returns. `query_batches` reads on its own cursor, which cannot see the temporary

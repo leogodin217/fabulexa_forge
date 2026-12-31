@@ -473,15 +473,15 @@ def test_a_word_of_sqls_own_stands_in_for_a_missing_column(
     stays = "SELECT status, {} AS day FROM fact_status_stay AS stay"
     out = tmp_path / "out.duckdb"
     for query, key, found in (
-        ("SELECT patient_id, user AS x FROM dim_patient", "patient_id", "duckdb"),
+        ("SELECT user AS x, patient_id FROM dim_patient", "patient_id", "duckdb"),
         (f"PIVOT fact_status_stay {pivot} current_date", "current_date", None),
-        (f"PIVOT fact_status_stay {pivot} current_catalog", "current_catalog", None),
+        (f"PIVOT fact_status_stay {pivot} current_catalog", "current_catalog", "temp"),
         (f"PIVOT ({stays.format('stay.started_at::DATE')}) {pivot} day", "day", None),
     ):
         code, printed = _export(recipe_emit_dir, out, _with_query(query, [key]))
         assert code == 0, printed
         if found is not None:
-            assert {row[1] for row in _rows(out, "FROM example")} == {found}
+            assert {row[0] for row in _rows(out, "FROM example")} == {found}
         out.unlink()
 
     for query, key in (

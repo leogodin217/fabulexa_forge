@@ -11,11 +11,12 @@ them is built.
 
 A query sees the finished tables under their published names only while it runs, as
 a `WITH` in front of it, so none of them ever hides a table of the bundle. Its
-answer is a staged relation of that moment, built on one thread, which the checks,
-later queries and the writer read; the query runs once. What the columns show is
-refused before any query runs, what the rows show before anything is written. On a
-bundle `corrupt` marked most of it is a notice instead (`_noticed`); see
-query-tables.md § On a corrupted bundle.
+answer is a staged relation of that moment, which the checks, later queries and the
+writer read; the query runs once. While DuckDB describes or runs an author's text, it is
+on one thread and the bundle is out of its reach (`reader.staging.author_setting`).
+What the columns show is refused before any query runs, what the rows show before
+anything is written. On a bundle `corrupt` marked most of it is a notice instead
+(`_noticed`); see query-tables.md § On a corrupted bundle.
 """
 
 from __future__ import annotations
@@ -255,7 +256,7 @@ def table_columns(
         RunDatabaseError: DuckDB cannot describe the SELECT, or build what it reads.
     """
     emit.register_staged(staged)
-    return _described(emit, f"DESCRIBE {select}")
+    return _described(emit.probe(f"DESCRIBE {select}", ()))
 
 
 def plan_query_tables(
@@ -426,9 +427,9 @@ def _links(
     return links
 
 
-def _described(emit: "Emit", statement: str) -> list[tuple[str, str]]:
-    """The (name, DuckDB type) of each column a DESCRIBE answers with."""
-    return [(str(row[0]), str(row[1])) for row in emit.probe(statement, ())]
+def _described(answer: "Iterable[tuple[object, ...]]") -> list[tuple[str, str]]:
+    """The (name, DuckDB type) of each column in a DESCRIBE's answer."""
+    return [(str(row[0]), str(row[1])) for row in answer]
 
 
 def _over(names: "Iterable[str]", relation_of: "Mapping[str, str]") -> str:
@@ -520,9 +521,10 @@ def _result_columns(
     empty = {read: empty_relation_sql(columns[read]) for read in query.text.reads}
     with _author_mistakes(name):
         found = _described(
-            emit,
-            f"DESCRIBE {_over(empty, empty)}(\n{select})"
-            f" UNION ALL SELECT * FROM (\n{select})",
+            emit.probe_author_query(
+                f"DESCRIBE {_over(empty, empty)}(\n{select})"
+                f" UNION ALL SELECT * FROM (\n{select})"
+            )
         )
     seen: set[str] = set()
     for column, sql_type in found:
@@ -711,7 +713,7 @@ def _made(
         ),
         next((r.horizon for r in read if r.horizon is not None), None),
         single_read=False,
-        one_thread=True,
+        author_query=True,
     )
     made = replace(unmade, parts=(staged_reference(answer),), staged=(*read, answer))
     register_spec_staging(emit, (made,))
