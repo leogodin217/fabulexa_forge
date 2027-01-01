@@ -1,6 +1,6 @@
 ---
 name: corrupt-config
-description: Author or edit a Fabulexa CorruptConfig YAML — start from the bed-world corrupt recipe whose lesson matches the defect you want, look up only the operation/grammar types you change in the models via cclsp, then run-iterate against an emit until fabulexa-forge corrupt exits 0 AND defects.json declares exactly the defects and impacts you intended. Use when writing or modifying a corrupter config (any of the thirteen operations: null_cells, mutate_cells, duplicate_rows, delete_rows, insert_rows, schema_drift, dangle_reference, mispoint_reference, mistype_reference, drop_events, freeze_series, shift_sim_time, distort_intervals).
+description: Author or edit a Fabulexa CorruptConfig YAML — start from the bed-world corrupt recipe whose lesson matches the defect you want, look up only the operation/grammar types you change in the models, then run-iterate against an emit until fabulexa-forge corrupt exits 0 AND defects.json declares exactly the defects and impacts you intended. Use when writing or modifying a corrupter config (any of the thirteen operations: null_cells, mutate_cells, duplicate_rows, delete_rows, insert_rows, schema_drift, dangle_reference, mispoint_reference, mistype_reference, drop_events, freeze_series, shift_sim_time, distort_intervals).
 argument-hint: [what defect the corruption should inject]
 ---
 
@@ -23,7 +23,7 @@ config.
 | Material | What it gives you | How to read it |
 |---|---|---|
 | `examples/recipes/corrupt/<name>/config.yaml` | **The primary copy-adapt source.** 29 recipes, all on the bed world. Each `config.yaml` opens with a four-part header: **Teaches** (the defect in the bed world's story), **validate** (the checks that fail, or why none can), **defects.json** (classes, counts, the record and impact that carry the lesson), **In an export** (the command and the row where you see it). `expect.yaml` states the same lesson as assertions. | Pick from § The recipes below, read its header, copy its operations. |
-| `src/fabulexa_forge/config/models.py` | Every config type: fields, required/optional, cross-field rules. `Target`, `Amount`, `Distribution`, the three placements (`EntityScoped`, `ClusteredTemporal`, `Correlated`), the thirteen operation models, `MutationSpec` (eleven mutation kinds) and `ShiftSpec` (`offset` / `collide` / `swap`). | cclsp ONLY: `find_definition` / `get_hover` on the class name. Attribute docstrings carry field meaning; `@model_validator` docstrings carry the cross-field rules. **Never read the whole file to find one field.** |
+| `src/fabulexa_forge/config/models.py` | Every config type: fields, required/optional, cross-field rules. `Target`, `Amount`, `Distribution`, the three placements (`EntityScoped`, `ClusteredTemporal`, `Correlated`), the thirteen operation models, `MutationSpec` (eleven mutation kinds) and `ShiftSpec` (`offset` / `collide` / `swap`). | Find the class by name and read its body only. Attribute docstrings carry field meaning; `@model_validator` docstrings carry the cross-field rules. **Never read the whole file to find one field.** |
 | `fabulexa-forge corrupt <emit_dir> --config <cfg> --out <out_dir>` | The authoritative gate: the YAML load, the emit-dependent rules (checked before any row is read), the run, and the self-check. | Run until exit 0, then read `defects.json` (§ Run-iterate). There is no config-only check verb. |
 | `fabulexa-forge validate <emit_dir>` | The contract's conformance checks (C1–C13, C15–C26) on any bundle. | Cross-check a corrupted bundle against its `defects.json`. |
 
@@ -270,9 +270,9 @@ all keeps its own message (`… matches no <kind>-eligible column in any resolve
    is often the point; make it a choice.
 
 2. **Look up only the types you change** (assistant step). For a block you edit
-   (`target:`, `amount:`, `placement:`, `mutation:`, `shift:`, `rename_to:` …), cclsp
-   `find_definition` / `get_hover` on its model class and read its attribute and
-   `@model_validator` docstrings, one symbol at a time.
+   (`target:`, `amount:`, `placement:`, `mutation:`, `shift:`, `rename_to:` …), find
+   its model class by name and read that class's attribute and `@model_validator`
+   docstrings, one class at a time.
 
 3. **Run-iterate until the manifest declares what you meant.** Build or reuse an emit
    (a real one, or the bed world for every operation, built with the command in
@@ -320,7 +320,7 @@ all keeps its own message (`… matches no <kind>-eligible column in any resolve
   only an undeclared failure.
 - **`defects.json` is generated, never hand-edited.** It is the deterministic answer
   key; if it does not say what you intended, fix the config.
-- **The model is read-scoped, not read-whole.** cclsp, one type at a time.
+- **The model is read-scoped, not read-whole.** One type at a time.
 
 ## Side effect — noticing drift
 

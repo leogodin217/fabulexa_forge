@@ -189,6 +189,14 @@ one external surface: adapting to its version bumps is versioning, not a shim.)
 | Hard-coded table or column lists | Read the sidecar |
 | Column lists derived from the spec instead of `base.json` | The sidecar is per-emit authoritative; the spec is the minimum |
 
+### Export Shape
+
+Bundles are shaped for simulation, not for export.
+
+| Pattern | Fix |
+|---|---|
+| An export table named for the base layer's own kinds (`actor`, `entity`, `journey_instance`, a generic `id`) | A domain name, read from the atlas and the sidecar. `mode: base` is the exception: it is kind-shaped by definition |
+
 ### Over-Engineering
 
 | Pattern | Example | Fix |
@@ -203,7 +211,7 @@ one external surface: adapting to its version bumps is versioning, not a shim.)
 | Pattern | Detection |
 |---|---|
 | Unused imports | Linter |
-| Uncalled functions | `find_references` — not grep |
+| Uncalled functions | Look for every use, imports under another name included |
 | Unreachable branches | `if False:` or impossible conditions |
 | Commented-out code | Delete it (git has history) |
 
@@ -271,6 +279,7 @@ mode, adjust YAML, and run the CLI. They do not write Python.
 | Location | Contents | When |
 |---|---|---|
 | `CLAUDE.md` | Principles, invariants, boundary, vocabulary | Always |
+| `~/projects/fabulexa_ecosystem/HOW-WE-WORK.md` | How we decide, prove, report and stay safe, and which tests run when. On the owner's machine, not in this repo | Always |
 | `contract/base-format.md` + `.schema.json` | The input contract (vendored) | Reading or writing the reader |
 | `contract/README.md` | How the contract is vendored + re-synced (do not hand-edit) | Before touching `contract/` |
 | `docs/CAPABILITIES.md` | Feature inventory + status (exporter modes, corrupters, reader) | Tracking what to build / what's shipped |
@@ -281,5 +290,4 @@ mode, adjust YAML, and run the CLI. They do not write Python.
 ## Context Efficiency
 
 - Read the sidecar (`base.json`) before the DuckDB — it tells you what exists.
-- Don't re-read files already read this session.
 - Keep explanations proportional to complexity.

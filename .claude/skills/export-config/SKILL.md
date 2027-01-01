@@ -1,6 +1,6 @@
 ---
 name: export-config
-description: Author or edit a Fabulexa export config YAML against a base-format-20 emit — read the bundle's atlas and sidecar (declared types, engine kinds, collections, lifecycles, row census) to learn what the scenario's types mean in the domain, pick the envelope (ExportConfig — mode dimensional / source / base — or streaming StreamConfig), adapt the nearest known-good recipe, look up only the config types you change in the models via cclsp, then run-iterate to a clean export, profile the output, and gate it before shipping. Use when writing or modifying an export or streaming config.
+description: Author or edit a Fabulexa export config YAML against a base-format-20 emit — read the bundle's atlas and sidecar (declared types, engine kinds, collections, lifecycles, row census) to learn what the scenario's types mean in the domain, pick the envelope (ExportConfig — mode dimensional / source / base — or streaming StreamConfig), adapt the nearest known-good recipe, look up only the config types you change in the models, then run-iterate to a clean export, profile the output, and gate it before shipping. Use when writing or modifying an export or streaming config.
 argument-hint: [what the export should produce]
 ---
 
@@ -113,12 +113,12 @@ from the vocabulary these two ship.
 
 There is **no author-facing field reference** in this repo, by design (field docs are
 developer-only; see `docs/architecture/config-docstrings.md`). You learn fields by
-copying a recipe and, when you change a block, reading that model class via cclsp.
+copying a recipe and, when you change a block, reading that model class.
 
 | Material | What it gives you | How to read it |
 |---|---|---|
 | `docs/recipes/README.md` | **The recipe index: the primary copy-adapt source.** One narrow recipe per capability, every one run by a test against one of three fixture worlds: the bed world (patients wait in a bed queue and hold beds; the index's § The recipe world lists every row), for lifecycles and a reference that moves, the pathway world (patients move through an emergency department and onto wards; § The pathway world), or, for an author's instant property, the billing world (two invoices and their due dates; § The billing world). Dimensional: SCD-2 / Type-1 dims, the discriminator split, the lifecycle-state split (`dim-type1-state-split`), facts from records / history / history interval / journey (`fact-from-journey`) / membership, FK via reference, membership or the row's own value (`fact-fk-via-value`) with the `path` hint, `lookup`, derived columns, `exclude`, `rebase`, renames, descriptions, supplements, the generated calendar, tables made by a query (`query-tables`; how to write one: the index's § Query tables). Source: state tables, the lifecycle-state split and its log (`source/source-state-split`), junctions, the event log, a log exported alone and its own render (`source/source-log-render`), `columns` / `ignore` / `rename`, `kind_labels`, render elections. Base: the bare dump, `exclude`, `rename`, `slice_at`, render. Streaming: state-changes, membership-events, `where`, `state` (`streaming/stream-state-split`), `only` / `ignore`, `rename`, `kind_labels`, debezium, pacing. | `tools/mdnav docs/recipes/README.md`, pick the recipe whose capability matches, copy its `config.yaml`. |
-| `src/fabulexa_forge/config/models.py` | **Every config type: fields, types, required / optional, cross-field rules.** Its field types and validators are authoritative; its docstring prose is checked against a running recipe (Code Is Truth). | Locate the class with cclsp `find_workspace_symbols` / `find_definition` (`TableDecl`, `SourceDecl`, `ColumnDecl`, `FkClause`, `DerivedSpec`, `LookupClause`, `ExcludeDecl`, `SourceConfig`, `SourceTableDecl`, `SourceEventSourceDecl`, `BaseConfig`, `RenameEntry`, `StreamConfig`, `KindStream`, `MembershipStream`, `MembershipRef`), then read that class's body from the returned line with an offset and a limit: field types, attribute docstrings (field meaning) and `@model_validator` docstrings (the rules). `get_hover` returns only the class docstring. A first-call timeout means the index is warming: retry. **Never read the whole file to find one field.** |
+| `src/fabulexa_forge/config/models.py` | **Every config type: fields, types, required / optional, cross-field rules.** Its field types and validators are authoritative; its docstring prose is checked against a running recipe (Code Is Truth). | Find the class by name (`TableDecl`, `SourceDecl`, `ColumnDecl`, `FkClause`, `DerivedSpec`, `LookupClause`, `ExcludeDecl`, `SourceConfig`, `SourceTableDecl`, `SourceEventSourceDecl`, `BaseConfig`, `RenameEntry`, `StreamConfig`, `KindStream`, `MembershipStream`, `MembershipRef`), then read that class's body only: field types, attribute docstrings (field meaning) and `@model_validator` docstrings (the rules). **Never read the whole file to find one field.** |
 | `uv run fabulexa-forge init <emit_dir> [<out>] [--mode dimensional\|source\|streaming]` | A commented **candidate config** read from the sidecar. A starting point to edit, never a finished config: its names are type and engine nouns, its keys are bare `id`, its engine-kind tables are commented out (`--mode source` proposes them active), and its foreign keys through a collection are commented-out candidates, on a collection of role bindings one per declared role of a dimension kind (`<role>_id`, already bound by `where: {elem__role_name: <role>}`). Dimensional `init` proposes a fact type's constant fixed references to other types active (an `fk` into the dim, a `correlation` to a fact), so the unedited facts join their dims; any-kind, tracked, engine-kind and membership edges stay commented candidates. It proposes a Type-2 dim only for a type with a proposed column of `temporal_class: tracked`: a column written once at creation (`constant`) makes no dim Type-2, and the engine's capacity and booking timelines are commented-out candidates with their versions per record. It still proposes what § Decision rules rejects: a Type-2 dim over a scenario's own counter at many versions per record. It also proposes one journey fact per type that runs a lifecycle, `fact_<type>_journey` (`grain: journey` over all the type's lifecycles in registry order, keyed `[<type>_id, lifecycle, run, entered_sim_time]`). Judge each against the census. | Run it against the real emit, then rename, re-key, split and wire FKs from your mapping table (§ Workflow step 2). `mode: base` has no `init`: a `title` and `mode: base` are already complete. |
 | `uv run fabulexa-forge export` / `uv run fabulexa-forge stream` | The **mechanical** gate: the YAML load plus the full reshape against an emit. It judges grammar, never meaning. | Run until exit 0, then profile (§ Workflow step 5). There is no config-only `validate` verb for export configs. |
 | `docs/examples/<world>/` | Curated full-world configs with a header decision log. | Optional: § Decision logs carries a worked header of its own. Read as a model of *reasoning*, never copy their claims. A curated config that names a column or kind this emit's sidecar lacks was written for another emit or format: it teaches nothing about this one. |
@@ -331,12 +331,9 @@ keys (§ Per mode, Dimensional).
    (§ Per mode, Source, *Decide how this database keeps its dates*).
 
 3. **Look up only the types you change.** For a block you edit (`source:`, `fk:`,
-   `derived:`, `lookup:`, a `streams[]` entry), locate its class with cclsp
-   `find_workspace_symbols` (or `find_definition`), then read that class's body in
-   `models.py` from the line it returns (an offset and a limit, never the whole
-   file): its field types, its attribute docstrings and its `@model_validator`
-   docstrings. `get_hover` shows only the class docstring, not the fields. A cclsp
-   timeout on the first call means the index is still warming: retry once. Watch the `source:` name collision: a
+   `derived:`, `lookup:`, a `streams[]` entry), find its class by name in
+   `models.py` and read that class's body (never the whole file): its field types, its
+   attribute docstrings and its `@model_validator` docstrings. Watch the `source:` name collision: a
    dimensional table's per-table `source:` is a `SourceDecl` (its grain binding); the
    top-level `source:` section of a `mode: source` config is a `SourceConfig`.
 
@@ -1685,7 +1682,7 @@ under each column before you publish.
   you answer for. A corrupter is a sibling envelope
   (`CorruptConfig`) with its own skill, [`corrupt-config`](../corrupt-config/SKILL.md);
   this skill writes none.
-- **The model is read-scoped, not read-whole.** cclsp, one type at a time.
+- **The model is read-scoped, not read-whole.** One type at a time.
 - **Code Is Truth.** The model's field types and validators are the authority; a
   recipe that disagrees with them is a drift bug. Docstring prose can lag the code:
   when an attribute docstring and a recipe that a test runs disagree, run a minimal

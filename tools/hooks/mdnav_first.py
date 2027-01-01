@@ -1,1 +1,0 @@
-../../../leos_claude_starter/tools/hooks/mdnav_first.py
