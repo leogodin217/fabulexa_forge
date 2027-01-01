@@ -6,7 +6,8 @@ agree with itself here.
 
 An entry holds when every non-NULL value of its column, in the rows its `when`
 names, has a row in `table.column`. A query table's columns are compared by the rule
-by which forge counts its links (`links_as_text`). A `partial` entry promises no such thing
+by which forge counts its links (`links_as_text`), and every text is read in the
+anchor's zone, in which forge counted. A `partial` entry promises no such thing
 and a `column: null` entry names nothing to join to: both are counted, not
 checked. A table, target column or `when` column the dataset does not have is
 a broken entry.
@@ -107,6 +108,8 @@ def check_reference_rows(dataset: Path, manifest: Path) -> ReferenceRows:
     checked = empty = partial = unkeyed = 0
     broken: list[str] = []
     with duckdb.connect(str(dataset), read_only=True) as conn:
+        zone = (document["anchor"] or {"timezone": "UTC"})["timezone"]
+        conn.execute(f"SET TimeZone = '{zone}'")
         types = _column_types(conn)
         for table in document["tables"]:
             for column in table["columns"]:

@@ -36,12 +36,13 @@ rows the entry's `when` selects, has a row in the target column. Columns of one
 type are compared by DuckDB's `=`, columns of two types as text, as the README
 tells its reader to join them. On a query table, which the manifest marks with
 `query`, two numbers, or two of a day and a time without a zone, are compared by
-`=` too: `1000.0` finds `1000`. An entry naming a table or column the dataset
-lacks fails: the manifest claims what is not there. An entry that is `partial`,
-or whose `column` is null, promises no row for every value: what it names must
-still exist, but its values are not judged, only the entry counted. The two
-checks stay apart: the config one works the key out without the exporter, the
-manifest one tests what the exporter says.
+`=` too: `1000.0` finds `1000`. An instant with a zone has the text of the zone
+in the manifest's `anchor`, whatever this computer's is. An entry naming a table
+or column the dataset lacks fails: the manifest claims what is not there. An
+entry that is `partial`, or whose `column` is null, promises no row for every
+value: what it names must still exist, but its values are not judged, only the
+entry counted. The two checks stay apart: the config one works the key out
+without the exporter, the manifest one tests what the exporter says.
 
 When neither input declares an edge (no `fk:`, and no manifest or one without
 references), this script exits 4, NOTHING DECLARED. That is an absence of
@@ -61,8 +62,9 @@ Exit codes:
     1  at least one declared edge has orphans, or a manifest entry names a
        table or column the dataset lacks (a real data defect)
     3  ungated -- the dataset could not be opened read-only; the manifest is
-       missing, not JSON, of a format version this gate does not know, or
-       without the shape this gate reads; or
+       missing, not JSON, of a format version this gate does not know,
+       without the shape this gate reads, or of a time zone DuckDB does not
+       know; or
        one or more declared edges could not be checked at all (target table
        absent from the config, no projected grain key, query error). NOT a
        data defect. Failures outrank ungateable: a run with both exits 1.
@@ -293,6 +295,16 @@ def manifest_references(document: dict) -> list[tuple[str, str, dict]]:
     return out
 
 
+def manifest_zone(document: dict) -> str:
+    """The time zone the export was made in: its anchor's, UTC without one.
+
+    Raises:
+        ValueError: The manifest lacks the shape this gate reads.
+    """
+    anchor = _member(document, "anchor", dict, type(None))
+    return "UTC" if anchor is None else _member(anchor, "timezone", str)
+
+
 def dataset_columns(con: duckdb.DuckDBPyConnection) -> dict[tuple[str, str], str]:
     """The type of every (table, column) of the dataset."""
     return {
@@ -432,8 +444,12 @@ def check_manifest(con: duckdb.DuckDBPyConnection, path: str) -> dict:
     if document is not None:
         try:
             references = manifest_references(document)
+            zone = manifest_zone(document).replace("'", "''")
+            con.execute(f"set TimeZone = '{zone}'")
         except ValueError as exc:
             document, reason = None, f"manifest lacks the shape this gate reads: {exc}"
+        except duckdb.Error as exc:
+            document, reason = None, f"the manifest's time zone cannot be set: {exc}"
     if document is None:
         return {"path": path, "gated": False, "reason": reason, "results": []}
     present = dataset_columns(con)
