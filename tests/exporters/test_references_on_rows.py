@@ -426,7 +426,10 @@ def _check_planted(tmp_path: Path, entry: dict[str, object]) -> ReferenceRows:
         )
     manifest = tmp_path / "manifest.json"
     column = {"name": "who", "references": [entry]}
-    document = {"tables": [{"name": "visits", "columns": [column]}]}
+    document = {
+        "anchor": None,
+        "tables": [{"name": "visits", "columns": [column]}],
+    }
     manifest.write_text(json.dumps(document), encoding="utf-8")
     return check_reference_rows(dataset, manifest)
 

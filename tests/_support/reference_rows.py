@@ -5,7 +5,9 @@ else: never the config, the plan or the resolvers, so a wrong resolver cannot
 agree with itself here.
 
 An entry holds when every non-NULL value of its column, in the rows its `when`
-names, has a row in `table.column`. A `partial` entry promises no such thing
+names, has a row in `table.column`. A query table's columns are compared by the rule
+by which forge counts its links (`links_as_text`), and every text is read in the
+anchor's zone, in which forge counted. A `partial` entry promises no such thing
 and a `column: null` entry names nothing to join to: both are counted, not
 checked. A table, target column or `when` column the dataset does not have is
 a broken entry.
@@ -18,6 +20,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import duckdb
+
+from fabulexa_forge.exporters.query_tables import links_as_text
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -61,12 +65,16 @@ def _count_values(
     types: dict[tuple[str, str], str],
     source: tuple[str, str],
     entry: dict[str, Any],
+    of_query: bool,
 ) -> tuple[int, int]:
     """(values, orphans) of one entry: the distinct non-NULL values of the
     `source` column in the rows it speaks of, and those with no target row.
-    The two sides compare as text when their types differ."""
+    The two sides compare as text when their types differ, a query table's
+    (`of_query`) when `links_as_text` says so."""
     target = (entry["table"], entry["column"])
-    cast = "" if types[source] == types[target] else "::VARCHAR"
+    both = types[source], types[target]
+    as_text = links_as_text(*both) if of_query else both[0] != both[1]
+    cast = "::VARCHAR" if as_text else ""
     when = entry["when"]
     condition, parameters = "", []
     if when is not None:
@@ -100,6 +108,8 @@ def check_reference_rows(dataset: Path, manifest: Path) -> ReferenceRows:
     checked = empty = partial = unkeyed = 0
     broken: list[str] = []
     with duckdb.connect(str(dataset), read_only=True) as conn:
+        zone = (document["anchor"] or {"timezone": "UTC"})["timezone"]
+        conn.execute(f"SET TimeZone = '{zone}'")
         types = _column_types(conn)
         for table in document["tables"]:
             for column in table["columns"]:
@@ -119,7 +129,9 @@ def check_reference_rows(dataset: Path, manifest: Path) -> ReferenceRows:
                     if absent:
                         broken.append(f"{label}: the dataset has no {absent}")
                         continue
-                    values, orphans = _count_values(conn, types, source, entry)
+                    values, orphans = _count_values(
+                        conn, types, source, entry, "query" in table
+                    )
                     if orphans:
                         broken.append(f"{label}: {orphans} of {values} have no row")
                     if values:

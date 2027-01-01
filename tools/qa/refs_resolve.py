@@ -32,13 +32,17 @@ A base or source config declares no `fk:`. What such an export claims about
 its references is in its companion manifest, as are a dimensional export's
 claims, `dim_date` included. With `--manifest`, every `columns[].references`
 entry is checked on the dataset's rows: each distinct non-NULL value, in the
-rows the entry's `when` selects, has a row in the target column, compared as
-text. An entry naming a table or column the dataset lacks fails: the manifest
-claims what is not there. An entry that is `partial`, or whose `column` is
-null, promises no row for every value: what it names must still exist, but its
-values are not judged, only the entry counted. The two checks stay apart: the
-config one works the key out without the exporter, the manifest one tests what
-the exporter says.
+rows the entry's `when` selects, has a row in the target column. Columns of one
+type are compared by DuckDB's `=`, columns of two types as text, as the README
+tells its reader to join them. On a query table, which the manifest marks with
+`query`, two numbers, or two of a day and a time without a zone, are compared by
+`=` too: `1000.0` finds `1000`. An instant with a zone has the text of the zone
+in the manifest's `anchor`, whatever this computer's is. An entry naming a table
+or column the dataset lacks fails: the manifest claims what is not there. An
+entry that is `partial`, or whose `column` is null, promises no row for every
+value: what it names must still exist, but its values are not judged, only the
+entry counted. The two checks stay apart: the config one works the key out
+without the exporter, the manifest one tests what the exporter says.
 
 When neither input declares an edge (no `fk:`, and no manifest or one without
 references), this script exits 4, NOTHING DECLARED. That is an absence of
@@ -58,8 +62,9 @@ Exit codes:
     1  at least one declared edge has orphans, or a manifest entry names a
        table or column the dataset lacks (a real data defect)
     3  ungated -- the dataset could not be opened read-only; the manifest is
-       missing, not JSON, of a format version this gate does not know, or
-       without the shape this gate reads; or
+       missing, not JSON, of a format version this gate does not know,
+       without the shape this gate reads, or of a time zone DuckDB does not
+       know; or
        one or more declared edges could not be checked at all (target table
        absent from the config, no projected grain key, query error). NOT a
        data defect. Failures outrank ungateable: a run with both exits 1.
@@ -72,6 +77,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections import Counter
 from typing import Any
@@ -92,6 +98,16 @@ NOTHING_DECLARED_EXIT = 4
 #: Its own copy, never the exporter's: a manifest of any other version is
 #: refused, not guessed at.
 KNOWN_MANIFEST_VERSION = 7
+
+#: The types two of which a query table's link compares by `=`, as the dataset names
+#: them: the numbers, and a day or a time without a zone. The gate's own copy of the
+#: exporter's rule; a test holds the two together.
+_COMPARABLE_TYPES = (
+    re.compile(
+        r"U?(TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT)|FLOAT|DOUBLE|DECIMAL(\(.*\))?"
+    ),
+    re.compile(r"DATE|TIMESTAMP(_S|_MS|_NS)?"),
+)
 
 #: Orphan values shown per manifest entry.
 _ORPHAN_SAMPLE_SIZE = 5
@@ -279,44 +295,77 @@ def manifest_references(document: dict) -> list[tuple[str, str, dict]]:
     return out
 
 
-def dataset_columns(con: duckdb.DuckDBPyConnection) -> set[tuple[str, str]]:
-    """Every (table, column) of the dataset."""
-    return set(
-        con.execute(
-            "select table_name, column_name from information_schema.columns"
+def manifest_zone(document: dict) -> str:
+    """The time zone the export was made in: its anchor's, UTC without one.
+
+    Raises:
+        ValueError: The manifest lacks the shape this gate reads.
+    """
+    anchor = _member(document, "anchor", dict, type(None))
+    return "UTC" if anchor is None else _member(anchor, "timezone", str)
+
+
+def dataset_columns(con: duckdb.DuckDBPyConnection) -> dict[tuple[str, str], str]:
+    """The type of every (table, column) of the dataset."""
+    return {
+        (table, column): data_type
+        for table, column, data_type in con.execute(
+            "select table_name, column_name, data_type from information_schema.columns"
         ).fetchall()
+    }
+
+
+def compares_as_text(source_type: str, target_type: str, of_query: bool) -> bool:
+    """Whether an entry between columns of these types is compared as text, not by
+    DuckDB's `=`.
+
+    Args:
+        source_type: The referencing column's type.
+        target_type: The target column's.
+        of_query: Whether the referencing table is a query table.
+    """
+    if source_type == target_type:
+        return False
+    return not of_query or not any(
+        family.fullmatch(source_type) and family.fullmatch(target_type)
+        for family in _COMPARABLE_TYPES
     )
 
 
 def count_orphans(
-    con: duckdb.DuckDBPyConnection, table: str, column: str, reference: dict
+    con: duckdb.DuckDBPyConnection,
+    table: str,
+    column: str,
+    reference: dict,
+    as_text: bool,
 ) -> tuple[int, int, list[str]]:
-    """Compare one manifest entry's values with its target column, as text.
+    """Compare one manifest entry's values with its target column.
 
     Args:
         con: The dataset.
         table: The referencing table.
         column: The referencing column.
         reference: The `references` entry; its `column` is not null.
+        as_text: Whether both sides are cast to text first (`compares_as_text`).
 
     Returns:
         (distinct non-NULL values in the rows `when` selects, how many of
         them have no row in the target, the first few of those).
     """
     source = quote_identifier(column)
+    cast = "::varchar" if as_text else ""
     selected, parameters = "", []
     if reference["when"] is not None:
         selected = f" and {quote_identifier(reference['when']['column'])}::varchar = ?"
         parameters = [reference["when"]["value"]]
     values, orphans, sample = con.execute(
-        f"with source_values as (select distinct {source}::varchar as v"
+        f"with source_values as (select distinct {source}{cast} as v"
         f" from {quote_identifier(table)} where {source} is not null{selected}),"
-        f" target_keys as (select distinct"
-        f" {quote_identifier(reference['column'])}::varchar as k"
-        f" from {quote_identifier(reference['table'])})"
-        " select count(*), count(*) filter (k is null),"
-        f" min(v, {_ORPHAN_SAMPLE_SIZE}) filter (k is null)"
-        " from source_values left join target_keys on v = k",
+        f" target_keys as (select {quote_identifier(reference['column'])}{cast} as k"
+        f" from {quote_identifier(reference['table'])}),"
+        " orphans as (select v from source_values anti join target_keys on v = k)"
+        " select (select count(*) from source_values), count(*),"
+        f" min(v::varchar, {_ORPHAN_SAMPLE_SIZE}) from orphans",
         parameters,
     ).fetchone()
     return values, orphans, sample or []
@@ -324,10 +373,11 @@ def count_orphans(
 
 def check_reference(
     con: duckdb.DuckDBPyConnection,
-    present: set[tuple[str, str]],
+    present: dict[tuple[str, str], str],
     table: str,
     column: str,
     reference: dict,
+    of_query: bool,
 ) -> dict:
     """The result of one manifest `references` entry.
 
@@ -342,6 +392,7 @@ def check_reference(
         table: The referencing table.
         column: The referencing column.
         reference: The `references` entry.
+        of_query: Whether the referencing table is a query table.
     """
     result = {
         "table": table,
@@ -370,8 +421,11 @@ def check_reference(
         return result | {"status": "partial"}
     if target_key is None:
         return result | {"status": "no_key_column"}
+    as_text = compares_as_text(
+        present[table, column], present[target, target_key], of_query
+    )
     try:
-        values, orphans, sample = count_orphans(con, table, column, reference)
+        values, orphans, sample = count_orphans(con, table, column, reference, as_text)
     except duckdb.Error as exc:
         return result | {"status": "ungated", "reason": f"query failed: {exc}"}
     return result | {
@@ -390,13 +444,18 @@ def check_manifest(con: duckdb.DuckDBPyConnection, path: str) -> dict:
     if document is not None:
         try:
             references = manifest_references(document)
+            zone = manifest_zone(document).replace("'", "''")
+            con.execute(f"set TimeZone = '{zone}'")
         except ValueError as exc:
             document, reason = None, f"manifest lacks the shape this gate reads: {exc}"
+        except duckdb.Error as exc:
+            document, reason = None, f"the manifest's time zone cannot be set: {exc}"
     if document is None:
         return {"path": path, "gated": False, "reason": reason, "results": []}
     present = dataset_columns(con)
+    query_tables = {t["name"] for t in document["tables"] if "query" in t}
     results = [
-        check_reference(con, present, table, column, reference)
+        check_reference(con, present, table, column, reference, table in query_tables)
         for table, column, reference in references
     ]
     statuses = Counter(r["status"] for r in results)
