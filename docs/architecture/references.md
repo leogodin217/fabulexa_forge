@@ -137,7 +137,7 @@ manifest check tests what the exporter claims, `dim_date` included.
 | Manifest entry | Verdict |
 |---|---|
 | names a table or a column the dataset lacks, `partial` or not | fails: the manifest claims what is not there |
-| has a `column`, `partial` false | every distinct non-`NULL` value in the rows `when` selects has a row in the target, compared as text; fails on an orphan |
+| has a `column`, `partial` false | every distinct non-`NULL` value in the rows `when` selects has a row in the target; fails on an orphan. Compared as the README tells its reader to join ([`companion-artifacts.md`](companion-artifacts.md)): one type by DuckDB's `=`, two types as text, and on a query table two numbers, or two of a day and a time without a zone, by `=` too |
 | `partial`, or no `column` | counted and reported; its values never fail |
 
 | Exit | When |
