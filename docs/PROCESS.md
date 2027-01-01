@@ -49,7 +49,6 @@ Once implemented, code is the specification.
 | Before Implementation | After Implementation |
 |-----------------------|----------------------|
 | Doc specifies behavior | Code specifies behavior |
-| Doc defines interfaces | Code defines interfaces |
 | Doc has examples | Tests have examples |
 
 Docs link to code, not duplicate it.
@@ -211,8 +210,8 @@ The `note` skill (Obsidian-backed) tracks findings, features, questions, retros,
 
 ### Write (when designing architecture)
 
-- Interfaces and contracts
-- Function signatures with detailed docstrings (no implementation)
+- The behaviour, and what an author writes and a consumer reads, exactly
+- Where the idea lives and how its parts connect; no signatures, no code
 - Non-obvious decisions and rationale
 - Constraints (what we ruled out)
 - Invariants (what must always hold)
@@ -297,6 +296,15 @@ Export config is authored in YAML by non-Python users (CLAUDE.md § Audience). A
 | Delay design until a sprint needs it | Fragments coherent subsystems |
 | Fold pending information by moving the file | Skips the redistribution and re-voicing steps; leaks proposal voice into canon |
 | Redesign the base-format contract | It is external and vendored — adapt to its versions, never redefine |
+
+---
+
+## Traps in tests
+
+- The nightly checks read the config language with tools that live outside this repo. A change to `init` or to the config language runs their self-tests before it lands.
+- No base-format version is written out as a number in code or tests; compare with `SUPPORTED_BASE_FORMAT_VERSION` or the vendored contract.
+- A DuckDB cursor does not inherit its connection's time zone; set it on the cursor.
+- Tests run in shuffled order. Never fix the order (`-p no:randomly`): it hides a fixture that leaks state.
 
 ---
 

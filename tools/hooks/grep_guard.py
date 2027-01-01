@@ -1,1 +1,0 @@
-../../../leos_claude_starter/tools/hooks/grep_guard.py
